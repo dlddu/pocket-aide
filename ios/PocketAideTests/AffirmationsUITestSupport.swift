@@ -6,17 +6,47 @@ struct AffirmationsScreen {
     static let screenTitle = "자주 읽어줘야 할 것"
     static let priorities = ["high", "normal", "low"]
 
+    /// 다짐 은 2026-11-13 탭 개정(tokens.md §7)부터 「더 보기」 안 탭이다 — 하단에 직접 서 있으면 그걸 누르고,
+    /// 없으면 「더 보기」 목록을 거친다.
     @discardableResult
     static func open(in app: XCUIApplication) -> AffirmationsScreen {
         let tabBar = app.tabBars.firstMatch
         XCTAssertTrue(tabBar.waitForExistence(timeout: 15), "Tab bar should appear after sign-in")
-        let tab = tabBar.buttons["다짐"]
-        XCTAssertTrue(tab.waitForExistence(timeout: 5), "The 다짐 tab should be in the tab bar")
-        tab.tap()
         let screen = AffirmationsScreen(app: app)
+        let direct = tabBar.buttons["다짐"]
+        if direct.exists {
+            direct.tap()
+        } else {
+            let more = tabBar.buttons["더 보기"]
+            XCTAssertTrue(more.waitForExistence(timeout: 5), "Neither the 다짐 tab nor 'More' is present")
+            more.tap()
+            let back = app.navigationBars.buttons["더 보기"]
+            if back.waitForExistence(timeout: 1) { back.tap() }
+            XCTAssertTrue(tapMoreRow(in: app), "The 다짐 row should be listed under More")
+        }
         XCTAssertTrue(screen.header.waitForExistence(timeout: 15), "The 다짐 screen header should appear")
         XCTAssertTrue(screen.addButton.waitForExistence(timeout: 10), "The add button should be on the 다짐 screen")
         return screen
+    }
+
+    private static func tapMoreRow(in app: XCUIApplication) -> Bool {
+        let label = NSPredicate(format: "label == %@", "다짐")
+        let cell = app.cells.containing(label).firstMatch
+        if cell.waitForExistence(timeout: 3) {
+            cell.tap()
+            return true
+        }
+        let candidates: [XCUIElement] = [
+            app.tables.staticTexts["다짐"],
+            app.collectionViews.staticTexts["다짐"],
+            app.tables.cells["다짐"],
+            app.collectionViews.cells["다짐"],
+        ]
+        for candidate in candidates where candidate.waitForExistence(timeout: 3) {
+            candidate.tap()
+            return true
+        }
+        return false
     }
 
     func reenter() -> AffirmationsScreen {

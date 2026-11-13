@@ -54,13 +54,15 @@ struct RoutinesScreen {
         return condition()
     }
 
+    /// 루틴 을 떠났다 되돌아온다. 떠나는 자리는 하단에 직접 선 탭이어야 한다 — 다짐 은
+    /// 2026-11-13 탭 개정(tokens.md §7)부터 「더 보기」 안이라 한 번 눌러서는 떠나지지 않는다.
     func reenter() -> RoutinesScreen {
-        let other = app.tabBars.firstMatch.buttons["다짐"]
-        XCTAssertTrue(other.waitForExistence(timeout: 5), "The 다짐 tab should be in the tab bar")
+        let other = app.tabBars.firstMatch.buttons["세션"]
+        XCTAssertTrue(other.waitForExistence(timeout: 5), "The 세션 tab should be in the bottom tab bar")
         other.tap()
         XCTAssertTrue(
-            app.buttons["affirmations.add.button"].waitForExistence(timeout: 15),
-            "Leaving the 루틴 tab should land on 다짐"
+            RoutinesScreen.eventually(timeout: 15) { other.isSelected },
+            "Leaving the 루틴 tab should land on 세션"
         )
         return RoutinesScreen.open(in: app)
     }
