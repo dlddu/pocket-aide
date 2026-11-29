@@ -108,6 +108,7 @@ erDiagram
 | `role` | TEXT | NO |  |
 | `content` | TEXT | NO |  |
 | `created_at` | INTEGER | NO |  |
+| `interrupted` | INTEGER | NO |  |
 
 | 인덱스 | 컬럼 | UNIQUE | 조건 |
 | --- | --- | --- | --- |
@@ -126,6 +127,9 @@ erDiagram
 | `updated_at` | INTEGER | NO |  |
 | `platform_session_id` | TEXT | NO |  |
 | `transcript_offset` | INTEGER | NO |  |
+| `queued_content` | TEXT | YES |  |
+| `queued_at` | INTEGER | YES |  |
+| `queued_id` | TEXT | YES |  |
 
 | 인덱스 | 컬럼 | UNIQUE | 조건 |
 | --- | --- | --- | --- |

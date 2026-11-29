@@ -152,7 +152,11 @@ class ChatScrollBehaviorTest {
         state.value = replying(first)
         compose.setContent {
             Box(Modifier.size(width = VIEWPORT_WIDTH, height = VIEWPORT_HEIGHT)) {
-                if (visible.value) Messages(state.value, Modifier.fillMaxSize(), memory)
+                // 이 테스트가 보는 것은 목록의 자리다 — 대기 말풍선의 취소가
+                // 아니다. 떠남과 돌아옴은 `visible` 이 그린다.
+                if (visible.value) {
+                    Messages(state.value, Modifier.fillMaxSize(), onCancelQueued = {}, memory = memory)
+                }
             }
         }
         compose.waitForIdle()

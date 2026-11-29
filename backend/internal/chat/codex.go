@@ -3,6 +3,8 @@ package chat
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,17 +35,43 @@ const (
 	// chatPlugin is the marketplace bundle whose skills the chat session runs
 	// with. The platform installs only what the create request names — it has
 	// no default for codex-chat since session-platform AC-A5 (2026-11-14).
-	chatPlugin     = "codex-session"
-	turnSentinel   = 0x1e
-	turnLead       = "session-platform "
-	defaultPoll    = 700 * time.Millisecond
-	defaultTimeout = 40 * time.Minute
-	emptyReply     = "(응답이 비어 있습니다)"
+	chatPlugin   = "codex-session"
+	turnSentinel = 0x1e
+	turnLead     = "session-platform "
+	// turnStatusOK is the one status= value on an end marker that means the
+	// turn ran to its end (session-platform claudeTurnStatus: ok · timeout ·
+	// canceled · error). Every other value, and a turn whose end marker never
+	// came, is a reply the user must not read as the session's answer.
+	turnStatusOK = "ok"
+	defaultPoll  = 700 * time.Millisecond
+	emptyReply   = "(응답이 비어 있습니다)"
+	// brokenReply stands in when an interrupted turn produced nothing at all.
+	// An empty failure has to read as a failure: the text for an empty but
+	// finished turn would claim the session answered with nothing.
+	brokenReply = "응답을 끝까지 받지 못했습니다. 잠시 뒤 다시 시도해 주세요."
+	// interruptedNote closes a partial answer that stopped short. The apps that
+	// predate Message.Interrupted draw content and nothing else, so a turn's
+	// own mark is the only place the user can see it was cut off.
+	interruptedNote = "중단됨"
+	// interruptedTail is the note as a paragraph of its own. It is the only
+	// form this server ever writes, which is what makes it safe to read back:
+	// an answer whose own prose ends in the word ("다운로드가 중단됨") is not a
+	// marked answer, and still gets a mark of its own.
+	interruptedTail = "\n\n" + interruptedNote
+	// steerApplied is session-platform's answer when the running turn took a
+	// mid-turn message (AC-J9); anything else means it did not.
+	steerApplied = "applied"
+	// retryHold spaces out dispatches of a queued message whose last one
+	// failed. The apps poll GET /api/chat about once a second while they
+	// wait, and each poll could otherwise re-send to a refusing platform.
+	retryHold = 30 * time.Second
 )
 
 var (
-	ErrBusy           = errors.New("a reply is still in progress")
-	ErrNoConversation = errors.New("no codex session yet")
+	ErrBusy            = errors.New("a reply is still in progress")
+	ErrNoConversation  = errors.New("no codex session yet")
+	ErrQueueFull       = errors.New("a message is already queued")
+	ErrNoQueuedMessage = errors.New("no message queued")
 )
 
 // PlatformError is a session-platform answer the caller should relay.
@@ -88,12 +116,20 @@ type Engine struct {
 	platform Platform
 	logger   *slog.Logger
 	poll     time.Duration
-	timeout  time.Duration
 	now      func() time.Time
 
-	mu      sync.Mutex
-	turns   map[int64]*Pending
-	running sync.WaitGroup
+	mu    sync.Mutex
+	turns map[int64]*Pending
+	// materials holds what has been folded of each task's turns for the review
+	// answer (task_materials.go), keyed by task id. In memory only and a saving
+	// rather than a source: a restart costs the next read one walk of the turns
+	// it would otherwise have resumed.
+	materials map[string]materialsFold
+	// retryAfter holds off the next dispatch of a message whose last one
+	// failed, so a platform that keeps refusing is not hammered once per
+	// poll. In memory only: a restart just means one earlier retry.
+	retryAfter map[int64]time.Time
+	running    sync.WaitGroup
 }
 
 func NewEngine(store *Store, platform Platform, logger *slog.Logger) *Engine {
@@ -102,8 +138,8 @@ func NewEngine(store *Store, platform Platform, logger *slog.Logger) *Engine {
 	}
 	return &Engine{
 		store: store, platform: platform, logger: logger,
-		poll: defaultPoll, timeout: defaultTimeout, now: time.Now,
-		turns: map[int64]*Pending{},
+		poll: defaultPoll, now: time.Now,
+		turns: map[int64]*Pending{}, retryAfter: map[int64]time.Time{},
 	}
 }
 
@@ -115,6 +151,23 @@ func (e *Engine) WithPoll(d time.Duration) *Engine {
 
 // Wait blocks until every background turn has finished.
 func (e *Engine) Wait() { e.running.Wait() }
+
+// turnContext is what a background follow runs under. It is detached from the
+// request that started the turn, because the reply outlives that HTTP call,
+// and it carries no deadline of its own: a turn takes as long as the session
+// takes to answer it, and this server must not declare an answer cut short
+// while the platform is still writing it (PRD-1 AC1). Receiving a reply had a
+// 40 minute limit until 2026-11-27, which is exactly that mistake — a session
+// still working past it had the text it had produced stored as an interrupted
+// answer, and the rest of the answer thrown away.
+//
+// What does end a follow is unchanged: the platform's own word on the turn (an
+// end marker whose status is not ok — canceled, error, the platform's own
+// timeout), or a transcript read that fails, each read bounded by the platform
+// client's per-request timeout.
+func turnContext(ctx context.Context) context.Context {
+	return context.WithoutCancel(ctx)
+}
 
 // Pending returns the reply in progress for userID, if any.
 func (e *Engine) Pending(userID int64) *Pending {
@@ -147,6 +200,17 @@ func (e *Engine) appendPending(userID int64, text string) {
 	e.mu.Lock()
 	if p, ok := e.turns[userID]; ok {
 		p.Content += text
+	}
+	e.mu.Unlock()
+}
+
+// resetPending clears a still-claimed turn's accumulated preview text before
+// a dequeued message starts a new one in its place.
+func (e *Engine) resetPending(userID int64) {
+	e.mu.Lock()
+	if p, ok := e.turns[userID]; ok {
+		p.Content = ""
+		p.StartedAt = e.now().Unix()
 	}
 	e.mu.Unlock()
 }
@@ -211,9 +275,7 @@ func (e *Engine) Send(ctx context.Context, userID int64, content string) (Messag
 	go func() {
 		defer e.running.Done()
 		defer e.release(userID)
-		turnCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), e.timeout)
-		defer cancel()
-		e.finishTurn(turnCtx, userID, conv.ID, sessionID, offset)
+		e.finishTurn(turnContext(ctx), userID, conv.ID, sessionID, offset)
 	}()
 	return msg, nil
 }
@@ -221,26 +283,250 @@ func (e *Engine) Send(ctx context.Context, userID int64, content string) (Messag
 func (e *Engine) finishTurn(ctx context.Context, userID, convID int64, sessionID string, offset int64) {
 	f := &turnFollower{}
 	next, err := e.follow(ctx, sessionID, offset, f, func(text string) { e.appendPending(userID, text) })
-	reply := strings.TrimSpace(f.reply.String())
-	switch {
-	case err != nil && reply == "":
-		reply = "응답을 끝까지 받지 못했습니다. 잠시 뒤 다시 시도해 주세요."
-	case err != nil:
-		reply += "\n\n(응답이 중간에 끊겼습니다)"
-	case reply == "":
-		reply = emptyReply
-	}
+	reply, interrupted := turnReply(f, err)
 	save := context.WithoutCancel(ctx)
-	if _, saveErr := e.store.AppendMessage(save, userID, convID, RoleAssistant, reply); saveErr != nil {
+	if _, saveErr := e.store.AppendReply(save, userID, convID, reply, interrupted); saveErr != nil {
 		e.logger.Error("chat: save codex reply", "user", userID, "err", saveErr)
 	}
 	if err != nil {
+		// The bytes this reply was made of are consumed even though the turn
+		// has no end marker: a later catch-up reading them again would store
+		// the same turn a second time. f.base is where the follow stopped,
+		// inside that turn, and a catch-up from there looks for the next input
+		// marker — so the abandoned turn is neither re-attributed nor able to
+		// shift the offsets of the turns after it.
+		if saveErr := e.store.SetPlatform(save, userID, convID, sessionID, f.base); saveErr != nil {
+			e.logger.Error("chat: save transcript offset", "user", userID, "err", saveErr)
+		}
 		e.logger.Warn("chat: codex turn did not finish", "user", userID, "session", sessionID, "err", err)
 		return
 	}
 	if saveErr := e.store.SetPlatform(save, userID, convID, sessionID, next); saveErr != nil {
 		e.logger.Error("chat: save transcript offset", "user", userID, "err", saveErr)
 	}
+	e.resetPending(userID)
+	e.drainQueued(save, userID, convID)
+}
+
+// steer offers content to the turn in progress so it can change where that
+// turn is going (session-platform AC-J9). applied is true only when the
+// platform says the running turn took it; anything else — a turn that ended
+// first, a platform that does not take mid-turn messages — leaves the
+// message for the caller to queue instead, so it is never lost.
+func (e *Engine) steer(ctx context.Context, sessionID, content string) (bool, error) {
+	body, _ := json.Marshal(map[string]string{"text": content})
+	status, raw, err := e.platform.Do(ctx, http.MethodPost, "/sessions/"+url.PathEscape(sessionID)+"/steer", body)
+	if err != nil {
+		return false, err
+	}
+	switch status {
+	case http.StatusOK:
+		var out struct {
+			Status string `json:"status"`
+		}
+		if json.Unmarshal(raw, &out) == nil && out.Status == steerApplied {
+			return true, nil
+		}
+		return false, nil
+	case http.StatusConflict, http.StatusUnprocessableEntity, http.StatusNotFound, http.StatusMethodNotAllowed:
+		// 409 the turn would not take it; 422/404/405 the platform has no
+		// mid-turn path for this session at all. Both mean: queue it.
+		return false, nil
+	default:
+		return false, platformError("steer", status, raw)
+	}
+}
+
+// Queue is what a send does while a reply is in progress. It tries three
+// things in order, and the first that works wins (PRD-1 AC1):
+//
+//  1. send it as its own turn, when no reply is in progress;
+//  2. put it into the reply in progress, so that reply changes course
+//     (session-platform AC-J9) — the message is then part of that turn and
+//     shows up as a sent message;
+//  3. hold it for right after, as the queued message the user can cancel.
+//
+// At most one message waits at a time; a second arrival while one is already
+// queued is ErrQueueFull.
+func (e *Engine) Queue(ctx context.Context, userID int64, content string) (Message, *QueuedMessage, error) {
+	msg, err := e.Send(ctx, userID, content)
+	if err == nil {
+		return msg, nil, nil
+	}
+	if !errors.Is(err, ErrBusy) {
+		return Message{}, nil, err
+	}
+	conv, cErr := e.store.Conversation(ctx, userID)
+	if cErr != nil {
+		return Message{}, nil, cErr
+	}
+	// The reply in progress may take the message and change course with it.
+	if conv.platformSessionID != "" {
+		applied, sErr := e.steer(ctx, conv.platformSessionID, content)
+		if sErr != nil {
+			e.logger.Warn("chat: mid-turn delivery failed; queueing instead", "user", userID, "err", sErr)
+		}
+		if applied {
+			// It belongs to the running turn now, so it reads as a message
+			// that went out — not as one still waiting.
+			sent, aErr := e.store.AppendMessage(context.WithoutCancel(ctx), userID, conv.ID, RoleUser, content)
+			if aErr != nil {
+				return Message{}, nil, aErr
+			}
+			return sent, nil, nil
+		}
+	}
+	existing, gErr := e.store.GetQueued(ctx, userID, conv.ID)
+	if gErr != nil {
+		return Message{}, nil, gErr
+	}
+	if existing != nil {
+		return Message{}, nil, ErrQueueFull
+	}
+	id, idErr := randomID()
+	if idErr != nil {
+		return Message{}, nil, idErr
+	}
+	q, sErr := e.store.SetQueued(ctx, userID, conv.ID, id, content, e.now().Unix())
+	if sErr != nil {
+		return Message{}, nil, sErr
+	}
+	// The turn in progress may have ended between the busy check above and
+	// the write just made, in which case nothing is left running to drain
+	// this message — claim it ourselves and start its turn if so. Whichever
+	// of this and the turn's own drainQueued call sees the row first wins;
+	// claim() makes that exclusive.
+	if e.claim(userID) {
+		e.running.Add(1)
+		go func() {
+			defer e.running.Done()
+			defer e.release(userID)
+			e.drainQueued(context.WithoutCancel(ctx), userID, conv.ID)
+		}()
+	}
+	return Message{}, &q, nil
+}
+
+// CancelQueued drops the queued message named by id, if it is still waiting
+// — once drainQueued has taken it there is nothing left to cancel, and the
+// caller sees ErrNoQueuedMessage rather than losing whatever took its place.
+func (e *Engine) CancelQueued(ctx context.Context, userID int64, id string) error {
+	conv, err := e.store.Conversation(ctx, userID)
+	if err != nil {
+		return err
+	}
+	cleared, err := e.store.ClearQueued(ctx, userID, conv.ID, id)
+	if err != nil {
+		return err
+	}
+	if !cleared {
+		return ErrNoQueuedMessage
+	}
+	e.forgetRetry(userID)
+	return nil
+}
+
+// ResumeQueued dispatches a message left waiting with no turn running behind
+// it — what a restart leaves, since the turn that would have drained it died
+// with the process. The apps' GET /api/chat poll is what calls this, so the
+// wait resumes without the user having to send anything.
+func (e *Engine) ResumeQueued(ctx context.Context, userID, convID int64) {
+	if !e.retryDue(userID) {
+		return
+	}
+	queued, err := e.store.GetQueued(ctx, userID, convID)
+	if err != nil || queued == nil {
+		return
+	}
+	if !e.claim(userID) {
+		return // a turn is running; its own drainQueued will take this one
+	}
+	e.running.Add(1)
+	go func() {
+		defer e.running.Done()
+		defer e.release(userID)
+		e.drainQueued(turnContext(ctx), userID, convID)
+	}()
+}
+
+func (e *Engine) retryDue(userID int64) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return !e.now().Before(e.retryAfter[userID])
+}
+
+func (e *Engine) holdRetry(userID int64) {
+	e.mu.Lock()
+	e.retryAfter[userID] = e.now().Add(retryHold)
+	e.mu.Unlock()
+}
+
+func (e *Engine) forgetRetry(userID int64) {
+	e.mu.Lock()
+	delete(e.retryAfter, userID)
+	e.mu.Unlock()
+}
+
+// keepQueued puts a taken message back under its own id after a dispatch
+// that failed, so a message the user was told is waiting is never dropped on
+// the floor: the next turn end or poll tries it again.
+func (e *Engine) keepQueued(ctx context.Context, userID, convID int64, queued *QueuedMessage) {
+	e.holdRetry(userID)
+	if _, err := e.store.SetQueued(context.WithoutCancel(ctx), userID, convID, queued.ID, queued.Content, queued.QueuedAt); err != nil {
+		e.logger.Error("chat: keep queued message after a failed dispatch", "user", userID, "err", err)
+	}
+}
+
+// drainQueued sends the message waiting behind the turn that just ended, if
+// any, and follows its reply the same way a fresh Send would. The claim for
+// userID must already be held by the caller.
+func (e *Engine) drainQueued(ctx context.Context, userID, convID int64) {
+	queued, err := e.store.TakeQueued(ctx, userID, convID)
+	if err != nil {
+		e.logger.Error("chat: take queued message", "user", userID, "err", err)
+		return
+	}
+	if queued == nil {
+		return
+	}
+	conv, err := e.store.GetSession(ctx, userID, convID)
+	if err != nil {
+		e.logger.Error("chat: dequeue lookup conversation", "user", userID, "err", err)
+		e.keepQueued(ctx, userID, convID, queued)
+		return
+	}
+	sessionID, offset := conv.platformSessionID, conv.transcriptOffset
+	if sessionID == "" {
+		if sessionID, offset, err = e.openSession(ctx, userID, convID); err != nil {
+			e.logger.Error("chat: dequeue open session", "user", userID, "err", err)
+			e.keepQueued(ctx, userID, convID, queued)
+			return
+		}
+	}
+	status, body, err := e.write(ctx, sessionID, queued.Content)
+	if err == nil && status == http.StatusNotFound {
+		if sessionID, offset, err = e.openSession(ctx, userID, convID); err != nil {
+			e.logger.Error("chat: dequeue reopen session", "user", userID, "err", err)
+			e.keepQueued(ctx, userID, convID, queued)
+			return
+		}
+		status, body, err = e.write(ctx, sessionID, queued.Content)
+	}
+	if err != nil {
+		e.logger.Error("chat: dequeued message write failed", "user", userID, "err", err)
+		e.keepQueued(ctx, userID, convID, queued)
+		return
+	}
+	if status != http.StatusOK && status != http.StatusAccepted {
+		e.logger.Error("chat: dequeued message refused", "user", userID, "status", status, "body", string(body))
+		e.keepQueued(ctx, userID, convID, queued)
+		return
+	}
+	e.forgetRetry(userID)
+	if _, saveErr := e.store.AppendMessage(ctx, userID, convID, RoleUser, queued.Content); saveErr != nil {
+		e.logger.Error("chat: save dequeued message", "user", userID, "err", saveErr)
+	}
+	e.finishTurn(ctx, userID, convID, sessionID, offset)
 }
 
 // catchUp reads what the transcript holds past offset. Finished turns are
@@ -268,21 +554,28 @@ func (e *Engine) catchUp(ctx context.Context, userID, convID int64, sessionID st
 		if !done {
 			// Still running: follow it from where it started.
 			turnStart := f.startedAt
+			// The turns stored above are consumed before the hand-off, not
+			// after it. The background follow can end in an error, which
+			// leaves the offset where that follow found it — and the next
+			// catch-up would then read these finished turns again and store
+			// every one of them a second time.
+			if turnStart != offset {
+				if err := e.store.SetPlatform(ctx, userID, convID, sessionID, turnStart); err != nil {
+					return offset, err
+				}
+			}
 			e.running.Add(1)
 			go func() {
 				defer e.running.Done()
 				defer e.release(userID)
-				turnCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), e.timeout)
-				defer cancel()
-				e.finishTurn(turnCtx, userID, convID, sessionID, turnStart)
+				e.finishTurn(turnContext(ctx), userID, convID, sessionID, turnStart)
 			}()
-			return offset, errBusyHandedOff
+			return turnStart, errBusyHandedOff
 		}
-		reply := strings.TrimSpace(f.reply.String())
-		if reply == "" {
-			reply = emptyReply
-		}
-		if _, err := e.store.AppendMessage(ctx, userID, convID, RoleAssistant, reply); err != nil {
+		// Read out of the transcript rather than followed live, but the same
+		// turn either way: history and the live path get one rule.
+		reply, interrupted := turnReply(f, nil)
+		if _, err := e.store.AppendReply(ctx, userID, convID, reply, interrupted); err != nil {
 			return offset, err
 		}
 		data = data[f.end-pos:]
@@ -345,6 +638,14 @@ func (e *Engine) write(ctx context.Context, sessionID, content string) (int, []b
 
 func sessionName(userID int64) string {
 	return "pocket-aide-chat-" + strconv.FormatInt(userID, 10)
+}
+
+func randomID() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("read random: %w", err)
+	}
+	return hex.EncodeToString(b), nil
 }
 
 // openSession gives the conversation a codex session. Creating one can
@@ -458,7 +759,13 @@ type turnFollower struct {
 	base      int64 // transcript offset of buf[0]
 	startedAt int64 // offset of the turn's input marker
 	end       int64 // offset just past the end marker
-	reply     strings.Builder
+	// status is the status= field of the end marker that closed this turn,
+	// taken only from the marker carrying the seq the input marker opened —
+	// another turn's end says nothing about this one. Empty when the turn has
+	// not ended, and also when it ended on a platform old enough to write no
+	// status at all.
+	status string
+	reply  strings.Builder
 }
 
 func (f *turnFollower) started() bool { return f.stage > 0 }
@@ -481,7 +788,7 @@ func (f *turnFollower) feed(p []byte, emit func(string)) bool {
 			return false
 		}
 		markerAt := f.base + int64(i)
-		kind, seq := parseMarker(string(f.buf[i+1 : i+nl]))
+		kind, seq, status := parseMarker(string(f.buf[i+1 : i+nl]))
 		f.consume(i + nl + 1)
 		switch {
 		case f.stage == 0 && kind == "input":
@@ -489,7 +796,7 @@ func (f *turnFollower) feed(p []byte, emit func(string)) bool {
 		case f.stage == 1 && kind == "output" && seq == f.seq:
 			f.stage = 2
 		case f.stage == 2 && kind == "end" && seq == f.seq:
-			f.stage, f.end = 3, f.base
+			f.stage, f.end, f.status = 3, f.base, status
 		}
 	}
 	return true
@@ -510,19 +817,58 @@ func (f *turnFollower) consume(n int) {
 	f.base += int64(n)
 }
 
-func parseMarker(header string) (kind, seq string) {
+func parseMarker(header string) (kind, seq, status string) {
 	if !strings.HasPrefix(header, turnLead) {
-		return "", ""
+		return "", "", ""
 	}
 	fields := strings.Fields(strings.TrimPrefix(header, turnLead))
 	if len(fields) == 0 {
-		return "", ""
+		return "", "", ""
 	}
 	kind = fields[0]
 	for _, field := range fields[1:] {
 		if v, ok := strings.CutPrefix(field, "seq="); ok {
 			seq = v
 		}
+		if v, ok := strings.CutPrefix(field, "status="); ok {
+			status = v
+		}
 	}
-	return kind, seq
+	return kind, seq, status
+}
+
+// turnReply is what one turn becomes in the history. followErr is set when
+// this server stopped following before the turn's end marker arrived — a read
+// that failed. A turn merely running long is not one of those: the follow has
+// no deadline of its own (turnContext).
+//
+// An interrupted turn keeps every byte it received and says so twice: in
+// Message.Interrupted for readers that model the state, and in a trailing
+// interruptedNote paragraph for the apps that draw content and nothing else.
+func turnReply(f *turnFollower, followErr error) (string, bool) {
+	partial := strings.TrimSpace(f.reply.String())
+	// A turn with no status= ended on a platform that wrote none, which only
+	// ever framed turns that ran to the end — so does old stored history.
+	finished := followErr == nil && (f.status == "" || f.status == turnStatusOK)
+	switch {
+	case finished && partial == "":
+		return emptyReply, false
+	case finished:
+		return partial, false
+	case partial == "":
+		return brokenReply, true
+	default:
+		return noteInterrupted(partial), true
+	}
+}
+
+// noteInterrupted marks a partial answer as cut short without rewriting what
+// arrived before it. Only a note standing as the last paragraph counts as one
+// already there, so a turn judged twice keeps the single mark it has while an
+// answer whose prose merely ends in the word still gets its own.
+func noteInterrupted(partial string) string {
+	if partial == interruptedNote || strings.HasSuffix(partial, interruptedTail) {
+		return partial
+	}
+	return partial + interruptedTail
 }

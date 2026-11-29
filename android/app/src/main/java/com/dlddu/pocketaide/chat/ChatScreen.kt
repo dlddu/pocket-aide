@@ -1,5 +1,6 @@
 package com.dlddu.pocketaide.chat
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,12 +9,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -25,7 +28,10 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -41,7 +47,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -70,8 +78,9 @@ import com.dlddu.pocketaide.designsystem.components.AreaLabel
 import com.dlddu.pocketaide.designsystem.components.PlainTextField
 
 // docs/mockups/screen-chat-text.html — header, bubbles, composer. The header's
-// action refreshes plugin skills (one conversation, no "new chat"), and the
-// composer's round button sends (voice mode is not built yet).
+// two actions sync the conversation on demand and refresh plugin skills (one
+// conversation, no "new chat"), and the composer's round button sends (voice
+// mode is not built yet).
 private val CHAT_AREA = Area.AiChat
 private val HEADER_BUTTON_SIZE = 36.dp
 private val HEADER_ICON_SIZE = 16.dp
@@ -99,38 +108,386 @@ private const val DISABLED_OPACITY = 0.4f
 fun ChatScreen(api: ApiClient) {
     val viewModel: ChatViewModel = viewModel(key = "chat") { ChatViewModel(api) }
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val tasks by viewModel.tasks.collectAsStateWithLifecycle()
+    val taskRequest by viewModel.taskRequest.collectAsStateWithLifecycle()
+    val taskTurns by viewModel.taskTurns.collectAsStateWithLifecycle()
+    val taskMaterials by viewModel.taskMaterials.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
+    // The draft and the panel's open/closed choice survive a fold, a rotation
+    // and a trip through the back stack, so neither is lost by the layout
+    // changing under the user.
     var draft by rememberSaveable { mutableStateOf("") }
+    var panelOpen by rememberSaveable { mutableStateOf(true) }
+    // How the panel is being looked at, and which task is open, kept the same
+    // way for the same reason: a fold or a rotation must not silently widen a
+    // narrowed list or close a task the user was working on.
+    var filterStatus by rememberSaveable { mutableStateOf<String?>(null) }
+    var hideCompleted by rememberSaveable { mutableStateOf(false) }
+    var openTaskId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Whether the open task's exchanges are open. It is not saved across a
+    // fold or a rotation on purpose: reopening them is one tap, and restoring
+    // them open would read a long exchange that nobody asked for again. Closed
+    // is also what stepping into a task and switching tasks give, which is set
+    // beside the draft below.
+    var turnsOpen by remember { mutableStateOf(false) }
+    // The request being written is its own draft, separate from the chat
+    // composer's — storing one never touches the other. The key beside it is
+    // this draft's identity on the ledger: the backend stores one row per key,
+    // so a retry after an answer the app never saw cannot leave two requests,
+    // and a new key is drawn only once a request has actually been stored.
+    var requestDraft by rememberSaveable { mutableStateOf("") }
+    var requestKey by rememberSaveable { mutableStateOf(newTaskRequestKey()) }
+    // The turn the draft's sentence was offered on, so the stored request can
+    // name it — that turn still being the task's latest is what the platform
+    // checks a pick against. The provenance holds only while the draft is
+    // still that sentence word for word: editing it makes the words the
+    // person's own, and it is then stored as free text. Kept beside the draft
+    // rather than derived from the task, so the pick the person made survives
+    // the task being read again under them.
+    var requestChoiceTurnId by rememberSaveable { mutableStateOf(0L) }
+    var requestChoiceText by rememberSaveable { mutableStateOf("") }
+    // One list state each for the conversation and the task list, held above the
+    // layout branch, so both reading positions survive folding, unfolding,
+    // collapsing the panel and stepping into a task and back.
+    val messageList = rememberLazyListState()
+    val taskList = rememberLazyListState()
 
     LaunchedEffect(viewModel, lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { viewModel.pollWhileVisible() }
     }
 
-    Column(
+    val openTask = tasks.tasks.firstOrNull { it.id == openTaskId }
+    // A task the ledger no longer carries — finished and dropped, or a session
+    // we can no longer read — closes for good rather than waiting to reappear
+    // under a request the user wrote against the row it used to be. Only once
+    // the panel has an answer, so a read in flight closes nothing.
+    LaunchedEffect(openTaskId, tasks.hasLoaded, openTask == null) {
+        if (openTaskId != null && openTask == null && tasks.hasLoaded) {
+            openTaskId = null
+            requestDraft = ""
+            requestKey = newTaskRequestKey()
+            requestChoiceTurnId = 0L
+            requestChoiceText = ""
+            turnsOpen = false
+            viewModel.dismissTaskRequest()
+            viewModel.clearTaskTurns()
+        viewModel.clearTaskMaterials()
+            viewModel.clearTaskMaterials()
+        }
+    }
+
+    ChatPanes(
+        state = state,
+        tasks = tasks,
+        draft = draft,
+        onDraftChange = { draft = it },
+        onSend = { viewModel.send(draft) { draft = "" } },
+        onSync = viewModel::sync,
+        onRefresh = viewModel::refreshPlugins,
+        onDismissNotice = viewModel::dismissNotice,
+        onCancelQueued = viewModel::cancelQueued,
+        listState = messageList,
+        memory = viewModel.scrollMemory,
+        panelOpen = panelOpen,
+        onTogglePanel = { panelOpen = !panelOpen },
+        pollTasks = {
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                viewModel.pollTasksWhileVisible()
+            }
+        },
+        taskListState = taskList,
+        filter = ChatTaskFilter(filterStatus, hideCompleted),
+        onFilterChange = {
+            filterStatus = it.status
+            hideCompleted = it.hideCompleted
+        },
+        openTask = openTask,
+        onOpenTask = { task ->
+            openTaskId = task.id
+            // A new task starts with an empty request rather than the last
+            // one's words, which belonged to a different task — and with its
+            // own key, so the two are never stored as one.
+            requestDraft = ""
+            requestKey = newTaskRequestKey()
+            requestChoiceTurnId = 0L
+            requestChoiceText = ""
+            // And with its exchanges closed, so stepping into a task reads
+            // none of them — what is being asked is what the person came for.
+            // Switching from another task closes them for the same reason, and
+            // drops the page that was read for that other task.
+            turnsOpen = false
+            viewModel.dismissTaskRequest()
+            viewModel.clearTaskTurns()
+        viewModel.clearTaskMaterials()
+            viewModel.clearTaskMaterials()
+        },
+        onCloseTask = {
+            openTaskId = null
+            turnsOpen = false
+            viewModel.dismissTaskRequest()
+            viewModel.clearTaskTurns()
+        viewModel.clearTaskMaterials()
+            viewModel.clearTaskMaterials()
+        },
+        taskRequest = taskRequest,
+        requestDraft = requestDraft,
+        onRequestDraftChange = {
+            requestDraft = it
+            // Edited by hand, so it is no longer the session's sentence: the
+            // provenance goes with it, and the words are stored as the
+            // person's own free text.
+            if (!chatTaskPickHolds(it, requestChoiceText)) {
+                requestChoiceTurnId = 0L
+                requestChoiceText = ""
+            }
+        },
+        onChoicePicked = { choice ->
+            requestDraft = choice.requestText
+            // The turn comes from the task the choices were read with, which is
+            // the turn they were offered on. A choice carries no id of its own:
+            // which turn a pick answers is the one fact that decides whether it
+            // is still current.
+            requestChoiceTurnId = openTask?.choiceTurnId ?: 0L
+            requestChoiceText = choice.requestText
+        },
+        turns = taskTurns,
+        turnsOpen = turnsOpen,
+        onToggleTurns = { turnsOpen = !turnsOpen },
+        // Reads one page of this one task's exchanges, and only when the pane
+        // is not already holding them — the view model compares the task row's
+        // own exchange signal, so reopening after nothing happened asks for
+        // nothing. Retry is the one that reads regardless.
+        onLoadTurns = { openTask?.let { viewModel.loadTaskTurns(it) } },
+        onRetryTurns = { openTask?.let { viewModel.reloadTaskTurns(it) } },
+        onLoadMoreTurns = viewModel::loadMoreTaskTurns,
+        materials = taskMaterials,
+        // One read for the one open task, skipped when the pane already holds
+        // this task's answer for the same exchange signal. Retry reads anyway.
+        onLoadMaterials = { openTask?.let { viewModel.loadTaskMaterials(it) } },
+        onRetryMaterials = { openTask?.let { viewModel.reloadTaskMaterials(it) } },
+        // The draft is cleared only once the backend has stored the request,
+        // and the next request gets a new key then; a failure leaves both as
+        // they are, so the same words retry as the same request.
+        onStoreRequest = {
+            openTask?.let { task ->
+                viewModel.storeTaskRequest(
+                    task = task,
+                    requestID = requestKey,
+                    request = requestDraft,
+                    choiceTurnId = requestChoiceTurnId,
+                    onStored = {
+                        requestDraft = ""
+                        requestKey = newTaskRequestKey()
+                        requestChoiceTurnId = 0L
+                        requestChoiceText = ""
+                    },
+                    // Refused because the task moved: the draft stays exactly
+                    // as written and only the pick is dropped, so saving again
+                    // stores those same words as the person's own.
+                    onChoiceStale = {
+                        requestChoiceTurnId = 0L
+                        requestChoiceText = ""
+                    },
+                )
+            }
+        },
+    )
+}
+
+/**
+ * The chat screen's layout: one pane in a narrow window, two in a wide one.
+ *
+ * The branch is taken from the window's own available width
+ * (docs/design-system/tokens.md §6.1) — not from the device, the screen size or
+ * the orientation — so a folded phone and a split window stay narrow while an
+ * unfolded foldable goes wide even in portrait.
+ */
+@Composable
+internal fun ChatPanes(
+    state: ChatUiState,
+    tasks: ChatTasksUiState,
+    draft: String,
+    onDraftChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onSync: () -> Unit,
+    onRefresh: () -> Unit,
+    onDismissNotice: () -> Unit,
+    onCancelQueued: () -> Unit,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    // Defaulted so a caller that only exercises the panes' layout gets a memory
+    // of its own, which reads as "nothing remembered" and lands at the end.
+    memory: ChatScrollMemory = remember { ChatScrollMemory() },
+    panelOpen: Boolean,
+    onTogglePanel: () -> Unit,
+    // Runs for exactly as long as the panel is on screen.
+    pollTasks: suspend () -> Unit,
+    taskListState: androidx.compose.foundation.lazy.LazyListState,
+    filter: ChatTaskFilter,
+    onFilterChange: (ChatTaskFilter) -> Unit,
+    // The task whose detail the right pane is showing, or null for the list.
+    // Resolved from the ledger each read, so a task that leaves the ledger
+    // closes rather than freezing on a row that no longer exists.
+    openTask: ChatTask?,
+    onOpenTask: (ChatTask) -> Unit,
+    onCloseTask: () -> Unit,
+    taskRequest: ChatTaskRequestUiState,
+    requestDraft: String,
+    onRequestDraftChange: (String) -> Unit,
+    onChoicePicked: (ChatTaskChoice) -> Unit,
+    turns: ChatTaskTurnsUiState,
+    // Whether the open task's exchanges are open. Closed is where a task
+    // starts, and closed means nothing of them has been read.
+    turnsOpen: Boolean,
+    onToggleTurns: () -> Unit,
+    onLoadTurns: () -> Unit,
+    onRetryTurns: () -> Unit,
+    onLoadMoreTurns: () -> Unit,
+    // What there is to review on the open task, read once for that task.
+    materials: ChatTaskMaterialsUiState,
+    onLoadMaterials: () -> Unit,
+    onRetryMaterials: () -> Unit,
+    onStoreRequest: () -> Unit,
+) {
+    // Opening a recorded address is the platform's own browser handoff — the
+    // app shows pull requests, it does not render them.
+    val uriHandler = LocalUriHandler.current
+    BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .background(DesignTokens.Colors.surface(CHAT_AREA))
             .imePadding()
             .testTag("chat.screen"),
     ) {
-        Header(state, viewModel::refreshPlugins)
+        val wide = isWideChatWindow(maxWidth)
+        val panelShown = wide && panelOpen
+
+        // Polling follows what is on screen: this effect exists only while the
+        // panel does, so a narrow window or a collapsed panel costs no requests
+        // at all — cancelling it is what stops the reads.
+        if (panelShown) {
+            LaunchedEffect(Unit) { pollTasks() }
+        }
+
+        Row(Modifier.fillMaxSize()) {
+            Conversation(
+                state = state,
+                draft = draft,
+                onDraftChange = onDraftChange,
+                onSend = onSend,
+                onSync = onSync,
+                onRefresh = onRefresh,
+                onDismissNotice = onDismissNotice,
+                onCancelQueued = onCancelQueued,
+                listState = listState,
+                memory = memory,
+                // The toggle belongs to the wide layout only; a narrow window
+                // has no second pane to open.
+                panelOpen = if (wide) panelOpen else null,
+                onTogglePanel = onTogglePanel,
+                modifier = Modifier.weight(DesignTokens.Split.paneWeight),
+            )
+            if (panelShown) {
+                Box(
+                    Modifier
+                        .fillMaxHeight()
+                        .width(DesignTokens.Split.rule)
+                        .background(DesignTokens.Colors.rule(CHAT_AREA)),
+                )
+                // 1:1 — the same weight as the conversation beside it. The pane
+                // shows the list or one task's detail, never both: the detail is
+                // a step into the same pane, so the conversation keeps its half.
+                Box(Modifier.weight(DesignTokens.Split.paneWeight).fillMaxHeight()) {
+                    if (openTask == null) {
+                        ChatTaskPanel(
+                            state = tasks,
+                            filter = filter,
+                            onFilterChange = onFilterChange,
+                            onSelect = onOpenTask,
+                            listState = taskListState,
+                        )
+                    } else {
+                        // Back belongs to the step the user took, so it returns
+                        // to the list instead of leaving the chat tab.
+                        BackHandler(onBack = onCloseTask)
+                        ChatTaskDetailPane(
+                            task = openTask,
+                            draft = requestDraft,
+                            onDraftChange = onRequestDraftChange,
+                            onChoicePicked = onChoicePicked,
+                            request = taskRequest,
+                            turns = turns,
+                            turnsOpen = turnsOpen,
+                            onToggleTurns = onToggleTurns,
+                            onLoadTurns = onLoadTurns,
+                            onRetryTurns = onRetryTurns,
+                            onLoadMoreTurns = onLoadMoreTurns,
+                            materials = materials,
+                            onLoadMaterials = onLoadMaterials,
+                            onRetryMaterials = onRetryMaterials,
+                            // A recorded address opens in the browser. A row
+                            // without one is not a tap at all, so nothing here
+                            // can navigate to a guessed address.
+                            onOpenArtifact = { artifact ->
+                                if (artifact.openable) uriHandler.openUri(artifact.url)
+                            },
+                            // No reply gate: the request becomes the task's next
+                            // turn, not part of the reply being written.
+                            onStore = onStoreRequest,
+                            onBack = onCloseTask,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * A fresh key for one request draft. It is the app's idempotency key on the
+ * ledger, so it has to be unique per request and stable across a retry — which
+ * is why it is drawn when a draft starts, not when the store button is tapped.
+ */
+private fun newTaskRequestKey(): String = "app-" + java.util.UUID.randomUUID().toString().replace("-", "")
+
+/** The conversation pane: the whole chat screen in a narrow window, the left half in a wide one. */
+@Composable
+private fun Conversation(
+    state: ChatUiState,
+    draft: String,
+    onDraftChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onSync: () -> Unit,
+    onRefresh: () -> Unit,
+    onDismissNotice: () -> Unit,
+    onCancelQueued: () -> Unit,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    memory: ChatScrollMemory,
+    panelOpen: Boolean?,
+    onTogglePanel: () -> Unit,
+    modifier: Modifier,
+) {
+    Column(modifier.fillMaxHeight().testTag("chat.messages.pane")) {
+        Header(state, onSync = onSync, onRefresh = onRefresh, panelOpen = panelOpen, onTogglePanel = onTogglePanel)
         Box(Modifier.fillMaxWidth().height(RULE_WIDTH).background(DesignTokens.Colors.rule(CHAT_AREA)))
         state.notice?.let {
-            Banner(it, DesignTokens.Colors.ink(CHAT_AREA), tag = "chat.notice", onDismiss = viewModel::dismissNotice)
+            Banner(it, DesignTokens.Colors.ink(CHAT_AREA), tag = "chat.notice", onDismiss = onDismissNotice)
         }
         state.error?.let { Banner(it.message, DesignTokens.StatusColors.failure(), tag = "chat.error", onDismiss = null) }
-        Messages(state, Modifier.weight(1f), viewModel.scrollMemory)
-        Composer(
-            draft = draft,
-            onDraftChange = { draft = it },
-            state = state,
-            onSend = { viewModel.send(draft) { draft = "" } },
-        )
+        Messages(state, Modifier.weight(1f), listState, onCancelQueued = onCancelQueued, memory = memory)
+        Composer(draft = draft, onDraftChange = onDraftChange, state = state, onSend = onSend)
     }
 }
 
 @Composable
-private fun Header(state: ChatUiState, onRefresh: () -> Unit) {
+private fun Header(
+    state: ChatUiState,
+    onSync: () -> Unit,
+    onRefresh: () -> Unit,
+    // panelOpen is null in a narrow window, which has no second pane to open,
+    // so no toggle is drawn there at all.
+    panelOpen: Boolean? = null,
+    onTogglePanel: () -> Unit = {},
+) {
     val ink = DesignTokens.Colors.ink(CHAT_AREA)
     Row(
         Modifier
@@ -162,28 +519,80 @@ private fun Header(state: ChatUiState, onRefresh: () -> Unit) {
                 )
             }
         }
-        RefreshButton(state, onRefresh)
+        if (panelOpen != null) {
+            PanelToggle(panelOpen, onTogglePanel, Modifier.padding(end = DesignTokens.Spacing.sm))
+        }
+        // 동기화·스킬 새로고침 두 아이콘 버튼을 간격으로 묶는다
+        // (docs/design-system/components.md ScreenHeader action 슬롯).
+        Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)) {
+            HeaderIconButton(
+                enabled = state.canSync,
+                isLoading = state.isSyncing,
+                icon = Icons.Outlined.Sync,
+                description = "대화 동기화",
+                tag = "chat.sync.button",
+                onClick = onSync,
+            )
+            HeaderIconButton(
+                enabled = state.canRefresh,
+                isLoading = state.isRefreshing,
+                icon = Icons.Outlined.Refresh,
+                description = "스킬 새로고침",
+                tag = "chat.refresh.button",
+                onClick = onRefresh,
+            )
+        }
+    }
+}
+
+/** Collapses and reopens the task panel. Wide layout only. */
+@Composable
+private fun PanelToggle(open: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+    val ink = DesignTokens.Colors.ink(CHAT_AREA)
+    Box(
+        modifier
+            .size(HEADER_BUTTON_SIZE)
+            .clip(CircleShape)
+            .border(RULE_WIDTH, DesignTokens.Colors.rule(CHAT_AREA), CircleShape)
+            .clickable(role = Role.Button, onClick = onToggle)
+            .semantics { contentDescription = if (open) "작업 패널 접기" else "작업 패널 펼치기" }
+            .testTag("chat.tasks.toggle"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            if (open) Icons.Outlined.KeyboardArrowRight else Icons.Outlined.KeyboardArrowLeft,
+            contentDescription = null,
+            tint = ink,
+            modifier = Modifier.size(HEADER_ICON_SIZE),
+        )
     }
 }
 
 @Composable
-private fun RefreshButton(state: ChatUiState, onRefresh: () -> Unit) {
+private fun HeaderIconButton(
+    enabled: Boolean,
+    isLoading: Boolean,
+    icon: ImageVector,
+    description: String,
+    tag: String,
+    onClick: () -> Unit,
+) {
     val ink = DesignTokens.Colors.ink(CHAT_AREA)
     Box(
         Modifier
             .size(HEADER_BUTTON_SIZE)
-            .alpha(if (state.canRefresh) 1f else DISABLED_OPACITY)
+            .alpha(if (enabled) 1f else DISABLED_OPACITY)
             .clip(CircleShape)
             .border(RULE_WIDTH, DesignTokens.Colors.rule(CHAT_AREA), CircleShape)
-            .clickable(enabled = state.canRefresh, role = Role.Button, onClick = onRefresh)
-            .semantics { contentDescription = "스킬 새로고침" }
-            .testTag("chat.refresh.button"),
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description }
+            .testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
-        if (state.isRefreshing) {
+        if (isLoading) {
             CircularProgressIndicator(color = ink, strokeWidth = SPINNER_STROKE, modifier = Modifier.size(SPINNER_SIZE))
         } else {
-            Icon(Icons.Outlined.Refresh, contentDescription = null, tint = ink, modifier = Modifier.size(HEADER_ICON_SIZE))
+            Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(HEADER_ICON_SIZE))
         }
     }
 }
@@ -206,13 +615,19 @@ private fun Banner(text: String, color: Color, tag: String, onDismiss: (() -> Un
 internal fun Messages(
     state: ChatUiState,
     modifier: Modifier,
+    // The caller owns the list state so the reading position survives the
+    // layout changing — folding, unfolding, or collapsing the task panel.
+    listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
+    onCancelQueued: () -> Unit = {},
     // The default is a memory of its own, which reads as "nothing remembered"
     // and lands at the end — what a caller without a conversation to return to
     // wants. The screen passes the view model's, which outlives the tab.
     memory: ChatScrollMemory = remember { ChatScrollMemory() },
 ) {
-    val listState = rememberLazyListState()
-    val count = state.messages.size + if (state.isReplying) 1 else 0
+    // The queued bubble is one more item, so following the list end (AC9)
+    // reaches it too — a message held for after the reply is the newest thing
+    // on screen and must not sit below the fold.
+    val count = state.messages.size + (if (state.isReplying) 1 else 0) + (if (state.queued != null) 1 else 0)
     val follows = rememberFollowsListEnd(memory)
     FollowLatestMessage(listState, count, state.pending?.content, follows)
     KeepReadingPosition(listState, state.messages, memory, follows)
@@ -248,6 +663,11 @@ internal fun Messages(
             state.pending?.let { pending ->
                 item(key = "pending") {
                     AiBubble(pending.content, pending = true, Modifier.widthIn(max = width * AI_MAX_FRACTION))
+                }
+            }
+            state.queued?.let { queued ->
+                item(key = "queued") {
+                    QueuedBubble(queued.content, onCancelQueued, Modifier.widthIn(max = width * ME_MAX_FRACTION))
                 }
             }
         }
@@ -310,6 +730,41 @@ private fun MyBubble(text: String, modifier: Modifier) {
                 .padding(horizontal = DesignTokens.Spacing.lg, vertical = BUBBLE_VERTICAL)
                 .testTag("chat.message.mine"),
         )
+    }
+}
+
+/** A message held for after the reply in progress (PRD-1 AC1, 2026-11-09
+ * 개정) — dimmer than a sent bubble, with a cancel button while it waits. */
+@Composable
+private fun QueuedBubble(text: String, onCancel: () -> Unit, modifier: Modifier) {
+    val shape = RoundedCornerShape(
+        topStart = DesignTokens.Radius.bubble,
+        topEnd = DesignTokens.Radius.bubble,
+        bottomEnd = BUBBLE_TAIL,
+        bottomStart = DesignTokens.Radius.bubble,
+    )
+    Column(
+        Modifier.fillMaxWidth().testTag("chat.message.queued"),
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
+    ) {
+        Text(
+            text,
+            style = DesignTokens.Typography.style(DesignTokens.Typography.bodyLg),
+            color = DesignTokens.Colors.card(CHAT_AREA),
+            modifier = modifier
+                .clip(shape)
+                .background(DesignTokens.Colors.ink(CHAT_AREA).copy(alpha = MUTED_OPACITY))
+                .padding(horizontal = DesignTokens.Spacing.lg, vertical = BUBBLE_VERTICAL),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "대기 중",
+                style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
+                color = DesignTokens.Colors.ink(CHAT_AREA).copy(alpha = MUTED_OPACITY),
+            )
+            Chip("취소", tag = "chat.queued.cancel", onClick = onCancel)
+        }
     }
 }
 
@@ -402,7 +857,7 @@ private fun Typing() {
 }
 
 @Composable
-private fun Chip(label: String, onClick: () -> Unit) {
+private fun Chip(label: String, tag: String = "chat.message.copy", onClick: () -> Unit) {
     val shape = RoundedCornerShape(DesignTokens.Radius.chip)
     Text(
         label,
@@ -414,8 +869,14 @@ private fun Chip(label: String, onClick: () -> Unit) {
             .border(RULE_WIDTH, DesignTokens.Colors.rule(CHAT_AREA), shape)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = DesignTokens.Spacing.md, vertical = DesignTokens.Spacing.xs)
-            .testTag("chat.message.copy"),
+            .testTag(tag),
     )
+}
+
+private fun composerHint(state: ChatUiState): String = when {
+    state.queued != null -> "대기 중인 메시지가 있어요 — 답이 끝나면 보낼게요"
+    state.isReplying -> "답을 쓰는 중이에요 — 보내면 끝난 뒤 바로 전달돼요"
+    else -> "ChatGPT 계정의 Codex가 답해요"
 }
 
 @Composable
@@ -480,7 +941,7 @@ private fun Composer(draft: String, onDraftChange: (String) -> Unit, state: Chat
             }
         }
         Text(
-            if (state.isReplying) "답을 쓰는 중이에요 — 끝나면 이어서 보낼 수 있어요" else "ChatGPT 계정의 Codex가 답해요",
+            composerHint(state),
             style = DesignTokens.Typography.style(DesignTokens.Typography.caption2xs),
             color = ink.copy(alpha = MUTED_OPACITY),
             modifier = Modifier.testTag("chat.composer.hint"),
