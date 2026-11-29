@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
+	"time"
 )
 
 // The chat tab's wide layout shows the work records of the codex session that
@@ -162,7 +164,9 @@ type TaskChoice struct {
 	RequestText string `json:"request_text"`
 }
 
-// TaskList is the panel's whole payload.
+// TaskList is the panel's whole payload. Tasks arrive in the order the panel
+// reads them — most recently updated first (see byRecency) — so the order is
+// decided once here rather than by each client.
 type TaskList struct {
 	// SessionID is the platform session these tasks were read from. The app
 	// keeps it so a page that arrives after the conversation moved to another
@@ -172,6 +176,13 @@ type TaskList struct {
 	Counts    map[string]int `json:"counts"`
 	// Truncated says the walk stopped at its page bound with more to come, so
 	// the panel can say the list is partial instead of implying it is whole.
+	//
+	// It also bounds what the order claims. The walk reads tasks by id and the
+	// bound drops the id-tail, so a truncated list is ordered by recency
+	// *within what was read* — a task in the unread tail may well have moved
+	// more recently than the row now on top. The panel says so in as many
+	// words rather than letting "most recent first" stand for the whole
+	// session's work.
 	Truncated bool `json:"truncated"`
 }
 
@@ -186,6 +197,13 @@ type workTaskPage struct {
 			Description        *string `json:"description"`
 			CompletionCriteria *string `json:"completion_criteria"`
 			Status             string  `json:"status"`
+			// UpdatedAt is when the records say this task last moved: the
+			// platform writes it on every task write and moves it again when a
+			// turn is appended, without moving the task's version. It is read
+			// to order the list and is not carried into Task — the order is the
+			// answer, and a second copy on the wire would be a field nothing
+			// renders that a client could sort by differently.
+			UpdatedAt *string `json:"updated_at"`
 		} `json:"task"`
 		TurnsTotal int64 `json:"turns_total"`
 		LatestTurn *struct {
@@ -226,6 +244,13 @@ func (e *Engine) Tasks(ctx context.Context, userID int64) (TaskList, error) {
 func (e *Engine) tasksOf(ctx context.Context, sessionID string) (TaskList, error) {
 	out := emptyTaskList(sessionID)
 	seen := map[string]bool{}
+	// Rows are collected across every page and ordered once at the end. The
+	// platform pages by task id and offers no other order, so ordering a page
+	// as it arrives would only sort each hundred rows among themselves and a
+	// task that moved a minute ago would sit below a page of older work. The
+	// walk already reads the whole list, so there is nothing to page here and
+	// nothing to order until it is read.
+	rows := []recentTask{}
 	cursor := ""
 	for page := 0; ; page++ {
 		if page == workMaxPages {
@@ -288,7 +313,8 @@ func (e *Engine) tasksOf(ctx context.Context, sessionID string) (TaskList, error
 					}
 				}
 			}
-			out.Tasks = append(out.Tasks, task)
+			at, stamped := taskUpdatedAt(row.Task.UpdatedAt)
+			rows = append(rows, recentTask{task: task, at: at, stamped: stamped})
 			out.Counts[task.Status]++
 		}
 		// An empty cursor means the walk is done.
@@ -303,7 +329,77 @@ func (e *Engine) tasksOf(ctx context.Context, sessionID string) (TaskList, error
 		}
 		cursor = decoded.NextCursor
 	}
+	out.Tasks = byRecency(rows)
 	return out, nil
+}
+
+// recentTask is one task beside the instant its record says it last moved, so
+// the whole walk can be collected before anything is ordered.
+type recentTask struct {
+	task Task
+	// at is when the records say this task last moved; stamped is false when
+	// they do not say. The two are kept apart rather than collapsed onto the
+	// zero instant, because "never recorded" is not "moved long ago" — nothing
+	// is known about when it moved at all.
+	at      time.Time
+	stamped bool
+}
+
+// byRecency is the order the panel reads the list in: what moved most recently
+// first, so the work somebody last touched is at the top without them looking
+// for it.
+//
+// The order is total, and that is the point. The platform stamps updated_at to
+// the second, so equal timestamps are not an edge case — a parent that writes
+// several tasks in one go gives them all the same second, and so does a turn
+// appended to two tasks within one. Ties are settled by id, not because a
+// lower id is newer but because the records say nothing finer: a tie broken
+// some other way each read would reshuffle rows under somebody's finger
+// between two polls of the same unchanged list.
+//
+// Tasks whose records carry no timestamp go last, together and by id. Reading
+// "not recorded" as the zero instant would do the same thing by accident, but
+// only as long as every other row has one; saying it here means a row with no
+// timestamp cannot be floated to the top by a future comparison, and it is
+// never shown as the task that just moved.
+func byRecency(rows []recentTask) []Task {
+	sort.Slice(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if a.stamped != b.stamped {
+			return a.stamped
+		}
+		if a.stamped && !a.at.Equal(b.at) {
+			return a.at.After(b.at)
+		}
+		return a.task.ID < b.task.ID
+	})
+	out := make([]Task, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, r.task)
+	}
+	return out
+}
+
+// taskUpdatedAt is when the records say a task last moved, and whether they say
+// it at all.
+//
+// The value is parsed rather than compared as text. The platform writes RFC3339
+// in UTC today, which makes string order happen to be time order — but a record
+// that arrived with an offset would then sort by the digits of its local clock
+// and land in the wrong place while looking like a valid answer. A value that
+// will not parse is treated as not recorded: ordering by a string nobody can
+// read as a time is a guess, and this list is the one place a guess would be
+// read as "this is the newest work".
+func taskUpdatedAt(raw *string) (time.Time, bool) {
+	text := strings.TrimSpace(derefString(raw))
+	if text == "" {
+		return time.Time{}, false
+	}
+	at, err := time.Parse(time.RFC3339, text)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return at, true
 }
 
 func (e *Engine) workTaskPage(ctx context.Context, sessionID, cursor string) (workTaskPage, error) {
