@@ -162,6 +162,10 @@ data class ChatTaskRequestUiState(
     val isStoring: Boolean = false,
     val stored: ChatTaskTurnRef? = null,
     val replayed: Boolean = false,
+    // What became of telling the monitor, when there was something to tell.
+    // Null is "nothing to tell", which the pane says as neither success nor
+    // failure of a handover — because there was none.
+    val relay: ChatTaskRequestRelay? = null,
     val error: ChatTaskRequestError? = null,
 )
 
@@ -297,6 +301,13 @@ class ChatViewModel(
      * task, so the pane shows the choices that hold now rather than the ones it
      * was refused on. Neither path touches the draft — the caller clears it only
      * on [onStored].
+     *
+     * A store re-reads the list too. The ledger moves on a stored request — a
+     * task that was waiting on this person is received as "예정" in the same
+     * commit that stored it — and that status belongs to the server, so it is
+     * read rather than guessed at here. Without the re-read the panel would keep
+     * saying "검토" until the next poll came round; with a local edit instead, a
+     * late reply could show a status the ledger never had.
      */
     internal suspend fun runTaskRequest(
         task: ChatTask,
@@ -308,6 +319,7 @@ class ChatViewModel(
     ) {
         if (performTaskRequest(task, requestID, request, choiceTurnId)) {
             onStored()
+            loadTasks()
             return
         }
         if (_taskRequest.value.error == ChatTaskRequestError.STALE_CHOICE) {
@@ -514,7 +526,7 @@ class ChatViewModel(
 
     /** Clears the last request's outcome once the panel has shown it. */
     fun dismissTaskRequest() {
-        _taskRequest.update { it.copy(stored = null, replayed = false, error = null) }
+        _taskRequest.update { it.copy(stored = null, replayed = false, relay = null, error = null) }
     }
 
     internal suspend fun performTaskRequest(
@@ -546,6 +558,7 @@ class ChatViewModel(
                 taskId = task.id,
                 stored = stored.turn,
                 replayed = stored.replayed,
+                relay = stored.relay,
             )
             return true
         } catch (e: CancellationException) {
