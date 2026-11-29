@@ -28,6 +28,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import kotlin.math.abs
 
 // 작업 패널을 실제로 눌러 본다: 칩과 완료 숨김으로 목록을 좁히고, 한 작업으로
@@ -678,5 +682,57 @@ class ChatTaskPanelInteractionTest {
 
     private fun assertRatio(what: String, got: Float, want: Float) {
         assertTrue("$what 가 창 폭의 $want 배여야 한다 (실측 $got)", abs(got - want) <= 0.02f)
+    }
+
+    // ── 목록이 언제 읽힌 것인지 ────────────────────────────────────────────
+
+    /** 화면이 쓰는 그 형식으로 이 기기에서 그 시각을 적은 문자열. */
+    private fun shown(at: Instant): String =
+        DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).format(at.atZone(ZoneId.systemDefault()))
+
+    // 목록 위에 「마지막 갱신 HH:MM」이 있고, 그 시각은 **이 목록을 읽어 온**
+    // 시각이다(지금 시각이 아니다) — 패널이 조용히 폴링하는 화면에서 사람이
+    // 「이게 지금 상태인가」를 물을 수 있는 유일한 자리다.
+    @Test
+    fun theTaskListSaysWhenItWasRead() {
+        val read = Instant.parse("2026-11-29T01:31:00Z")
+        start(tasks = ledger.copy(lastRefreshedAt = read))
+
+        compose.onNodeWithTag("chat.tasks.lastRefreshed")
+            .assertIsDisplayed()
+            .assertTextContains("마지막 갱신 ${shown(read)}")
+    }
+
+    // 첫 읽기가 아직 답하지 않았으면 말할 시각이 없다 — 「불러오는 중」 위에
+    // 아무 시각도 올리지 않는다.
+    @Test
+    fun beforeAnyReadThereIsNoTimeOnScreen() {
+        start(tasks = ChatTasksUiState())
+
+        compose.onNodeWithTag("chat.tasks.loading").assertIsDisplayed()
+        compose.onAllNodesWithTag("chat.tasks.lastRefreshed").assertCountEquals(0)
+    }
+
+    // 읽기가 실패해 목록이 치워졌으면 시각도 없다 — 치우지 않으면 오류 문구
+    // 위에서 「없는 목록」의 나이를 읽게 된다. (뷰모델이 함께 비우고, 화면은
+    // 그 빈 값을 그대로 지킨다.)
+    @Test
+    fun anUnreadableLedgerShowsNoTimeEither() {
+        start(tasks = ChatTasksUiState(hasLoaded = true, error = ChatTaskError.UNREACHABLE))
+
+        compose.onNodeWithTag("chat.tasks.error").assertIsDisplayed()
+        compose.onAllNodesWithTag("chat.tasks.lastRefreshed").assertCountEquals(0)
+    }
+
+    // 행이 없는 것도 읽기의 결과다 — 「아직 기록된 작업이 없어요」를 보는
+    // 사람이 가장 묻고 싶은 것이 바로 그 시각이므로 함께 보인다.
+    @Test
+    fun anEmptyListStillSaysWhenItWasRead() {
+        val read = Instant.parse("2026-11-29T02:05:00Z")
+        start(tasks = ChatTasksUiState(sessionId = "cx1", hasLoaded = true, lastRefreshedAt = read))
+
+        compose.onNodeWithTag("chat.tasks.empty").assertIsDisplayed()
+        compose.onNodeWithTag("chat.tasks.lastRefreshed")
+            .assertTextContains("마지막 갱신 ${shown(read)}")
     }
 }

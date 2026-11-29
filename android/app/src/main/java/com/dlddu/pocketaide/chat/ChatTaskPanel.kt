@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -34,6 +35,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.dlddu.pocketaide.designsystem.Area
 import com.dlddu.pocketaide.designsystem.DesignTokens
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 // docs/design-system/tokens.md §6.2 — the wide layout's right pane. No mockup
 // exists for this pane (user decision, 2026-11-18: build it from the design
@@ -229,12 +234,44 @@ private fun PanelHeader(
                 modifier = Modifier.testTag("chat.tasks.truncated"),
             )
         }
+        // Only once a read has actually delivered rows. Before the first one
+        // there is no time to tell, and a failed read clears this along with the
+        // list it dated (ChatViewModel.loadTasks).
+        state.lastRefreshedAt?.let { LastRefreshed(it) }
     }
     Box(
         Modifier
             .fillMaxWidth()
             .height(DesignTokens.Split.rule)
             .background(DesignTokens.Colors.rule(PANEL_AREA)),
+    )
+}
+
+/**
+ * When the list below was read.
+ *
+ * The panel refreshes itself while it is on screen and says nothing while it
+ * does, so a person reading a blocked task has no way to tell a list from a
+ * second ago from one that stopped being refreshed when the polling died or the
+ * network went away. That matters here more than on a list that sits still:
+ * these rows are what the agent is doing right now, and an old screen read as
+ * the current one is how somebody answers a question that has already moved on.
+ *
+ * Whether there is a time to show at all is the caller's question, so this draws
+ * unconditionally: a read that failed cleared the list this line would have
+ * dated, and dating rows that are no longer on screen is the one thing it must
+ * not do. The time is said the way the open pull requests sheet says it
+ * (「마지막 갱신 HH:MM」), because it is the same question about a different list
+ * and two phrasings for it would be two things to learn.
+ */
+@Composable
+private fun LastRefreshed(at: Instant) {
+    val formatter = remember { DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT) }
+    Text(
+        "마지막 갱신 ${formatter.format(at.atZone(ZoneId.systemDefault()))}",
+        style = DesignTokens.Typography.style(DesignTokens.Typography.captionXs),
+        color = DesignTokens.Colors.ink(PANEL_AREA).copy(alpha = MUTED_OPACITY),
+        modifier = Modifier.testTag("chat.tasks.lastRefreshed"),
     )
 }
 

@@ -336,6 +336,10 @@ stateDiagram-v2
 「원장에 작업이 없음」이 먼저다 — 사용자가 칩을 골라 둔 채 원장이 비면 「아직 기록된 작업이 없어요.」가 보이고,
 되돌릴 칩을 권하지 않는다(되돌려도 보여 줄 것이 없다).
 
+「마지막 갱신 HH:MM」은 위 상태들과 **나란히 놓인 상태가 아니다** — 머리 영역에 붙는 줄이고, **행을 가져온 읽기가
+한 번이라도 있었는지**가 그릴 조건이다. 그래서 「불러오는 중」에는 없고, 목록·빈 목록 셋에는 있고, 읽기 실패 셋은
+목록을 비울 때 그 값도 함께 비우므로 없다(시나리오 10).
+
 ## 이 문서가 다루지 않는 것
 
 AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초안 출처), 작업 **이력**(턴 펼침·조회 0건 규칙),
@@ -605,3 +609,35 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
 - **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTasksTest.kt` —
   `loadShowsTheLedgerWithStatusStageAndNote`, `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskTurnsLazyTest.kt`,
   `backend/internal/chat/task_turns_test.go`
+
+
+### 시나리오 10: 목록이 **언제 읽힌 것인지**를 화면이 말한다
+- **사전 조건**: 사용자가 넓은 창(600dp 이상)에서 패널을 열어 두었고, 원장에 작업이 1건 이상 있다. 패널은 보이는
+  동안 스스로 다시 읽는다(유휴 15초 · 답 대기 1.5초).
+- **실행 단계**:
+  1. 패널을 처음 열고, 첫 응답이 오기 전의 화면을 본다.
+  2. 목록이 그려진 뒤 칩 줄 아래를 본다.
+  3. 기기를 비행기 모드로 두거나 백엔드를 멈춰 다음 조회가 실패하게 하고, 다시 본다.
+  4. 연결을 되살려 다음 조회가 성공하면 다시 본다.
+- **기대 결과**:
+  - 1단계: 「마지막 갱신」 줄이 **없다**. 아직 읽어 온 것이 없으므로 말할 시각이 없고, 화면은 「불러오는 중」이다.
+  - 2단계: 「마지막 갱신 HH:MM」이 보인다. 그 시각은 **이 목록을 읽어 온 시각**이고 화면을 보는 지금 시각이
+    아니다 — 조회가 돌 때마다 그 값으로 바뀐다.
+  - 3단계: 실패는 보던 목록과 개수를 비우므로(시나리오 6) 「마지막 갱신」도 **함께 사라진다**. 오류 문구 위에
+    화면에 없는 행의 나이가 남지 않는다.
+  - 4단계: 다시 목록이 그려지고 「마지막 갱신」이 그 성공한 조회의 시각으로 돌아온다.
+  - 작업이 0건인 응답도 **읽기는 성공한 것**이므로 「아직 기록된 작업이 없어요.」와 「마지막 갱신」이 함께 보인다
+    — 빈 목록을 보는 사람이 가장 묻고 싶은 것이 「이게 지금 상태인가」다.
+- **검증 AC**: AC10
+- **구현 상태**: 구현됨(안드로이드만) — `ChatTasksUiState.lastRefreshedAt` 은 **행을 가져온 읽기**에서만 찍히고
+  (`ChatViewModel.loadTasks` 의 성공 분기), 겹친 읽기 중 진 쪽은 `taskReadSeq` 가드에서 되돌아가 시각을 건드리지
+  않으며, 실패 분기는 목록과 함께 그 값을 비운다. 패널은 값이 있을 때만 줄을 그린다(`ChatTaskPanel.kt`
+  `LastRefreshed`). 문구·형식은 「열린 PR」 시트의 「마지막 갱신 HH:MM」(PRD-10 AC5)과 같은 것을 쓴다. 패널이 없는
+  iOS 에는 이 화면이 없다. 시각은 **앱의 읽기 시각**이고 원장이 적어 둔 값이 아니다 — 턴 레코드에 「마지막으로
+  읽힌 때」라는 칸은 없고, 사람이 묻는 것은 화면이 최신인지다.
+- **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTasksTest.kt` —
+  `aReadThatDeliveredRowsStampsWhenTheListWasRead`, `anEmptyListIsStillAReadAndSaysWhen`,
+  `aFailedReadTakesTheTimeAwayWithTheList`, `aReadThatLostItsRaceStampsNothing`,
+  `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskPanelInteractionTest.kt` —
+  `theTaskListSaysWhenItWasRead`, `beforeAnyReadThereIsNoTimeOnScreen`, `anUnreadableLedgerShowsNoTimeEither`,
+  `anEmptyListStillSaysWhenItWasRead`
