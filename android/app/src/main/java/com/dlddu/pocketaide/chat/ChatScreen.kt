@@ -327,6 +327,7 @@ internal fun ChatPanes(
     taskListState: androidx.compose.foundation.lazy.LazyListState,
     filter: ChatTaskFilter,
     onFilterChange: (ChatTaskFilter) -> Unit,
+    onTogglePin: (ChatTask) -> Unit,
     // The task whose detail the right pane is showing, or null for the list.
     // Resolved from the ledger each read, so a task that leaves the ledger
     // closes rather than freezing on a row that no longer exists.
@@ -405,6 +406,7 @@ internal fun ChatPanes(
                             filter = filter,
                             onFilterChange = onFilterChange,
                             onSelect = onOpenTask,
+                            onTogglePin = onTogglePin,
                             listState = taskListState,
                         )
                     } else {

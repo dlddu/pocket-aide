@@ -99,9 +99,14 @@ class ChatTaskPanelInteractionTest {
                 // 이력 영역의 접힘도 화면이 쥐는 그대로 둔다: 상세에 들어갈
                 // 때와 다른 작업으로 바꿀 때 접힌다.
                 var turnsOpen by remember { mutableStateOf(false) }
+                // 고정도 화면 밖에서 쥔다. 실제로는 뷰모델이 기기 설정에 쓰고
+                // 상태로 돌려주는 자리이고, 여기서는 이 상태가 그 몫을 맡아
+                // 누른 결과가 진짜 다시 그려진다 — 어느 설정 파일에도 쓰지
+                // 않는다.
+                var pinned by remember { mutableStateOf(tasks.pinned) }
                 ChatPanes(
                     state = chat,
-                    tasks = tasks,
+                    tasks = tasks.copy(pinned = pinned),
                     draft = "",
                     onDraftChange = {},
                     onSend = {},
@@ -116,6 +121,7 @@ class ChatTaskPanelInteractionTest {
                     taskListState = rememberLazyListState(),
                     filter = filter,
                     onFilterChange = { filter = it },
+                    onTogglePin = { pinned = if (it.id in pinned) pinned - it.id else pinned + it.id },
                     openTask = tasks.tasks.firstOrNull { it.id == openId },
                     onOpenTask = {
                         openId = it.id
@@ -232,6 +238,73 @@ class ChatTaskPanelInteractionTest {
         compose.onNodeWithTag("chat.tasks.empty.undo").performClick()
         compose.waitForIdle()
         assertEquals(5, rows())
+    }
+
+    // ── 이 기기가 맨 위에 두는 작업 ─────────────────────────────────────────
+
+    /**
+     * 목록에 그려진 한 작업 줄의 위쪽 좌표.
+     *
+     * 카드가 `clickable` 이라 자손 의미가 합쳐지므로(그 줄의 testTag 는 합친
+     * 트리에 없다) 줄 안쪽은 `useUnmergedTree` 로 본다. 순서는 좌표로 재는
+     * 것이 트리 순서를 믿는 것보다 정확하다.
+     */
+    private fun topOfRow(taskId: String): Float =
+        compose.onNodeWithTag("chat.tasks.item.pin.$taskId", useUnmergedTree = true)
+            .getUnclippedBoundsInRoot().top.value
+
+    private fun pin(taskId: String) {
+        compose.onNodeWithTag("chat.tasks.item.pin.$taskId", useUnmergedTree = true).performClick()
+        compose.waitForIdle()
+    }
+
+    // 고정하면 그 줄이 맨 위로 오고, 올라갔다는 것을 아이콘의 색·채움뿐 아니라
+    // 말로도 적는다. 목록의 구성은 그대로다 — 순서만 바뀐다.
+    @Test
+    fun pinningATaskPutsItAtTheTopAndSaysSoInAWord() {
+        start()
+        assertEquals("원장의 다섯 줄", 5, rows())
+        assertTrue("고정 전에는 세션이 준 자리", topOfRow("t-done2") > topOfRow("t-blocked"))
+        compose.onAllNodesWithTag("chat.tasks.item.pinned.t-done2", useUnmergedTree = true)
+            .assertCountEquals(0)
+
+        pin("t-done2")
+
+        assertEquals("줄이 늘지도 줄지도 않는다", 5, rows())
+        assertTrue("고정한 줄이 맨 위", topOfRow("t-done2") < topOfRow("t-blocked"))
+        compose.onNodeWithTag("chat.tasks.item.pinned.t-done2", useUnmergedTree = true)
+            .assertTextContains("고정")
+    }
+
+    // 다시 누르면 세션이 준 자리로 돌아간다 — 고정은 순서에 대한 이 기기의
+    // 메모일 뿐이므로, 되돌릴 것도 순서뿐이다.
+    @Test
+    fun unpinningPutsTheRowBackWhereTheSessionHadIt() {
+        start()
+        val gap = topOfRow("t-done2") - topOfRow("t-blocked")
+
+        pin("t-done2")
+        pin("t-done2")
+
+        assertEquals("원래 간격 그대로", gap, topOfRow("t-done2") - topOfRow("t-blocked"), 0.5f)
+        compose.onAllNodesWithTag("chat.tasks.item.pinned.t-done2", useUnmergedTree = true)
+            .assertCountEquals(0)
+    }
+
+    // 고정은 필터 **위**의 순서이고 필터를 넘는 통행권이 아니다: 숨긴 완료
+    // 작업은 고정되어 있어도 목록으로 돌아오지 않는다.
+    @Test
+    fun aPinDoesNotPullARowPastTheFilter() {
+        start()
+        pin("t-done2")
+        assertTrue(topOfRow("t-done2") < topOfRow("t-blocked"))
+
+        compose.onNodeWithTag("chat.tasks.hideCompleted").performClick()
+        compose.waitForIdle()
+
+        assertEquals("완료 두 줄이 빠진다", 3, rows())
+        compose.onAllNodesWithTag("chat.tasks.item.pin.t-done2", useUnmergedTree = true)
+            .assertCountEquals(0)
     }
 
     // ── 한 작업으로 들어가기 ────────────────────────────────────────────────
