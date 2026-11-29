@@ -349,7 +349,7 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
 ### 시나리오 1: 패널은 모니터가 적은 상태를 칩과 개수로 요약하고, 손댈 것을 먼저 보인다
 - **사전 조건**: 사용자 A로 로그인. 넓은 창(600dp 이상). 이 대화를 맡은 세션의 원장에 **모니터가 적어 둔** 작업
   11건이 있다 — `review` 3(그중 하나가 권한이 없어 올라온 `예시-권한`), `running` 1, `planned` 3, `completed` 4.
-  원장이 주는 작업 순서는 `예시-권한` 이 맨 앞이 아니다(fixture: 완료 작업 하나를 첫 줄로 둔다).
+  서버가 주는 작업 순서는 `예시-권한` 이 맨 앞이 아니다(fixture: 완료 작업 하나가 가장 최근에 갱신돼 첫 줄에 온다).
 - **실행 단계**:
   1. 사용자가 채팅 탭을 넓은 창에서 연다.
   2. 패널 헤더의 칩 줄을 본다.
@@ -359,17 +359,27 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   - 2단계: 「전체 11」 다음에 「검토 3」·「진행 1」·「예정 3」·「완료 4」가 **그 순서로** 보인다.
     0건인 상태(`unknown`)의 칩은 없다. **「차단」 칩·「대기」 칩이 어디에도 없다** — 손댈 것을 가리키는 칩은
     「검토」 하나이고, 그것만 영역 강조색이며 나머지는 흐린 잉크색이다.
-  - 3단계: 줄 순서는 **원장이 준 순서 그대로**다 — 칩 순서로 다시 정렬되지 않아 완료 작업이 첫 줄에 남는다.
+  - 3단계: 줄 순서는 **서버가 준 순서 그대로**다 — 칩 순서로 다시 정렬되지 않아, 가장 최근에 갱신된 완료 작업이
+    첫 줄에 남는다(순서는 서버가 **최근 갱신순**으로 한 번 정한 것이고 앱이 다시 정하지 않는다).
     각 줄의 배지 글자는 칩과 같은 라벨이다.
   - 4단계: 패널이 사라지고 대화만 남는다(기기·방향이 아니라 창의 가로폭으로 결정된다).
 - **검증 AC**: AC10
-- **구현 상태**: 구현됨(안드로이드만) — 백엔드가 플랫폼 work 경로를 끝까지 걸어 작업과 `counts` 를 만들고
-  (`backend/internal/chat/tasks.go`), 안드로이드가 `ChatTaskStatus.order` 로 칩을, 원장 순서로 줄을 그린다.
-  칩은 `counts` 가 0 이 아닌 상태(또는 사용자가 고른 상태)만 나온다. iOS 에는 패널이 없다.
+- **구현 상태**: 구현됨(안드로이드만) — 백엔드가 플랫폼 work 경로를 끝까지 걸어 작업과 `counts` 를 만들고,
+  걷기를 마친 뒤 **한 번** 최근 갱신순으로 정렬한다(`backend/internal/chat/tasks.go` — `updated_at` 을 instant 로
+  읽어 동률은 id, 미기록은 뒤로. 플랫폼이 페이지를 task id 로만 주므로 페이지별 정렬은 각 페이지 안에서만 맞는다.
+  잘린 목록은 **읽은 범위 안에서의** 최신순이라고 `Truncated` 가 말한다). 안드로이드가 `ChatTaskStatus.order` 로
+  칩을, **서버가 준 순서 그대로** 줄을 그린다. 칩은 `counts` 가 0 이 아닌 상태(또는 사용자가 고른 상태)만
+  나온다. iOS 에는 패널이 없다.
 - **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTasksTest.kt` —
   `displayOrderPutsAttentionFirst`·`loadShowsTheLedgerWithStatusStageAndNote`·`wideLayoutStartsAtTheBreakpoint`,
   `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskPanelLayoutTest.kt`,
-  `backend/internal/chat/tasks_test.go` — `TestTasks_CarryTheAgreedModelAndWalkEveryPage`
+  `backend/internal/chat/tasks_test.go` — `TestTasks_CarryTheAgreedModelAndWalkEveryPage`,
+  그리고 순서의 회귀 8건 — `TestTasks_MostRecentlyUpdatedComesFirstAcrossEveryPage`(모든 페이지를 걸친 최신 우선)·
+  `TestTasks_EqualStampsAreOrderedByIDAndEveryReadAgrees`(동률은 id, 매 조회가 같은 답)·
+  `TestTasks_ARefreshRaisesWhatMovedWithoutRepeatingOrLosingATask`(새로고침이 움직인 것을 올리고 중복·누락이 없다)·
+  `TestTasks_ARepeatAcrossAPageBoundaryIsOneRowInOnePlace`(페이지 경계의 중복은 한 자리에 한 줄)·
+  `TestTasks_TasksWithNoRecordedUpdateComeLastByID`·`TestTasks_AStampThatIsNotATimeIsTreatedAsNotRecorded`·
+  `TestTasks_StampsAreComparedAsInstantsNotText`·`TestTasks_ATruncatedWalkOrdersWhatItRead`
 
 
 ### 시나리오 2: 여섯 중 하나가 아닌 상태는 「알 수 없음」으로 보이고, 추측되지 않는다
