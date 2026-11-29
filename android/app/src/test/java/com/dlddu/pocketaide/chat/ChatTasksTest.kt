@@ -5,9 +5,13 @@ import com.dlddu.pocketaide.api.ApiClient
 import com.dlddu.pocketaide.auth.InMemoryTokenStore
 import com.dlddu.pocketaide.auth.TokenBundle
 import com.dlddu.pocketaide.designsystem.DesignTokens
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -15,6 +19,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.time.Instant
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class ChatTasksTest {
     private val server = MockWebServer()
@@ -216,6 +224,112 @@ class ChatTasksTest {
         val state = vm.tasks.value
         assertEquals("cx2", state.sessionId)
         assertEquals(listOf("new"), state.tasks.map { it.id })
+    }
+
+    // 목록을 읽어 온 시각은 그 읽기가 **행을 가져왔을 때만** 찍힌다. 패널은
+    // 보이는 동안 스스로 폴링하면서 아무 말도 하지 않으므로, 이 값이 없으면
+    // 「1초 전에 받은 목록」과 「폴링이 멈춘 뒤로 그대로인 목록」이 화면에서
+    // 똑같이 보인다.
+    @Test
+    fun aReadThatDeliveredRowsStampsWhenTheListWasRead() = runTest {
+        val read = Instant.parse("2026-11-29T01:31:00Z")
+        val vm = ChatViewModel(api(), clock = { read })
+        // 첫 답이 오기 전에는 말할 시각이 없다 — 「불러오는 중」이지 「갱신됨」이
+        // 아니다.
+        assertNull(vm.tasks.value.lastRefreshedAt)
+
+        server.enqueue(MockResponse().setBody(tasksJson(tasks = task("t1", "running"))))
+        vm.loadTasks()
+
+        assertEquals(read, vm.tasks.value.lastRefreshedAt)
+    }
+
+    // 행이 없는 응답도 **읽기는 성공한** 것이다 — 「아직 기록된 작업이 없어요」를
+    // 보는 사람이 가장 묻고 싶은 것이 「이게 지금 상태인가」이므로 시각을 함께
+    // 보인다.
+    @Test
+    fun anEmptyListIsStillAReadAndSaysWhen() = runTest {
+        val read = Instant.parse("2026-11-29T02:00:00Z")
+        val vm = ChatViewModel(api(), clock = { read })
+        server.enqueue(MockResponse().setBody(tasksJson()))
+
+        vm.loadTasks()
+
+        assertTrue(vm.tasks.value.isEmpty)
+        assertEquals(read, vm.tasks.value.lastRefreshedAt)
+    }
+
+    // 읽기가 실패하면 화면의 목록이 치워지므로(위 `unreadableLedgersAre…`)
+    // 시각도 함께 치운다. 치우지 않으면 그 줄은 **화면에 없는 행**의 나이를
+    // 말하게 되고, 사람은 오류 문구 위에서 「02:00 에 갱신된 목록」을 읽는다.
+    @Test
+    fun aFailedReadTakesTheTimeAwayWithTheList() = runTest {
+        var now = Instant.parse("2026-11-29T02:00:00Z")
+        val vm = ChatViewModel(api(), clock = { now })
+        server.enqueue(MockResponse().setBody(tasksJson(tasks = task("t1", "running"))))
+        vm.loadTasks()
+        server.takeRequest()
+        assertEquals(now, vm.tasks.value.lastRefreshedAt)
+
+        now = Instant.parse("2026-11-29T02:00:30Z")
+        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"code":"x","error":"no"}"""))
+        vm.loadTasks()
+        server.takeRequest()
+
+        val state = vm.tasks.value
+        assertEquals(ChatTaskError.UNREACHABLE, state.error)
+        assertTrue(state.tasks.isEmpty())
+        assertNull("실패한 읽기는 갱신 시각을 남기지 않는다", state.lastRefreshedAt)
+    }
+
+    // 겹친 읽기 중 **진 쪽**은 시각도 찍지 않는다. 폴링과 저장 뒤 재조회가
+    // 함께 나가 느린 앞 읽기가 늦게 도착하는 일은 실제로 있는데, 그 응답이
+    // 시각만 찍고 돌아가면 화면의 행은 새 읽기 것이고 그 위의 시각은 **낡은
+    // 읽기** 것이 되어, 둘 다 틀리지 않았는데 합쳐 놓으면 거짓말이 된다.
+    @Test
+    fun aReadThatLostItsRaceStampsNothing() = runTest {
+        var now = Instant.parse("2026-11-29T03:00:00Z")
+        val vm = ChatViewModel(api(), clock = { now })
+
+        // 도착 순서가 아니라 **적용 순서**만 보게 한다(`ChatViewModelTest` 의
+        // `aSupersededReadDoesNotPutTheScreenBack` 과 같은 방식): 먼저 닿은
+        // 읽기의 답을 뒤 읽기가 적용될 때까지 붙잡아 둔다. 시간에 매달리지
+        // 않으므로 러너가 느려도 같은 순서로 돈다.
+        val firstArrived = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val arrivals = AtomicInteger()
+        // 두 응답의 본문은 같다 — 가르는 것은 **어느 읽기가 이겼는지**이고,
+        // 행의 내용이 아니다.
+        val rows = tasksJson(tasks = task("t1", "running"))
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (arrivals.incrementAndGet() == 1) {
+                    firstArrived.countDown()
+                    releaseFirst.await(5, TimeUnit.SECONDS)
+                }
+                return MockResponse().setBody(rows)
+            }
+        }
+
+        val stale = launch(start = CoroutineStart.UNDISPATCHED) { vm.loadTasks() }
+        assertTrue("앞 읽기가 먼저 서버에 닿아야 한다", firstArrived.await(5, TimeUnit.SECONDS))
+
+        // 뒤 읽기가 먼저 적용된다 — 이쪽이 화면의 주인이다.
+        now = Instant.parse("2026-11-29T03:00:10Z")
+        val fresh = now
+        vm.loadTasks()
+        assertEquals(fresh, vm.tasks.value.lastRefreshedAt)
+
+        // 이제야 앞 읽기의 답이 돌아온다. 시각을 자기 것으로 바꿔 쓰지 않는다.
+        now = Instant.parse("2026-11-29T03:00:20Z")
+        releaseFirst.countDown()
+        stale.join()
+
+        assertEquals(
+            "화면의 행을 가져온 읽기의 시각이어야 한다",
+            fresh,
+            vm.tasks.value.lastRefreshedAt,
+        )
     }
 
     // A status the app does not know is shown as unknown rather than guessed.
