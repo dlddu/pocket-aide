@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -105,7 +106,13 @@ private const val DISABLED_OPACITY = 0.4f
 
 @Composable
 fun ChatScreen(api: ApiClient) {
-    val viewModel: ChatViewModel = viewModel(key = "chat") { ChatViewModel(api) }
+    val context = LocalContext.current.applicationContext
+    val viewModel: ChatViewModel = viewModel(key = "chat") {
+        // The pins are this device's own, so the only store the real screen
+        // gets is the device's settings — no request carries them and no other
+        // device sees them (user decision, 2026-11-25).
+        ChatViewModel(api, SharedPreferencesChatTaskPinStore(context))
+    }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
     val taskRequest by viewModel.taskRequest.collectAsStateWithLifecycle()
@@ -199,6 +206,7 @@ fun ChatScreen(api: ApiClient) {
             filterStatus = it.status
             hideCompleted = it.hideCompleted
         },
+        onTogglePin = viewModel::toggleTaskPin,
         openTask = openTask,
         onOpenTask = { task ->
             openTaskId = task.id
