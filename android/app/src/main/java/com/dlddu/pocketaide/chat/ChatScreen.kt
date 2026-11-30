@@ -121,7 +121,7 @@ fun ChatScreen(api: ApiClient) {
     // way for the same reason: a fold or a rotation must not silently widen a
     // narrowed list or close a task the user was working on.
     var filterStatus by rememberSaveable { mutableStateOf<String?>(null) }
-    var hideCompleted by rememberSaveable { mutableStateOf(false) }
+    var hideFinished by rememberSaveable { mutableStateOf(false) }
     var openTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     // Whether the open task's exchanges are open. It is not saved across a
     // fold or a rotation on purpose: reopening them is one tap, and restoring
@@ -198,10 +198,10 @@ fun ChatScreen(api: ApiClient) {
         // saved was written by whichever build last ran here: a status this one
         // no longer draws a chip for would narrow the list with no chip to
         // press to widen it again.
-        filter = ChatTaskFilter(ChatTaskStatus.normaliseFilter(filterStatus), hideCompleted),
+        filter = ChatTaskFilter(ChatTaskStatus.normaliseFilter(filterStatus), hideFinished),
         onFilterChange = {
             filterStatus = it.status
-            hideCompleted = it.hideCompleted
+            hideFinished = it.hideFinished
         },
         openTask = openTask,
         onOpenTask = { task ->
