@@ -103,7 +103,9 @@ class ChatTaskRequestRelayTest {
     // 작업만 「바로 알려요」이고, 나머지는 오지 않을 회차를 약속하지 않는다.
     @Test
     fun theHintPromisesAnImmediateTellOnlyForTheTasksThatWaitOnAPerson() {
-        for (status in listOf(ChatTaskStatus.REVIEW, ChatTaskStatus.BLOCKED)) {
+        // 사람을 기다리는 상태는 하나(검토)로 모였고, 옛 이름으로 적힌 기록도
+        // 읽을 때 접혀 그 하나로 들어온다 — 그래서 둘 다 「바로 알려요」다.
+        for (status in listOf(ChatTaskStatus.REVIEW, ChatTaskStatus.normalise("blocked"))) {
             val hint = chatTaskRequestHint(status)
             assertTrue(status, hint.contains("바로 알려요"))
             assertTrue(status, hint.contains("대화로는 보내지 않아요"))
