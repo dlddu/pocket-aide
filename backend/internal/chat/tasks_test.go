@@ -960,8 +960,8 @@ func TestTasks_TheProductStateDiagramDeclaresExactlyTheStatusesWeAnswer(t *testi
 			t.Fatalf("an arrow names %q, which is not a declared state", side)
 		}
 	}
-	if len(declared) != 5 {
-		t.Fatalf("declared states = %v, want the five the panel draws", declared)
+	if len(declared) != len(answered) {
+		t.Fatalf("declared states = %v, want the %d this route answers", declared, len(answered))
 	}
 }
 
@@ -971,6 +971,6 @@ func TestTasks_TheProductStateDiagramDeclaresExactlyTheStatusesWeAnswer(t *testi
 func taskStatusesForTest() []string {
 	return []string{
 		chat.TaskStatusReview, chat.TaskStatusRunning, chat.TaskStatusPlanned,
-		chat.TaskStatusCompleted, chat.TaskStatusUnknown,
+		chat.TaskStatusCompleted, chat.TaskStatusCancelled, chat.TaskStatusUnknown,
 	}
 }
