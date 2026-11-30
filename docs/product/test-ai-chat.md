@@ -228,6 +228,43 @@ pocket-aide#441 이고 **아직 열려 있다** — 머지·배포·마이그레
 > 달라지지 않는다 — 그 전이의 소유자는 상위 레포이고, 여기서는 **다음 조회가 가져온 값이 화면에 그대로 보이는지**를
 > 본다.
 
+> **후보 — 아직 확정이 아니다(2026-11-30 확인).** 위 두 문단은 **상위 레포 main 기준의 현재 사실**이다. 상위
+> 레포에 전이를 서버가 정하도록 바꾸는 변경이 **초안(draft)으로 올라와 있다** —
+> [`dlddu/session-platform#291`](https://github.com/dlddu/session-platform/pull/291) AC-N15, 확인한 head
+> `2c71c712cd923e5a0060be0d30b8b5c6669cfc0f`, base `bdad46ab852bd79d15997f001451de42c7c47300`. 그 head 는
+> **draft 이고 검사 4건이 실패 중**이며(`pr-gate` · `test / data-plane (lint + unit)` ·
+> `test / static gates (docs <-> code)` · `e2e / API e2e (shard 2/5)`) 상위 레포의
+> `docs/session-ledger.md` 는 **아직 그 PR 에 들어 있지 않다**(서버 담당이 같은 PR 에서 고친다). 그래서 이 문서는
+> 그것을 **현재 제품 동작으로 적지 않는다** — 아래는 **대조할 후보**의 범위이고, 최종 일치는 공개된 **안정 head**
+> 로만 선언한다.
+>
+> 버전으로 갈린다 — 상위 레포 슬롯 스키마 **v3**(= 지금 main)에서는 위에 적은 대로 전이 제약이 없고 접수
+> (`review` → `planned`)와 사람의 요청 없이 `review` 를 떠나지 못하게 하는 가드만 코드에 있다. 후보는
+> **v4**(`workSchemaVersionEnforced`)로 올리면서 (a) **사건 표** — 상태 짝의 그래프가 아니라 사건마다 한 행
+> (`create`·`amend`·`claim`·`hold`·`ask`·`receive_request`·`resume`·`complete`·`correct`·`cancel`·
+> `cancel_backfill`)을 두고 표에 없는 짝을 거절, (b) **payload·근거 검증** — 그 사건이 **이 작업·이 턴·이 버전**
+> 위에서 실제로 일어났는지, (c) **DB intent 행과 트리거 두 개** — 새 작업은 `planned` + intent 가 있어야 들어가고,
+> status 를 바꾸는 UPDATE 는 같은 `(작업, 다음 버전, 보일 상태, 떠난 상태)` intent 가 없으면 ABORT 된다. v4 를
+> 모르는 옛 이미지는 v3 에 남아 종전처럼 동작한다.
+>
+> **보안 보장으로 넓히지 않는다.** 트리거는 *이 파일을 거치지 않는* 일반 쓰기(raw SQL·디버그 UPDATE·묻지 않는
+> 다음 writer)를 **닫히는 방향으로** 막는 것이고, 스키마를 바꿀 수 있는 주체까지 막지는 못한다 — intent 행을 스스로
+> 넣거나 트리거를 지울 수 있는 자리에는 적용되지 않는다. PR 이나 main 병합은 **운영 배포가 아니다**.
+>
+> **후보의 미충족은 목표 동작이 아니다.** 확인한 그 head 에서 보고된 것들은 **결함**이고, 이 문서가 기대값으로
+> 옮겨 적지 않는다: 완료 기준 **텍스트가 있고 열린 요청이 0** 이기만 하면 **worker 의 최종 응답 근거 없이** 완료가
+> 통과하고(`requireGenericWriteEvidence` 의 `complete`), `complete` 가 `planned` 에서도 허용되어 **인수된 적 없는**
+> 일이 끝난 것이 되며, claim 의 근거가 **이 작업의 아무 턴(지난 종료 턴 포함)에 instruction 이 있는지**를 세는
+> 것이어서 과거 턴으로 claim 이 성립할 수 있고, `amend` 의 출발 상태에 **취소가 빠져 있어** 취소된 작업의
+> 같은-상태 메타 수정이 거절된다. 합법적 경로(인수 → 진행 → **근거 있는** 완료), `planned`·`running` 에서의 다른
+> `review` 진입 사건과 실제 질문 선택지, 같은 상태 취소 메타 수정, 정정·백필의 경계는 **서버 최종 구현과 실측으로**
+> 대조할 항목이다.
+>
+> 이 레포가 보는 것은 어느 쪽이든 같다 — pocket-aide 는 상태를 **읽기만** 하고, 테스트는 「모니터가 적은 상태가
+> 화면에 그대로 보이는지」를 본다. 정식 값 여섯(`planned`·`running`·`review`·`completed`·`cancelled`·`unknown`),
+> 원장의 `blocked` 를 `review` 로 읽는 호환과 모르는 값의 `unknown` 처리, `completed` 와 구별되는 종료로서의
+> `cancelled`, 그리고 `review` 를 떠나는 **공식 제출 하나**라는 출구는 이 후보가 바뀌어도 그대로다.
+
 ## 전이별 근거
 
 | 전이 | 누가 무엇을 하나 | 근거의 종류 |
