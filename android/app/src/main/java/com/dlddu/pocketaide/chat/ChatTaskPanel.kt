@@ -21,7 +21,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -30,6 +34,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.dlddu.pocketaide.designsystem.Area
@@ -41,6 +47,7 @@ import com.dlddu.pocketaide.designsystem.DesignTokens
 private val PANEL_AREA = Area.AiChat
 private val SPINNER_SIZE = 18.dp
 private val SPINNER_STROKE = 2.dp
+private val PIN_ICON_SIZE = 14.dp
 private const val MUTED_OPACITY = 0.55f
 private const val CHIP_OPACITY = 0.12f
 private const val CHIP_SELECTED_OPACITY = 0.22f
@@ -49,10 +56,10 @@ private val CHIP_BORDER = 1.dp
 /**
  * The task ledger of the session answering this conversation.
  *
- * The panel reads the ledger and never writes it: picking a status pill or
- * hiding completed work changes what is drawn, not what the ledger says, and
- * choosing a task opens a detail pane whose only outward action is a message
- * sent into this same conversation.
+ * The panel reads the ledger and never writes it: picking a status pill,
+ * hiding completed work or pinning a task changes what is drawn, not what the
+ * ledger says, and choosing a task opens a detail pane whose only outward
+ * action is a message sent into this same conversation.
  */
 @Composable
 fun ChatTaskPanel(
@@ -60,6 +67,7 @@ fun ChatTaskPanel(
     filter: ChatTaskFilter,
     onFilterChange: (ChatTaskFilter) -> Unit,
     onSelect: (ChatTask) -> Unit,
+    onTogglePin: (ChatTask) -> Unit,
     // Held by the caller so the reading position survives collapsing the panel
     // and stepping into a task's detail and back.
     listState: LazyListState,
@@ -97,8 +105,18 @@ fun ChatTaskPanel(
                 )
             }
 
+            // Pinning is an order on top of the filter, not a way past it: the
+            // pills and the completed hide decide the rows, and the pins decide
+            // which of those rows is read first.
             else -> when (val empty = filter.emptiness(state.tasks)) {
-                null -> TaskList(filter.select(state.tasks), listState, onSelect)
+                null -> TaskList(
+                    chatTasksPinnedFirst(filter.select(state.tasks), state.pinned),
+                    state.pinned,
+                    listState,
+                    onSelect,
+                    onTogglePin,
+                )
+
                 else -> EmptyNote(empty, filter, onFilterChange)
             }
         }
@@ -290,7 +308,13 @@ private fun HideCompletedToggle(hidden: Boolean, onChange: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun TaskList(tasks: List<ChatTask>, listState: LazyListState, onSelect: (ChatTask) -> Unit) {
+private fun TaskList(
+    tasks: List<ChatTask>,
+    pinned: Set<String>,
+    listState: LazyListState,
+    onSelect: (ChatTask) -> Unit,
+    onTogglePin: (ChatTask) -> Unit,
+) {
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().testTag("chat.tasks.list"),
@@ -300,12 +324,19 @@ private fun TaskList(tasks: List<ChatTask>, listState: LazyListState, onSelect: 
             vertical = DesignTokens.Spacing.lg,
         ),
     ) {
-        items(tasks, key = { it.id }) { task -> TaskCard(task, onSelect) }
+        items(tasks, key = { it.id }) { task ->
+            TaskCard(task, task.id in pinned, onSelect, onTogglePin)
+        }
     }
 }
 
 @Composable
-private fun TaskCard(task: ChatTask, onSelect: (ChatTask) -> Unit) {
+private fun TaskCard(
+    task: ChatTask,
+    pinned: Boolean,
+    onSelect: (ChatTask) -> Unit,
+    onTogglePin: (ChatTask) -> Unit,
+) {
     val ink = DesignTokens.Colors.ink(PANEL_AREA)
     val shape = RoundedCornerShape(DesignTokens.Radius.card)
     Column(
@@ -331,6 +362,7 @@ private fun TaskCard(task: ChatTask, onSelect: (ChatTask) -> Unit) {
                 modifier = Modifier.weight(1f).testTag("chat.tasks.item.title"),
             )
             StatusBadge(task.status)
+            PinToggle(task, pinned, onTogglePin)
         }
         if (task.description.isNotBlank()) {
             Text(
@@ -370,6 +402,50 @@ internal fun StatusBadge(status: String, tag: String = "chat.tasks.item.status.$
             .padding(horizontal = DesignTokens.Spacing.sm, vertical = DesignTokens.Spacing.xs)
             .testTag(tag),
     )
+}
+
+/**
+ * Keeps one task at the top of the list, or lets it back into its place.
+ *
+ * A pinned row says so in a word as well as in the filled pin: the colour and
+ * the fill of an icon are the two things a reader cannot be assumed to make out,
+ * and the pin is the one control here that leaves a mark the next launch still
+ * carries. The description says which way the tap goes, and neither says
+ * anything about the work — pinning sends nothing and changes no record, only
+ * this device's own order.
+ */
+@Composable
+private fun PinToggle(task: ChatTask, pinned: Boolean, onTogglePin: (ChatTask) -> Unit) {
+    val ink = DesignTokens.Colors.ink(PANEL_AREA)
+    val tone = if (pinned) DesignTokens.Colors.accent(PANEL_AREA) else ink.copy(alpha = MUTED_OPACITY)
+    val shape = RoundedCornerShape(DesignTokens.Radius.chip)
+    Row(
+        Modifier
+            .clip(shape)
+            .then(if (pinned) Modifier.background(tone.copy(alpha = CHIP_OPACITY)) else Modifier)
+            .border(CHIP_BORDER, if (pinned) tone else DesignTokens.Colors.rule(PANEL_AREA), shape)
+            .toggleable(value = pinned, role = Role.Checkbox) { onTogglePin(task) }
+            .semantics { contentDescription = if (pinned) "작업 고정 해제" else "작업 고정" }
+            .padding(horizontal = DesignTokens.Spacing.sm, vertical = DesignTokens.Spacing.xs)
+            .testTag("chat.tasks.item.pin.${task.id}"),
+        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+            contentDescription = null,
+            tint = tone,
+            modifier = Modifier.size(PIN_ICON_SIZE),
+        )
+        if (pinned) {
+            Text(
+                "고정",
+                style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
+                color = tone,
+                modifier = Modifier.testTag("chat.tasks.item.pinned.${task.id}"),
+            )
+        }
+    }
 }
 
 @Composable

@@ -50,6 +50,10 @@ data class ChatTasksUiState(
     val truncated: Boolean = false,
     val hasLoaded: Boolean = false,
     val error: ChatTaskError? = null,
+    // The tasks this device keeps at the top, read from its own settings for
+    // [sessionId]. It is not part of the ledger's answer, so a task that is
+    // pinned and a task that is not are the same row to the backend.
+    val pinned: Set<String> = emptySet(),
 ) {
     val isLoading: Boolean get() = !hasLoaded && error == null
     val isEmpty: Boolean get() = hasLoaded && error == null && tasks.isEmpty()
@@ -155,7 +159,13 @@ data class ChatTaskRequestUiState(
     val error: ChatTaskRequestError? = null,
 )
 
-class ChatViewModel(private val api: ApiClient) : ViewModel() {
+class ChatViewModel(
+    private val api: ApiClient,
+    // Device-local by the user's decision, so it defaults to a store that
+    // outlives nothing: a test, a preview or any caller that has no device
+    // settings to speak for gets pins that work and are never written down.
+    private val pins: ChatTaskPinStore = InMemoryChatTaskPinStore(),
+) : ViewModel() {
     private val _state = MutableStateFlow(ChatUiState())
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
 
@@ -489,6 +499,23 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
         }
     }
 
+    /**
+     * Pins [task] to the top of the panel, or takes the pin off.
+     *
+     * It changes this device's settings and nothing else — no request is sent,
+     * the task's own records are untouched, and another device signed in to the
+     * same account keeps its own pins. A session the panel has not named yet
+     * cannot be pinned in, because a pin with no session to hang on could not
+     * be read back and would look like a pin that was quietly dropped.
+     */
+    fun toggleTaskPin(task: ChatTask) {
+        val current = _tasks.value
+        if (current.sessionId.isEmpty()) return
+        val next = if (task.id in current.pinned) current.pinned - task.id else current.pinned + task.id
+        _tasks.update { it.copy(pinned = next) }
+        pins.save(current.sessionId, next)
+    }
+
     /** Clears the last request's outcome once the panel has shown it. */
     fun dismissTaskRequest() {
         _taskRequest.update { it.copy(stored = null, replayed = false, relay = null, error = null) }
@@ -627,6 +654,13 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
             // A reply that lost its race is stale; applying it would move the
             // panel backwards.
             if (mine != taskReadSeq) return
+            // The pins on screen are the ones this device wrote for the session
+            // the rows came from, so they are read again only when that session
+            // changes: a poll every few seconds does not go back to the
+            // settings for an answer it already has, and a pin made between two
+            // polls is not undone by the older one.
+            val current = _tasks.value
+            val pinned = if (current.sessionId == list.sessionId) current.pinned else pins.load(list.sessionId)
             _tasks.update {
                 // A reply for another session replaces the list outright — two
                 // sessions' tasks are never shown together, and the conversation
@@ -638,6 +672,7 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
                     truncated = list.truncated,
                     hasLoaded = true,
                     error = null,
+                    pinned = pinned,
                 )
             }
         } catch (e: CancellationException) {
