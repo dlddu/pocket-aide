@@ -209,11 +209,11 @@ func (e *Engine) TaskMaterials(ctx context.Context, userID int64, taskID string)
 	if err != nil {
 		return out, err
 	}
-	if conv.platformSessionID == "" {
+	if conv.PlatformSessionID == "" {
 		return out, ErrNoConversation
 	}
-	out.SessionID = conv.platformSessionID
-	fold, err := e.foldTaskTurns(ctx, conv.platformSessionID, taskID)
+	out.SessionID = conv.PlatformSessionID
+	fold, err := e.foldTaskTurns(ctx, conv.PlatformSessionID, taskID)
 	if err != nil {
 		return out, err
 	}
