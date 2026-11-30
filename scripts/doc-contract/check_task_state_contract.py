@@ -220,13 +220,27 @@ def main():
             bad(f"`{v}` 에 라벨이 없다 — 「알 수 없음」으로 떨어진다")
 
     # 4) 패널이 실제로 쓰는 숨김 문구를 문서가 그대로 쓴다
+    # 숨김 토글과 「숨겼다」 빈 목록 문구를 패널 소스에서 읽어, 문서가 그 말을
+    # 그대로 쓰는지 본다. 문구는 사용자가 읽는 것이므로 문서가 옛 말을 들고
+    # 있으면 시나리오의 기대값이 실제 화면과 어긋난다.
     toggle = re.findall(r'"(끝난 작업 [^"]*)"', panel)
+    empty = re.findall(r'"(끝난 작업을 숨기고 있어요[^"]*)"', panel)
     if not toggle:
         bad(f"{PANEL} 에서 끝난 작업 숨김 문구를 읽지 못했다")
-    else:
-        notes.append(f"panel   : hide strings = {sorted(set(toggle))}")
-        if "완료 숨기기" in doc or "완료 숨김" in doc:
-            bad("문서가 옛 라벨 「완료 숨기기/숨김」을 쓴다 — 패널은 「끝난 작업 …」이다")
+    if not empty:
+        bad(f"{PANEL} 에서 끝난 작업 숨김 빈 목록 문구를 읽지 못했다")
+    notes.append(f"panel   : hide strings = {sorted(set(toggle))} · empty = {empty}")
+    for stale, why in (
+        ("완료 숨기기", "패널 토글은 「끝난 작업 숨기기」다"),
+        ("완료 숨김", "패널 토글은 「끝난 작업 숨김」이다"),
+        ("완료한 작업을 숨기고 있어요", "패널은 「끝난 작업을 숨기고 있어요」로 적는다"),
+        ("「완료 표시하기」", "패널 되돌리기는 「끝난 작업 표시하기」다"),
+    ):
+        if stale in doc:
+            bad(f"문서가 옛 문구 「{stale}」를 쓴다 — {why}")
+    for real in toggle + empty:
+        if real not in doc:
+            bad(f"문서가 패널의 실제 문구 「{real}」를 쓰지 않는다")
 
     # 5) 문서의 상태도가 여섯을 모두 선언한다
     block = state_block(doc)
