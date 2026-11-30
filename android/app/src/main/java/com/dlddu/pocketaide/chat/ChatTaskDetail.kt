@@ -895,8 +895,9 @@ private fun Note(text: String, color: androidx.compose.ui.graphics.Color, tag: S
 
 
 /**
- * One task's turns, oldest first — the work itself, and the last thing on the
- * pane.
+ * One task's turns, newest first — the work itself, and the last thing on the
+ * pane. The latest exchange is at the top and "이전 내용 더 보기" adds older
+ * ones below it.
  *
  * Each turn is shown as the exchange it was: the person's words, the
  * instruction that went to the session doing the work, that session's own
@@ -1043,6 +1044,11 @@ private fun OpenTurns(
             )
 
             else -> {
+                // Newest first, which is the order the page arrives in: the
+                // latest exchange is at the top of the section, and "이전 내용
+                // 더 보기" underneath adds older ones below it. Each exchange
+                // stays one card, so a request and the answer to it are read
+                // together even though the cards themselves run backwards.
                 turns.turns.forEach { TurnCard(it) }
                 if (turns.hasMore) {
                     val shape = RoundedCornerShape(DesignTokens.Radius.chip)
