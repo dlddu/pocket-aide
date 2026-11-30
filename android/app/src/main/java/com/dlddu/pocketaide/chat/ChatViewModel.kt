@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dlddu.pocketaide.api.ApiClient
 import com.dlddu.pocketaide.api.ApiException
+import com.dlddu.pocketaide.api.Conditional
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,11 +75,21 @@ data class ChatTasksUiState(
  * Loading, empty, a page and a failure are separate on purpose: an empty list
  * means this task has had no exchange yet, and a failure must not look like
  * that.
+ *
+ * Nothing in here is read until somebody opens the exchanges. The pane's
+ * other fields — what the task is for, what is being asked, what there is to
+ * say back — come from the task list the panel already polls, so a pane whose
+ * exchanges are closed holds this at its default and has asked for nothing.
+ *
+ * [signal] is what the task list said about the task's exchanges when this
+ * page was read. Re-opening a page whose signal still matches reads nothing;
+ * a signal that moved is an exchange that happened, and the page is read
+ * again.
  */
 data class ChatTaskTurnsUiState(
     val taskId: String = "",
-    val task: ChatTaskTurnTask = ChatTaskTurnTask(),
     val taskVersion: Long = 0,
+    val signal: ChatTaskHistorySignal = ChatTaskHistorySignal.none,
     val turns: List<ChatTaskTurn> = emptyList(),
     val nextCursor: Long = 0,
     val isLoading: Boolean = false,
@@ -88,8 +99,51 @@ data class ChatTaskTurnsUiState(
     val isEmpty: Boolean get() = hasLoaded && error == null && turns.isEmpty()
     val hasMore: Boolean get() = nextCursor > 0
 
-    /** The choices the latest turn offers, which are the only current ones. */
-    val offered: List<ChatTaskTurnChoice> get() = turns.lastOrNull()?.choices ?: emptyList()
+    /**
+     * The choices the latest turn offers, which are the only current ones. The
+     * turns are newest first, so the latest one is the first of them.
+     */
+    val offered: List<ChatTaskTurnChoice> get() = turns.firstOrNull()?.choices ?: emptyList()
+
+    /**
+     * Whether this already holds [taskId]'s exchanges as of [want], so opening
+     * them again reads nothing. A failure is not holding them: somebody who
+     * opens the section again is asking for another try.
+     */
+    fun holds(taskId: String, want: ChatTaskHistorySignal): Boolean =
+        this.taskId == taskId && signal == want && error == null && (hasLoaded || isLoading)
+}
+
+/**
+ * The review materials of the task whose pane is open.
+ *
+ * It is read when a task is opened and again when the task list says that
+ * task's exchanges moved — the same signal the exchanges themselves use, so
+ * nothing is asked of the session to find out whether something is worth
+ * asking for. Nothing reads this for a task nobody opened, and the task list
+ * carries none of it, so a panel of twenty rows still reads twenty rows.
+ *
+ * [signal] is what the task list said when this was read. Opening the same task
+ * again on the same signal reads nothing.
+ */
+data class ChatTaskMaterialsUiState(
+    val taskId: String = "",
+    val signal: ChatTaskHistorySignal = ChatTaskHistorySignal.none,
+    val materials: ChatTaskMaterials = ChatTaskMaterials(),
+    val isLoading: Boolean = false,
+    val hasLoaded: Boolean = false,
+    val error: ChatTaskMaterialsError? = null,
+) {
+    /** Read, and the records had nothing to review. */
+    val isEmpty: Boolean get() = hasLoaded && error == null && !materials.hasAny
+
+    /**
+     * Whether this already holds [taskId]'s materials as of [want]. A failure
+     * is not holding them: somebody who opens the task again is asking for
+     * another try.
+     */
+    fun holds(taskId: String, want: ChatTaskHistorySignal): Boolean =
+        this.taskId == taskId && signal == want && error == null && (hasLoaded || isLoading)
 }
 
 data class ChatTaskRequestUiState(
@@ -97,6 +151,10 @@ data class ChatTaskRequestUiState(
     val isStoring: Boolean = false,
     val stored: ChatTaskTurnRef? = null,
     val replayed: Boolean = false,
+    // What became of telling the monitor, when there was something to tell.
+    // Null is "nothing to tell", which the pane says as neither success nor
+    // failure of a handover — because there was none.
+    val relay: ChatTaskRequestRelay? = null,
     val error: ChatTaskRequestError? = null,
 )
 
@@ -113,9 +171,35 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
     private val _taskTurns = MutableStateFlow(ChatTaskTurnsUiState())
     val taskTurns: StateFlow<ChatTaskTurnsUiState> = _taskTurns.asStateFlow()
 
+    private val _taskMaterials = MutableStateFlow(ChatTaskMaterialsUiState())
+    val taskMaterials: StateFlow<ChatTaskMaterialsUiState> = _taskMaterials.asStateFlow()
+
+    // The newest message id a read has delivered — not one appended by send,
+    // which could be newer than a reply the polls have not fetched yet.
+    private var cursor: Long? = null
+    private var etag: String? = null
+
+    // readSeq orders the conversation's reads the way taskReadSeq orders the
+    // panel's. The poll loop and the sync button both call load(), so two reads
+    // are in the air whenever somebody taps while a poll is out; a reply that is
+    // no longer the newest read's is dropped rather than applied, because its
+    // pending/queued would put the screen back to a state it has already left.
+    private var readSeq = 0L
+
     // taskReadSeq orders the panel's reads. A reply that is not the newest
     // read's is dropped, so a slow answer cannot overwrite a fresher one.
     private var taskReadSeq = 0L
+
+    // materialsReadSeq orders the review-material reads the same way, so an
+    // answer for a task the pane has left lands nowhere instead of appearing
+    // under whichever task is open by then.
+    private var materialsReadSeq = 0L
+
+    // turnsReadSeq does the same for the exchanges, which are read per task and
+    // only when somebody opens them. Switching tasks or closing the pane moves
+    // it, so a page that was still in the air lands nowhere instead of
+    // appearing under whichever task is open by then.
+    private var turnsReadSeq = 0L
 
     suspend fun pollWhileVisible() {
         while (coroutineContext.isActive) {
@@ -185,6 +269,13 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
      * task, so the pane shows the choices that hold now rather than the ones it
      * was refused on. Neither path touches the draft — the caller clears it only
      * on [onStored].
+     *
+     * A store re-reads the list too. The ledger moves on a stored request — a
+     * task that was waiting on this person is received as "예정" in the same
+     * commit that stored it — and that status belongs to the server, so it is
+     * read rather than guessed at here. Without the re-read the panel would keep
+     * saying "검토" until the next poll came round; with a local edit instead, a
+     * late reply could show a status the ledger never had.
      */
     internal suspend fun runTaskRequest(
         task: ChatTask,
@@ -196,6 +287,7 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
     ) {
         if (performTaskRequest(task, requestID, request, choiceTurnId)) {
             onStored()
+            loadTasks()
             return
         }
         if (_taskRequest.value.error == ChatTaskRequestError.STALE_CHOICE) {
@@ -204,47 +296,126 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
         }
     }
 
-    fun loadTaskTurns(taskId: String) {
-        viewModelScope.launch { performTaskTurns(taskId, more = false) }
+    /**
+     * Reads [task]'s exchanges, and only when the pane does not already hold
+     * them. Called when somebody opens the section and whenever the panel's
+     * poll says something happened on the task whose section is open — so a
+     * closed section reads nothing, the first open reads one page of that one
+     * task, and opening it again after nothing changed reads nothing.
+     *
+     * The "nothing changed" answer comes from the task list the panel already
+     * polls ([ChatTaskHistorySignal]), so nothing is asked of the session to
+     * find out whether something is worth asking for.
+     */
+    fun loadTaskTurns(task: ChatTask) {
+        viewModelScope.launch { openTaskTurns(task) }
+    }
+
+    /**
+     * Opening them, as one suspending step so it can be driven without a main
+     * looper. True when a page was actually read — false is "the pane already
+     * holds this", which is the answer that costs nothing.
+     */
+    internal suspend fun openTaskTurns(task: ChatTask): Boolean {
+        val want = ChatTaskHistorySignal.of(task)
+        if (_taskTurns.value.holds(task.id, want)) return false
+        return performTaskTurns(task.id, want, more = false)
+    }
+
+    /** Reads this task's exchanges again, whatever the pane is holding — the retry. */
+    fun reloadTaskTurns(task: ChatTask) {
+        viewModelScope.launch { performTaskTurns(task.id, ChatTaskHistorySignal.of(task), more = false) }
     }
 
     fun loadMoreTaskTurns() {
         val state = _taskTurns.value
         if (!state.hasMore || state.isLoading) return
-        viewModelScope.launch { performTaskTurns(state.taskId, more = true) }
+        viewModelScope.launch { performTaskTurns(state.taskId, state.signal, more = true) }
     }
 
-    /** Forgets the turns once that task's pane is closed. */
+    /**
+     * Forgets the exchanges once that task's pane is closed, and gives up on a
+     * page still in the air — the next pane opens with nothing read, which is
+     * what it shows.
+     */
     fun clearTaskTurns() {
+        turnsReadSeq++
         _taskTurns.value = ChatTaskTurnsUiState()
     }
 
-    internal suspend fun performTaskTurns(taskId: String, more: Boolean): Boolean {
+    internal suspend fun performTaskTurns(
+        taskId: String,
+        signal: ChatTaskHistorySignal,
+        more: Boolean,
+    ): Boolean {
         val current = _taskTurns.value
-        if (current.isLoading) return false
-        val after = if (more && current.taskId == taskId) current.nextCursor else 0
-        val kept = if (more && current.taskId == taskId) current.turns else emptyList()
-        _taskTurns.value = current.copy(taskId = taskId, turns = kept, isLoading = true, error = null)
+        // Paging is same-task and additive, so a second one while the first is
+        // in flight would append the same page twice. A first page for another
+        // task is not blocked: it supersedes, and the older read's reply is
+        // dropped by the sequence below.
+        if (more && current.isLoading) return false
+        if (!more && current.isLoading && current.taskId == taskId && current.signal == signal) return false
+        val mine = ++turnsReadSeq
+        val sameTask = current.taskId == taskId
+        // Paging goes backwards: the cursor is the oldest exchange on screen and
+        // the page it asks for is the ones before that. A read that is not
+        // paging has no bound, which is "from this task's latest exchange" —
+        // so the first thing a person sees is the newest page, not the oldest.
+        val before = if (more && sameTask) current.nextCursor else 0
+        val kept = if (sameTask) current.turns else emptyList()
+        val keptCursor = if (sameTask) current.nextCursor else 0
+        // What is already on screen stays there until the new page replaces it.
+        // A re-read happens while somebody is reading — a turn arrived on the
+        // task whose section is open — and blanking a long exchange to a
+        // spinner would take away what they were reading to announce that
+        // there is now more of it. Another task's page is not kept: that one is
+        // not this task's to show.
+        val shown = if (sameTask) current.turns else emptyList()
+        _taskTurns.value = current.copy(
+            taskId = taskId,
+            signal = signal,
+            turns = shown,
+            // The cursor stays with what is still on screen. A re-read of the
+            // latest page folds into those turns rather than replacing them, so
+            // the exchanges they can still page back to have not gone anywhere.
+            // Another task's cursor is not this task's.
+            nextCursor = if (sameTask) current.nextCursor else 0,
+            isLoading = true,
+            // A first page that never arrives leaves the pane unread rather
+            // than holding an empty history it never read — unless something is
+            // still on screen from the read before it, which *was* read.
+            hasLoaded = more || shown.isNotEmpty(),
+            error = null,
+        )
         return try {
-            val page = api.chatTaskTurns(taskId, after, CHAT_TASK_TURNS_PAGE)
+            val page = api.chatTaskTurns(taskId, before, CHAT_TASK_TURNS_PAGE)
+            // A page that lost its race belongs to a task the pane has left, or
+            // to a pane that is closed. Showing it would put one task's
+            // exchanges under another's name.
+            if (mine != turnsReadSeq) return false
+            // Pages arrive newest first: a page asked for below what is on
+            // screen is appended under it, and a re-read of the latest page is
+            // folded into the top. [mergeChatTaskTurns] is what keeps a turn
+            // the parent filled in place from arriving twice, and what refuses
+            // to glue two runs that do not meet.
+            val merged = mergeChatTaskTurns(kept, keptCursor, page, more)
             _taskTurns.value = ChatTaskTurnsUiState(
                 taskId = taskId,
-                task = page.task,
                 taskVersion = page.taskVersion,
-                // Pages arrive oldest first and are appended in that order, so
-                // the pane reads top to bottom as it happened.
-                turns = kept + page.turns,
-                nextCursor = page.nextCursor,
+                signal = signal,
+                turns = merged.turns,
+                nextCursor = merged.nextCursor,
                 hasLoaded = true,
             )
             true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // The platform's four answers stay four different things: a task
-            // this slot does not have, a session with no live pod, a
-            // deployment that keeps no work records, and anything else. None
-            // of them is "this task has no work".
+            if (mine != turnsReadSeq) return false
+            // The platform's answers stay different things: a task this slot
+            // does not have, a session with no live pod, a deployment that
+            // keeps no work records, one that cannot read them latest-first
+            // yet, and anything else. None of them is "this task has no work".
             _taskTurns.value = _taskTurns.value.copy(
                 isLoading = false,
                 hasLoaded = true,
@@ -254,9 +425,87 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
         }
     }
 
+    /**
+     * Reads [task]'s review materials, or does nothing when the pane already
+     * holds them for this signal. One call, for the one task that is open.
+     */
+    fun loadTaskMaterials(task: ChatTask) {
+        viewModelScope.launch { openTaskMaterials(task) }
+    }
+
+    /**
+     * Reading them, as one suspending step so it can be driven without a main
+     * looper. True when an answer was actually read — false is "the pane
+     * already holds this", which costs nothing.
+     */
+    internal suspend fun openTaskMaterials(task: ChatTask): Boolean {
+        val want = ChatTaskHistorySignal.of(task)
+        if (_taskMaterials.value.holds(task.id, want)) return false
+        return performTaskMaterials(task.id, want)
+    }
+
+    /** Reads them again whatever the pane holds — the retry. */
+    fun reloadTaskMaterials(task: ChatTask) {
+        viewModelScope.launch { performTaskMaterials(task.id, ChatTaskHistorySignal.of(task)) }
+    }
+
+    /** Forgets them once the pane is closed, and gives up on one in the air. */
+    fun clearTaskMaterials() {
+        materialsReadSeq++
+        _taskMaterials.value = ChatTaskMaterialsUiState()
+    }
+
+    internal suspend fun performTaskMaterials(
+        taskId: String,
+        signal: ChatTaskHistorySignal,
+    ): Boolean {
+        val current = _taskMaterials.value
+        if (current.isLoading && current.taskId == taskId && current.signal == signal) return false
+        val mine = ++materialsReadSeq
+        val sameTask = current.taskId == taskId
+        // What is already on screen stays there while a re-read runs. A re-read
+        // happens because a turn arrived, and blanking the pull requests
+        // somebody is reading to announce that there may now be more of them
+        // takes away the thing they opened the task for. Another task's
+        // materials are not kept: those are not this task's to show.
+        _taskMaterials.value = ChatTaskMaterialsUiState(
+            taskId = taskId,
+            signal = signal,
+            materials = if (sameTask) current.materials else ChatTaskMaterials(),
+            isLoading = true,
+            hasLoaded = sameTask && current.hasLoaded,
+        )
+        return try {
+            val answer = api.chatTaskMaterials(taskId)
+            // An answer that lost its race belongs to a task the pane has left.
+            if (mine != materialsReadSeq) return false
+            // An answer about another task is not this task's, however it got
+            // here: showing it would put one task's pull requests under
+            // another's name.
+            if (answer.taskId.isNotEmpty() && answer.taskId != taskId) return false
+            _taskMaterials.value = ChatTaskMaterialsUiState(
+                taskId = taskId,
+                signal = signal,
+                materials = answer,
+                hasLoaded = true,
+            )
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (mine != materialsReadSeq) return false
+            _taskMaterials.value = _taskMaterials.value.copy(
+                isLoading = false,
+                hasLoaded = true,
+                error = ChatTaskMaterialsError.from(e),
+            )
+            false
+        }
+    }
+
     /** Clears the last request's outcome once the panel has shown it. */
     fun dismissTaskRequest() {
-        _taskRequest.update { it.copy(stored = null, replayed = false, error = null) }
+        _taskRequest.update { it.copy(stored = null, replayed = false, relay = null, error = null) }
     }
 
     internal suspend fun performTaskRequest(
@@ -288,6 +537,7 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
                 taskId = task.id,
                 stored = stored.turn,
                 replayed = stored.replayed,
+                relay = stored.relay,
             )
             return true
         } catch (e: CancellationException) {
@@ -298,31 +548,81 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
         }
     }
 
+    /**
+     * Reads the conversation: only what came after the last read, and nothing
+     * at all when the server answers 304. The whole conversation is read when
+     * there is no read to continue from — before the first one, and whenever an
+     * answer turns out to be a different conversation than the one on screen,
+     * whose ids this cursor says nothing about.
+     */
     internal suspend fun load() {
+        val mine = ++readSeq
         try {
-            val view = api.chat()
+            val after = cursor
+            val known = _state.value.conversation?.id
+            if (after == null || known == null) {
+                loadAll(mine)
+            } else {
+                when (val reply = api.chat(after, etag)) {
+                    // Nothing changed, so nothing is applied — in particular the
+                    // messages on screen are not replaced by the empty body.
+                    Conditional.NotModified -> Unit
+                    is Conditional.Fresh ->
+                        if (reply.value.conversation.id != known) {
+                            loadAll(mine)
+                        } else if (mine == readSeq) {
+                            applyView(reply.value, merging = true)
+                            etag = reply.etag
+                        }
+                }
+            }
+            if (mine != readSeq) return
             _state.update {
-                it.copy(
-                    conversation = view.conversation,
-                    messages = view.messages,
-                    pending = view.pending,
-                    queued = view.queued,
-                    hasLoaded = true,
-                    error = if (it.error == ChatError.UNREACHABLE) null else it.error,
-                )
+                it.copy(hasLoaded = true, error = if (it.error == ChatError.UNREACHABLE) null else it.error)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            // A superseded read's failure is not the screen's: a newer read has
+            // answered, and its outcome is the one the screen is showing.
+            if (mine != readSeq) return
             _state.update { it.copy(hasLoaded = true, error = ChatError.from(e)) }
         }
     }
 
-    // Pulls the conversation right away instead of waiting for the next poll
-    // tick — for history the server added while the tab wasn't visible. The
-    // background poll loop keeps calling load() on its own schedule the whole
-    // time; both calls are plain reads that each replace state with the
-    // server's current truth, so running at the same time is harmless.
+    private suspend fun loadAll(mine: Long) {
+        // Checked before the request, not only after it: a superseded read that
+        // was answered with another conversation would otherwise fall back to
+        // reading that whole conversation — megabytes on a long one — just to
+        // throw the answer away. The newest read is already reading it.
+        if (mine != readSeq) return
+        val view = api.chat()
+        // Checked again: the newest read can change while this one is in the
+        // air, and then this answer is not the screen's to apply.
+        if (mine != readSeq) return
+        applyView(view, merging = false)
+        etag = null
+    }
+
+    private fun applyView(view: ChatView, merging: Boolean) {
+        _state.update {
+            it.copy(
+                conversation = view.conversation,
+                messages = if (merging) it.messages.merging(view.messages) else view.messages,
+                pending = view.pending,
+                queued = view.queued,
+            )
+        }
+        val newest = view.messages.lastOrNull()?.id ?: 0L
+        cursor = if (merging) maxOf(cursor ?: 0L, newest) else newest
+    }
+
+    // Reads right away instead of waiting for the next poll tick, and reads the
+    // same way a poll does: what came after the last read. A tap is therefore
+    // the cost of one poll rather than of the whole conversation, which on a
+    // long one was megabytes (PRD-AI채팅.AC1, 2026-11-28 개정). The background
+    // poll loop keeps calling load() on its own schedule the whole time; the
+    // two overlapping is what readSeq is for.
     internal suspend fun performSync(): Boolean {
         if (!_state.value.canSync) return false
         _state.update { it.copy(isSyncing = true) }

@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -108,6 +110,7 @@ fun ChatScreen(api: ApiClient) {
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
     val taskRequest by viewModel.taskRequest.collectAsStateWithLifecycle()
     val taskTurns by viewModel.taskTurns.collectAsStateWithLifecycle()
+    val taskMaterials by viewModel.taskMaterials.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     // The draft and the panel's open/closed choice survive a fold, a rotation
     // and a trip through the back stack, so neither is lost by the layout
@@ -120,6 +123,12 @@ fun ChatScreen(api: ApiClient) {
     var filterStatus by rememberSaveable { mutableStateOf<String?>(null) }
     var hideFinished by rememberSaveable { mutableStateOf(false) }
     var openTaskId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Whether the open task's exchanges are open. It is not saved across a
+    // fold or a rotation on purpose: reopening them is one tap, and restoring
+    // them open would read a long exchange that nobody asked for again. Closed
+    // is also what stepping into a task and switching tasks give, which is set
+    // beside the draft below.
+    var turnsOpen by remember { mutableStateOf(false) }
     // The request being written is its own draft, separate from the chat
     // composer's — storing one never touches the other. The key beside it is
     // this draft's identity on the ledger: the backend stores one row per key,
@@ -158,8 +167,11 @@ fun ChatScreen(api: ApiClient) {
             requestKey = newTaskRequestKey()
             requestChoiceTurnId = 0L
             requestChoiceText = ""
+            turnsOpen = false
             viewModel.dismissTaskRequest()
             viewModel.clearTaskTurns()
+        viewModel.clearTaskMaterials()
+            viewModel.clearTaskMaterials()
         }
     }
 
@@ -197,12 +209,23 @@ fun ChatScreen(api: ApiClient) {
             requestKey = newTaskRequestKey()
             requestChoiceTurnId = 0L
             requestChoiceText = ""
+            // And with its exchanges closed, so stepping into a task reads
+            // none of them — what is being asked is what the person came for.
+            // Switching from another task closes them for the same reason, and
+            // drops the page that was read for that other task.
+            turnsOpen = false
             viewModel.dismissTaskRequest()
+            viewModel.clearTaskTurns()
+        viewModel.clearTaskMaterials()
+            viewModel.clearTaskMaterials()
         },
         onCloseTask = {
             openTaskId = null
+            turnsOpen = false
             viewModel.dismissTaskRequest()
             viewModel.clearTaskTurns()
+        viewModel.clearTaskMaterials()
+            viewModel.clearTaskMaterials()
         },
         taskRequest = taskRequest,
         requestDraft = requestDraft,
@@ -226,8 +249,20 @@ fun ChatScreen(api: ApiClient) {
             requestChoiceText = choice.requestText
         },
         turns = taskTurns,
-        onLoadTurns = { openTask?.let { viewModel.loadTaskTurns(it.id) } },
+        turnsOpen = turnsOpen,
+        onToggleTurns = { turnsOpen = !turnsOpen },
+        // Reads one page of this one task's exchanges, and only when the pane
+        // is not already holding them — the view model compares the task row's
+        // own exchange signal, so reopening after nothing happened asks for
+        // nothing. Retry is the one that reads regardless.
+        onLoadTurns = { openTask?.let { viewModel.loadTaskTurns(it) } },
+        onRetryTurns = { openTask?.let { viewModel.reloadTaskTurns(it) } },
         onLoadMoreTurns = viewModel::loadMoreTaskTurns,
+        materials = taskMaterials,
+        // One read for the one open task, skipped when the pane already holds
+        // this task's answer for the same exchange signal. Retry reads anyway.
+        onLoadMaterials = { openTask?.let { viewModel.loadTaskMaterials(it) } },
+        onRetryMaterials = { openTask?.let { viewModel.reloadTaskMaterials(it) } },
         // The draft is cleared only once the backend has stored the request,
         // and the next request gets a new key then; a failure leaves both as
         // they are, so the same words retry as the same request.
@@ -295,10 +330,22 @@ internal fun ChatPanes(
     onRequestDraftChange: (String) -> Unit,
     onChoicePicked: (ChatTaskChoice) -> Unit,
     turns: ChatTaskTurnsUiState,
+    // Whether the open task's exchanges are open. Closed is where a task
+    // starts, and closed means nothing of them has been read.
+    turnsOpen: Boolean,
+    onToggleTurns: () -> Unit,
     onLoadTurns: () -> Unit,
+    onRetryTurns: () -> Unit,
     onLoadMoreTurns: () -> Unit,
+    // What there is to review on the open task, read once for that task.
+    materials: ChatTaskMaterialsUiState,
+    onLoadMaterials: () -> Unit,
+    onRetryMaterials: () -> Unit,
     onStoreRequest: () -> Unit,
 ) {
+    // Opening a recorded address is the platform's own browser handoff — the
+    // app shows pull requests, it does not render them.
+    val uriHandler = LocalUriHandler.current
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -363,8 +410,20 @@ internal fun ChatPanes(
                             onChoicePicked = onChoicePicked,
                             request = taskRequest,
                             turns = turns,
+                            turnsOpen = turnsOpen,
+                            onToggleTurns = onToggleTurns,
                             onLoadTurns = onLoadTurns,
+                            onRetryTurns = onRetryTurns,
                             onLoadMoreTurns = onLoadMoreTurns,
+                            materials = materials,
+                            onLoadMaterials = onLoadMaterials,
+                            onRetryMaterials = onRetryMaterials,
+                            // A recorded address opens in the browser. A row
+                            // without one is not a tap at all, so nothing here
+                            // can navigate to a guessed address.
+                            onOpenArtifact = { artifact ->
+                                if (artifact.openable) uriHandler.openUri(artifact.url)
+                            },
                             // No reply gate: the request becomes the task's next
                             // turn, not part of the reply being written.
                             onStore = onStoreRequest,

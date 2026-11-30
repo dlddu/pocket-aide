@@ -29,7 +29,8 @@ data class ChatTask(
     val description: String = "",
     @SerialName("completion_criteria") val completionCriteria: String = "",
     // How many exchanges this task has had, so the row can say it has history
-    // without being opened.
+    // without being opened — and so the detail pane can tell whether the
+    // exchanges it already read are still current without reading them again.
     @SerialName("turns_total") val turnsTotal: Long = 0,
     // Whether this task was carried over from the retired ledger. The panel
     // uses it to avoid presenting a carried-over task as one written here.
@@ -44,7 +45,38 @@ data class ChatTask(
     // The turn [choices] were offered on. It goes back with a pick, and the
     // platform refuses one from a turn the task has moved past.
     @SerialName("choice_turn_id") val choiceTurnId: Long = 0,
+    // What that same turn said, so the pane can put the words the choices
+    // answer directly above them. Null when the session offers no choices, and
+    // null from a backend that does not send it yet — the pane then falls back
+    // to what it showed before rather than losing the question.
+    @SerialName("choice_turn") val choiceTurn: ChatTaskChoiceTurn? = null,
 )
+
+/**
+ * What the turn that offered [ChatTask.choices] said: the words that were sent,
+ * the parent's account of what came back, and the question those choices are
+ * answers to.
+ *
+ * It comes from the same read of the same turn as the choices and
+ * [ChatTask.choiceTurnId], so the sentences on screen and the words above them
+ * cannot be two different turns. The app never fills a blank one from
+ * elsewhere: a field the records do not have is left out, because a turn that
+ * only asked is the ordinary case and borrowing another turn's words would put
+ * them in this turn's mouth.
+ *
+ * There is no response here on purpose. The session's verbatim answer is the
+ * long part, it is already there when somebody opens the exchanges, and it is
+ * not what a person needs in order to read the question in front of them.
+ */
+@Serializable
+data class ChatTaskChoiceTurn(
+    val request: String = "",
+    val explanation: String = "",
+    val question: String = "",
+) {
+    /** Whether the records gave this turn anything to show above its choices. */
+    val hasAny: Boolean get() = request.isNotBlank() || explanation.isNotBlank() || question.isNotBlank()
+}
 
 /**
  * The open turn on a task: what was asked, what the session is asking back,
@@ -55,6 +87,11 @@ data class ChatTask(
  * next turn now, so "something is waiting" is "its latest turn has not ended"
  * rather than a tally of rows beside the task — and there is no request
  * lifecycle to poll, because the turn ending is what settles it.
+ *
+ * [request] is still what the route answers, and so still read here. The pane
+ * draws the words from the task's exchanges instead — that turn's own request,
+ * read only when somebody opens them — so nothing on screen depends on this
+ * copy. It is kept because the field is the route's shape, not the pane's.
  */
 @Serializable
 data class ChatTaskWaiting(
@@ -192,6 +229,44 @@ data class ChatTaskFilter(
 enum class ChatTaskEmptiness { NO_TASKS, FILTERED, FINISHED_HIDDEN }
 
 /**
+ * What the task list already says about a task's exchanges, as one value.
+ *
+ * The detail pane reads the exchanges themselves only when somebody opens
+ * them, so it needs a cheap way to tell "the page I am holding is still the
+ * current one" from "something happened and I should read again". Every field
+ * here is one the panel's own poll already carries, so comparing them costs no
+ * request at all — the panel is the signal, and no second one is invented.
+ *
+ * What each field catches: [turnsTotal] a new exchange, [latestTurnId] and
+ * [running] the open one being taken up, [status] the task moving, and
+ * [choiceTurnId] the session offering different sentences. A turn finishing
+ * drops the open turn, which moves [latestTurnId] too.
+ *
+ * [none] is what a pane holding nothing has. Its [turnsTotal] is -1 so it can
+ * never equal a real task's — a task with no exchanges yet has 0, and reading
+ * "already current" from that would leave the pane empty for good.
+ */
+data class ChatTaskHistorySignal(
+    val turnsTotal: Long = -1,
+    val latestTurnId: Long = 0,
+    val running: Boolean = false,
+    val status: String = "",
+    val choiceTurnId: Long = 0,
+) {
+    companion object {
+        val none = ChatTaskHistorySignal()
+
+        fun of(task: ChatTask): ChatTaskHistorySignal = ChatTaskHistorySignal(
+            turnsTotal = task.turnsTotal,
+            latestTurnId = task.waiting?.turnId ?: 0,
+            running = task.waiting?.running ?: false,
+            status = task.status,
+            choiceTurnId = task.choiceTurnId,
+        )
+    }
+}
+
+/**
  * The turn a stored request became.
  *
  * It is not a chat message: it is written to the session's own records and
@@ -223,7 +298,45 @@ data class ChatTaskRequestStored(
     // True when this id had already stored the same words: the app's retry of
     // an answer it never saw, not a second request.
     val replayed: Boolean = false,
+    // What became of telling the monitor, when there was something to tell.
+    // Null is "nothing to tell" — an ordinary task nobody was waiting on, or a
+    // session whose platform does not run a separate monitor — and is never a
+    // failure: the request is stored in every case.
+    val relay: ChatTaskRequestRelay? = null,
 )
+
+/**
+ * The handover to the monitor that was waiting on this answer.
+ *
+ * A task waiting for the person's judgement is one the monitor has stopped
+ * looking at, so pressing 요청 등록 on it used to leave the words sitting in the
+ * records until that monitor's next pass. The platform now tells it at once,
+ * and this says whether that landed — which is a different fact from both
+ * "stored" and "done", and the pane says all three differently.
+ */
+@Serializable
+data class ChatTaskRequestRelay(
+    val state: String = "",
+    val attempts: Long = 0,
+) {
+    /** The monitor has it: running now if it was free, queued if it was busy. */
+    val accepted: Boolean get() = state == ACCEPTED
+
+    /**
+     * Recorded and not delivered. Not lost — it is kept on the session's own
+     * storage and the monitor's standing round reads the same turn — so the
+     * sentence for this is "later", never "failed".
+     */
+    val pending: Boolean get() = state == PENDING
+
+    /** A second delivery, after one whose acknowledgement went missing. */
+    val redelivered: Boolean get() = attempts > 1
+
+    companion object {
+        const val ACCEPTED = "accepted"
+        const val PENDING = "pending"
+    }
+}
 
 /**
  * Why a request could not be stored. Each is a different sentence because the
@@ -264,6 +377,44 @@ enum class ChatTaskRequestError(val message: String) {
  * into the message, so nothing is sent that the person did not write.
  */
 fun chatTaskRequestText(request: String): String = request.trim()
+
+/**
+ * What the pane says once a request is stored.
+ *
+ * Three facts, never collapsed: the request is stored, the monitor has been
+ * given it, and the work is done. Only the first two can be said here — the
+ * third is the turn ending, which this answer cannot know — so every sentence
+ * stops short of it on purpose. A handover that has not landed says "later",
+ * not "failed": the record is kept and the monitor's own round reads the same
+ * turn.
+ */
+fun chatTaskRequestNote(replayed: Boolean, relay: ChatTaskRequestRelay?): String {
+    val stored = if (replayed) "이미 저장된 요청이에요" else "요청 저장됨"
+    return when {
+        relay == null -> "$stored · 모니터가 다음 확인 때 접수해요"
+        relay.accepted && relay.redelivered ->
+            "$stored · 모니터에 다시 전달했어요(앞 전달의 회신이 유실됐어요) · 처리됐다는 뜻은 아니에요"
+        relay.accepted -> "$stored · 모니터에 전달했어요 · 처리됐다는 뜻은 아니에요"
+        relay.pending -> "$stored · 모니터에 아직 닿지 못했어요. 기록은 남았고 다음 확인 때 읽혀요"
+        else -> "$stored · 모니터가 다음 확인 때 접수해요"
+    }
+}
+
+/**
+ * What the pane says before anything is stored, which differs by what the task
+ * is waiting on.
+ *
+ * A task waiting for the person is one the monitor has stopped looking at, so
+ * registering a request on it is the thing that gets it going again — and the
+ * person should know that rather than being told to wait for a pass that was
+ * never going to come on its own. Every other task is found on that pass, and
+ * saying otherwise would promise something the platform does not do.
+ */
+fun chatTaskRequestHint(status: String): String = if (ChatTaskStatus.needsAttention(status)) {
+    "등록하면 이 작업의 기록에 남고, 이 작업을 기다리던 모니터에게 바로 알려요. 대화로는 보내지 않아요."
+} else {
+    "등록하면 이 작업의 기록에 남고, 모니터가 다음 확인 때 접수해요. 대화로는 보내지 않아요."
+}
 
 /**
  * Whether a draft still carries the pick it was filled from.
