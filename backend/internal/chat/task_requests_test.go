@@ -37,6 +37,10 @@ type requestPlatform struct {
 	// status, when set, is answered instead of storing.
 	status int
 	body   string
+	// rawBodies is every request body exactly as it went out. Decoding into a
+	// struct would silently accept a field the app must never send, so the
+	// bytes are kept to be checked against the whole allowed set.
+	rawBodies [][]byte
 }
 
 type storedRequest struct {
@@ -54,6 +58,9 @@ func newRequestPlatform() *requestPlatform {
 
 func (p *requestPlatform) Do(_ context.Context, method, path string, body []byte) (int, []byte, error) {
 	p.calls = append(p.calls, method+" "+path)
+	if body != nil {
+		p.rawBodies = append(p.rawBodies, append([]byte(nil), body...))
+	}
 	if method != http.MethodPost || !strings.Contains(path, "/work/tasks/") {
 		return http.StatusNotFound, nil, nil
 	}
@@ -376,4 +383,60 @@ func TestCreateTaskRequest_RelaysTheHandoverToTheMonitor(t *testing.T) {
 	if unknown.Relay != nil {
 		t.Fatalf("an unknown handover state reached the app: %+v", unknown.Relay)
 	}
+}
+
+// The app's one write may say what the person asked and nothing else. A status
+// in this body would be the app moving the task itself, which is the one thing
+// the agreed model gives to the monitor alone — and a field this route happens
+// to ignore today is a field a later platform could start honouring, so the
+// whole payload is pinned rather than only the fields that are read.
+func TestCreateTaskRequest_SendsTheWordsAndNothingThatCouldMoveTheTask(t *testing.T) {
+	store, engine, platform := requestEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	platform.tasks["sess-1"] = map[string]bool{"t1": true}
+	platform.latestTurn["t1"] = 9
+
+	// Both shapes the app can send: a pick, and the person's own words.
+	if _, err := engine.CreateTaskRequest(context.Background(), 1, "t1", "req-1", "이대로 가 줘", 9); err != nil {
+		t.Fatalf("store a pick: %v", err)
+	}
+	if _, err := engine.CreateTaskRequest(context.Background(), 1, "t1", "req-2", "직접 쓴 말", 0); err != nil {
+		t.Fatalf("store free text: %v", err)
+	}
+	if len(platform.rawBodies) != 2 {
+		t.Fatalf("bodies = %d, want one per store", len(platform.rawBodies))
+	}
+
+	allowed := map[string]bool{"id": true, "text": true, "author": true, "choice_turn_id": true}
+	for i, raw := range platform.rawBodies {
+		var sent map[string]any
+		if err := json.Unmarshal(raw, &sent); err != nil {
+			t.Fatalf("body %d is not an object: %v", i, err)
+		}
+		for key := range sent {
+			if !allowed[key] {
+				t.Fatalf("body %d sent %q — the app may only say what the person asked: %v", i, key, sent)
+			}
+		}
+		// Named rather than left to the allow-list alone, because these are the
+		// fields that would turn a request into a state change or a permission.
+		for _, forbidden := range []string{"status", "state", "approved", "approval", "execution_authorized"} {
+			if _, ok := sent[forbidden]; ok {
+				t.Fatalf("body %d carries %q: %v", i, forbidden, sent)
+			}
+		}
+	}
+	// Free text names no turn, so staleness cannot refuse the person's own words.
+	if _, ok := mustBody(t, platform.rawBodies[1])["choice_turn_id"]; ok {
+		t.Fatalf("free text named a turn: %s", platform.rawBodies[1])
+	}
+}
+
+func mustBody(t *testing.T, raw []byte) map[string]any {
+	t.Helper()
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("body is not an object: %v", err)
+	}
+	return out
 }

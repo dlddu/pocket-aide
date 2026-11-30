@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -747,5 +749,187 @@ func TestTasks_ARepeatedRowUnderBothNamesIsOneReviewTask(t *testing.T) {
 	}
 	if list.Counts[chat.TaskStatusReview] != 1 {
 		t.Fatalf("counts = %v, want the repeat counted once", list.Counts)
+	}
+}
+
+// receiptPlatform is the two routes a submission actually touches, in one fake:
+// the read the panel polls and the write the request box performs. It applies
+// the platform's own receipt rule — a stored request moves the task to
+// `planned` **only when the stored status is `review`** — so a test can show
+// what the fold does and does not reach.
+type receiptPlatform struct {
+	status map[string]string // task id -> the status the slot holds
+	moved  []string          // task ids the receipt rule moved, in order
+}
+
+func (p *receiptPlatform) Do(_ context.Context, method, path string, _ []byte) (int, []byte, error) {
+	switch {
+	case method == http.MethodGet && strings.Contains(path, "/work/tasks?"):
+		rows := []string{}
+		for _, id := range []string{"t-legacy", "t-review"} {
+			if s, ok := p.status[id]; ok {
+				rows = append(rows, fmt.Sprintf(
+					`{"task":{"id":%q,"title":"작업","status":%q},"turns_total":1}`, id, s))
+			}
+		}
+		body := fmt.Sprintf(`{"tasks":[%s],"next_cursor":""}`, strings.Join(rows, ","))
+		return http.StatusOK, []byte(body), nil
+	case method == http.MethodPost && strings.Contains(path, "/requests"):
+		rest := strings.TrimPrefix(path, "/sessions/")
+		_, rest, _ = strings.Cut(rest, "/work/tasks/")
+		taskID, _, _ := strings.Cut(rest, "/requests")
+		if _, ok := p.status[taskID]; !ok {
+			return http.StatusNotFound, []byte(`{"error":"no task"}`), nil
+		}
+		// The receipt is the platform's, in the same transaction as the turn,
+		// and it keys off the status the slot holds — not off whatever a reader
+		// folded that status into.
+		if p.status[taskID] == TaskStatusReviewWire {
+			p.status[taskID] = "planned"
+			p.moved = append(p.moved, taskID)
+		}
+		return http.StatusCreated, []byte(
+			`{"turn":{"id":7,"request":"이거 해 줘","origin":"app_request"},"replayed":false}`), nil
+	}
+	return http.StatusNotFound, nil, nil
+}
+
+// TaskStatusReviewWire is the wire value the receipt rule keys off. Spelled out
+// rather than taken from the package so this fake stands for the platform
+// rather than for us.
+const TaskStatusReviewWire = "review"
+
+// The fold and the submission receipt, together, on a record written before the
+// fold. A legacy `blocked` task is shown as review, so the person can submit on
+// it — and the receipt that would move a review task to `planned` is the
+// platform's, keyed off the status the slot holds. The fold is a reader's
+// display and does not reach it, so this task stays where the slot leaves it.
+//
+// That is the honest outcome, not a wish: the panel never shows a status the
+// slot does not hold, and nothing here fabricates `planned` to make the screen
+// match the diagram.
+func TestTasks_FoldedLegacyBlockedDoesNotForgeTheServersReceipt(t *testing.T) {
+	store, _, _ := workEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	platform := &receiptPlatform{status: map[string]string{
+		"t-legacy": legacyBlockedStatus, "t-review": TaskStatusReviewWire,
+	}}
+	engine := chat.NewEngine(store, platform, nil)
+	t.Cleanup(engine.Wait)
+
+	// Both rows reach the person as the one judgment status.
+	before, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"t-legacy", "t-review"} {
+		if got := taskByID(t, before, id).Status; got != chat.TaskStatusReview {
+			t.Fatalf("%s = %q before any submission, want %q", id, got, chat.TaskStatusReview)
+		}
+	}
+	if before.Counts[chat.TaskStatusReview] != 2 {
+		t.Fatalf("counts = %v, want both under the one chip", before.Counts)
+	}
+
+	for _, id := range []string{"t-review", "t-legacy"} {
+		if _, err := engine.CreateTaskRequest(context.Background(), 1, id, "req-"+id, "이거 해 줘", 0); err != nil {
+			t.Fatalf("store on %s: %v", id, err)
+		}
+	}
+
+	after, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The row the slot holds as review was received, so the panel reads planned.
+	if got := taskByID(t, after, "t-review").Status; got != chat.TaskStatusPlanned {
+		t.Fatalf("t-review = %q after submitting, want the %q the slot wrote", got, chat.TaskStatusPlanned)
+	}
+	// The legacy row is still what the slot holds, read through the fold. The
+	// panel does not claim a receipt the platform did not make.
+	if got := taskByID(t, after, "t-legacy").Status; got != chat.TaskStatusReview {
+		t.Fatalf("t-legacy = %q, want %q — the fold is display, not a write", got, chat.TaskStatusReview)
+	}
+	if len(platform.moved) != 1 || platform.moved[0] != "t-review" {
+		t.Fatalf("the slot moved %v, want only the row it holds as review", platform.moved)
+	}
+	// And no status ever left this app: the receipt is the slot's own.
+	if after.Counts[chat.TaskStatusReview] != 1 || after.Counts[chat.TaskStatusPlanned] != 1 {
+		t.Fatalf("counts = %v", after.Counts)
+	}
+}
+
+// The state diagram in the product test document and the statuses this route
+// answers are one fact, so they are compared rather than kept in step by hand.
+// A diagram node this route cannot answer would be a status the panel is told
+// to draw and never gets; a status this route answers that the diagram does not
+// declare would be a chip nobody agreed to.
+//
+// Only the node set is pinned here. Which arrows the diagram draws is the
+// product owner's to revise, and a test that froze them would fail every time
+// that document is edited for a reason this package has no part in.
+func TestTasks_TheProductStateDiagramDeclaresExactlyTheStatusesWeAnswer(t *testing.T) {
+	const doc = "../../../docs/product/test-ai-chat.md"
+	raw, err := os.ReadFile(doc)
+	if err != nil {
+		t.Fatalf("read %s: %v", doc, err)
+	}
+	body := string(raw)
+	open := strings.Index(body, "```mermaid")
+	if open < 0 {
+		t.Fatalf("%s has no mermaid block — the diagram is the contract this compares against", doc)
+	}
+	diagram := body[open:]
+	if end := strings.Index(diagram[len("```mermaid"):], "```"); end >= 0 {
+		diagram = diagram[:len("```mermaid")+end]
+	}
+
+	// state "planned 「예정」" as planned
+	declared := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^\s*state\s+"[^"]*"\s+as\s+(\w+)\s*$`).
+		FindAllStringSubmatch(diagram, -1) {
+		declared[m[1]] = true
+	}
+	answered := map[string]bool{}
+	for _, s := range taskStatusesForTest() {
+		answered[s] = true
+	}
+	for node := range declared {
+		if !answered[node] {
+			t.Fatalf("the diagram declares %q but this route never answers it", node)
+		}
+	}
+	for status := range answered {
+		if !declared[status] {
+			t.Fatalf("this route answers %q but the diagram declares no such state", status)
+		}
+	}
+	// The retired name is not a state of its own anywhere in the diagram.
+	if declared[legacyBlockedStatus] {
+		t.Fatalf("the diagram still declares a %q state", legacyBlockedStatus)
+	}
+	// Every arrow has to land on a declared state, or the diagram would promise
+	// a place the panel cannot show.
+	for _, m := range regexp.MustCompile(`(?m)^\s*(\w+)\s*-->\s*(\w+)\s*:`).
+		FindAllStringSubmatch(diagram, -1) {
+		for _, side := range []string{m[1], m[2]} {
+			if side == "[*]" || declared[side] {
+				continue
+			}
+			t.Fatalf("an arrow names %q, which is not a declared state", side)
+		}
+	}
+	if len(declared) != 5 {
+		t.Fatalf("declared states = %v, want the five the panel draws", declared)
+	}
+}
+
+// taskStatusesForTest is the display set as the package exports it, named here
+// so the comparison above reads as "what this route answers" rather than as a
+// list retyped in a test.
+func taskStatusesForTest() []string {
+	return []string{
+		chat.TaskStatusReview, chat.TaskStatusRunning, chat.TaskStatusPlanned,
+		chat.TaskStatusCompleted, chat.TaskStatusUnknown,
 	}
 }
