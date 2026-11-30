@@ -931,9 +931,22 @@ func TestTasks_TheProductStateDiagramDeclaresExactlyTheStatusesWeAnswer(t *testi
 		FindAllStringSubmatch(diagram, -1) {
 		declared[m[1]] = true
 	}
+	// 기대 집합은 손으로 적지 않는다 — 대시보드가 실제로 쓰는 경로를 불러
+	// 그 응답의 `counts` 키를 읽는다. 작업이 하나도 없어도 도메인마다 0 이
+	// 시드되므로(`emptyTaskList`), 이 키 집합이 곧 이 라우트가 답하는 상태
+	// 전부다. 여기에 이름을 다시 적으면 명단이 둘이 되고, 둘은 갈라진다.
+	store, engine, _ := workEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	list, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatalf("tasks: %v", err)
+	}
 	answered := map[string]bool{}
-	for _, s := range taskStatusesForTest() {
-		answered[s] = true
+	for status := range list.Counts {
+		answered[status] = true
+	}
+	if len(answered) == 0 {
+		t.Fatal("the route answered no status counts — the comparison would pass on nothing")
 	}
 	for node := range declared {
 		if !answered[node] {
@@ -959,18 +972,5 @@ func TestTasks_TheProductStateDiagramDeclaresExactlyTheStatusesWeAnswer(t *testi
 			}
 			t.Fatalf("an arrow names %q, which is not a declared state", side)
 		}
-	}
-	if len(declared) != len(answered) {
-		t.Fatalf("declared states = %v, want the %d this route answers", declared, len(answered))
-	}
-}
-
-// taskStatusesForTest is the display set as the package exports it, named here
-// so the comparison above reads as "what this route answers" rather than as a
-// list retyped in a test.
-func taskStatusesForTest() []string {
-	return []string{
-		chat.TaskStatusReview, chat.TaskStatusRunning, chat.TaskStatusPlanned,
-		chat.TaskStatusCompleted, chat.TaskStatusCancelled, chat.TaskStatusUnknown,
 	}
 }

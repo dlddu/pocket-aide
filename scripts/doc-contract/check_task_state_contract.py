@@ -27,7 +27,6 @@ from pathlib import Path
 
 DOC = "docs/product/test-ai-chat.md"
 GO = "backend/internal/chat/tasks.go"
-GO_TEST = "backend/internal/chat/tasks_test.go"
 KT = "android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTasks.kt"
 PANEL = "android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTaskPanel.kt"
 LEGACY = "blocked"
@@ -182,16 +181,6 @@ def main():
     if doc is None or go is None or kt is None or panel is None:
         report()
     go_order, go_legacy, _ = go_domain(go)
-    # 테스트가 도메인을 베껴 둔 자리도 본다 — 복제본이 뒤처지면 CI 가 문서를
-    # 거절하므로, 문서·소스와 함께 한 자리에서 대조한다.
-    gotest = read(root, GO_TEST)
-    test_order = None
-    if gotest:
-        m = re.search(r"func taskStatusesForTest\(\) \[\]string \{\s*return \[\]string\{(.*?)\}", gotest, re.S)
-        if not m:
-            bad(f"{GO_TEST} 에서 `taskStatusesForTest` 를 읽지 못했다")
-        else:
-            test_order = [n.lower() for n in re.findall(r"chat\.TaskStatus(\w+)", m.group(1))]
     kt_order, kt_finished, kt_labels, kt_consts, kt_private = kt_domain(kt)
     if go_order is None or kt_order is None:
         report()
@@ -201,8 +190,6 @@ def main():
     notes.append(f"android : finished = {kt_finished} · labels = {kt_labels}")
 
     # 1) 서버와 앱이 같은 여섯을 같은 순서로 말한다
-    if test_order is not None and test_order != [v for v in go_order]:
-        bad(f"{GO_TEST} `taskStatusesForTest` {test_order} 가 서버 `taskStatuses` {go_order} 와 다르다")
     if go_order != kt_order:
         bad(f"서버 `taskStatuses` {go_order} 와 앱 `order` {kt_order} 가 다르다")
     canonical = kt_order
