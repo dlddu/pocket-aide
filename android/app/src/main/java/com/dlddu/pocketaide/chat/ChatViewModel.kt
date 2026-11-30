@@ -99,8 +99,11 @@ data class ChatTaskTurnsUiState(
     val isEmpty: Boolean get() = hasLoaded && error == null && turns.isEmpty()
     val hasMore: Boolean get() = nextCursor > 0
 
-    /** The choices the latest turn offers, which are the only current ones. */
-    val offered: List<ChatTaskTurnChoice> get() = turns.lastOrNull()?.choices ?: emptyList()
+    /**
+     * The choices the latest turn offers, which are the only current ones. The
+     * turns are newest first, so the latest one is the first of them.
+     */
+    val offered: List<ChatTaskTurnChoice> get() = turns.firstOrNull()?.choices ?: emptyList()
 
     /**
      * Whether this already holds [taskId]'s exchanges as of [want], so opening
@@ -148,6 +151,10 @@ data class ChatTaskRequestUiState(
     val isStoring: Boolean = false,
     val stored: ChatTaskTurnRef? = null,
     val replayed: Boolean = false,
+    // What became of telling the monitor, when there was something to tell.
+    // Null is "nothing to tell", which the pane says as neither success nor
+    // failure of a handover — because there was none.
+    val relay: ChatTaskRequestRelay? = null,
     val error: ChatTaskRequestError? = null,
 )
 
@@ -262,6 +269,13 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
      * task, so the pane shows the choices that hold now rather than the ones it
      * was refused on. Neither path touches the draft — the caller clears it only
      * on [onStored].
+     *
+     * A store re-reads the list too. The ledger moves on a stored request — a
+     * task that was waiting on this person is received as "예정" in the same
+     * commit that stored it — and that status belongs to the server, so it is
+     * read rather than guessed at here. Without the re-read the panel would keep
+     * saying "검토" until the next poll came round; with a local edit instead, a
+     * late reply could show a status the ledger never had.
      */
     internal suspend fun runTaskRequest(
         task: ChatTask,
@@ -273,6 +287,7 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
     ) {
         if (performTaskRequest(task, requestID, request, choiceTurnId)) {
             onStored()
+            loadTasks()
             return
         }
         if (_taskRequest.value.error == ChatTaskRequestError.STALE_CHOICE) {
@@ -342,8 +357,13 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
         if (!more && current.isLoading && current.taskId == taskId && current.signal == signal) return false
         val mine = ++turnsReadSeq
         val sameTask = current.taskId == taskId
-        val after = if (more && sameTask) current.nextCursor else 0
-        val kept = if (more && sameTask) current.turns else emptyList()
+        // Paging goes backwards: the cursor is the oldest exchange on screen and
+        // the page it asks for is the ones before that. A read that is not
+        // paging has no bound, which is "from this task's latest exchange" —
+        // so the first thing a person sees is the newest page, not the oldest.
+        val before = if (more && sameTask) current.nextCursor else 0
+        val kept = if (sameTask) current.turns else emptyList()
+        val keptCursor = if (sameTask) current.nextCursor else 0
         // What is already on screen stays there until the new page replaces it.
         // A re-read happens while somebody is reading — a turn arrived on the
         // task whose section is open — and blanking a long exchange to a
@@ -355,9 +375,11 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
             taskId = taskId,
             signal = signal,
             turns = shown,
-            // A first page is page one: the previous read's cursor is not this
-            // read's, and keeping it would offer "더 보기" for a page nobody has.
-            nextCursor = if (more) current.nextCursor else 0,
+            // The cursor stays with what is still on screen. A re-read of the
+            // latest page folds into those turns rather than replacing them, so
+            // the exchanges they can still page back to have not gone anywhere.
+            // Another task's cursor is not this task's.
+            nextCursor = if (sameTask) current.nextCursor else 0,
             isLoading = true,
             // A first page that never arrives leaves the pane unread rather
             // than holding an empty history it never read — unless something is
@@ -366,19 +388,23 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
             error = null,
         )
         return try {
-            val page = api.chatTaskTurns(taskId, after, CHAT_TASK_TURNS_PAGE)
+            val page = api.chatTaskTurns(taskId, before, CHAT_TASK_TURNS_PAGE)
             // A page that lost its race belongs to a task the pane has left, or
             // to a pane that is closed. Showing it would put one task's
             // exchanges under another's name.
             if (mine != turnsReadSeq) return false
+            // Pages arrive newest first: a page asked for below what is on
+            // screen is appended under it, and a re-read of the latest page is
+            // folded into the top. [mergeChatTaskTurns] is what keeps a turn
+            // the parent filled in place from arriving twice, and what refuses
+            // to glue two runs that do not meet.
+            val merged = mergeChatTaskTurns(kept, keptCursor, page, more)
             _taskTurns.value = ChatTaskTurnsUiState(
                 taskId = taskId,
                 taskVersion = page.taskVersion,
                 signal = signal,
-                // Pages arrive oldest first and are appended in that order, so
-                // the pane reads top to bottom as it happened.
-                turns = kept + page.turns,
-                nextCursor = page.nextCursor,
+                turns = merged.turns,
+                nextCursor = merged.nextCursor,
                 hasLoaded = true,
             )
             true
@@ -386,10 +412,10 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
             throw e
         } catch (e: Exception) {
             if (mine != turnsReadSeq) return false
-            // The platform's four answers stay four different things: a task
-            // this slot does not have, a session with no live pod, a
-            // deployment that keeps no work records, and anything else. None
-            // of them is "this task has no work".
+            // The platform's answers stay different things: a task this slot
+            // does not have, a session with no live pod, a deployment that
+            // keeps no work records, one that cannot read them latest-first
+            // yet, and anything else. None of them is "this task has no work".
             _taskTurns.value = _taskTurns.value.copy(
                 isLoading = false,
                 hasLoaded = true,
@@ -479,7 +505,7 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
 
     /** Clears the last request's outcome once the panel has shown it. */
     fun dismissTaskRequest() {
-        _taskRequest.update { it.copy(stored = null, replayed = false, error = null) }
+        _taskRequest.update { it.copy(stored = null, replayed = false, relay = null, error = null) }
     }
 
     internal suspend fun performTaskRequest(
@@ -511,6 +537,7 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
                 taskId = task.id,
                 stored = stored.turn,
                 replayed = stored.replayed,
+                relay = stored.relay,
             )
             return true
         } catch (e: CancellationException) {
