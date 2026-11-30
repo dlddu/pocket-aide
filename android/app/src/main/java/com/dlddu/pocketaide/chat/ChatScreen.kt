@@ -112,17 +112,17 @@ fun ChatScreen(api: ApiClient) {
     val taskTurns by viewModel.taskTurns.collectAsStateWithLifecycle()
     val taskMaterials by viewModel.taskMaterials.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
-    // The draft and the panel's open/closed choice survive a fold, a rotation
-    // and a trip through the back stack, so neither is lost by the layout
-    // changing under the user.
+    // The draft survives a fold, a rotation and a trip through the back stack,
+    // so it is not lost by the layout changing under the user.
     var draft by rememberSaveable { mutableStateOf("") }
-    var panelOpen by rememberSaveable { mutableStateOf(true) }
-    // How the panel is being looked at, and which task is open, kept the same
-    // way for the same reason: a fold or a rotation must not silently widen a
-    // narrowed list or close a task the user was working on.
-    var filterStatus by rememberSaveable { mutableStateOf<String?>(null) }
-    var hideCompleted by rememberSaveable { mutableStateOf(false) }
-    var openTaskId by rememberSaveable { mutableStateOf<String?>(null) }
+    // The panel's open/closed choice, how its list is narrowed and which task is
+    // open outlive more than that: stepping to another tab takes this whole
+    // screen out of composition, so they are kept by the view model, which the
+    // tab does not take with it. Coming back stands on the same task's detail,
+    // and a fold or a rotation still must not silently widen a narrowed list or
+    // close a task the user was working on.
+    val panel by viewModel.panel.collectAsStateWithLifecycle()
+    val openTaskId = panel.openTaskId
     // Whether the open task's exchanges are open. It is not saved across a
     // fold or a rotation on purpose: reopening them is one tap, and restoring
     // them open would read a long exchange that nobody asked for again. Closed
@@ -162,7 +162,7 @@ fun ChatScreen(api: ApiClient) {
     // the panel has an answer, so a read in flight closes nothing.
     LaunchedEffect(openTaskId, tasks.hasLoaded, openTask == null) {
         if (openTaskId != null && openTask == null && tasks.hasLoaded) {
-            openTaskId = null
+            viewModel.closeTask()
             requestDraft = ""
             requestKey = newTaskRequestKey()
             requestChoiceTurnId = 0L
@@ -186,22 +186,19 @@ fun ChatScreen(api: ApiClient) {
         onDismissNotice = viewModel::dismissNotice,
         onCancelQueued = viewModel::cancelQueued,
         listState = messageList,
-        panelOpen = panelOpen,
-        onTogglePanel = { panelOpen = !panelOpen },
+        panelOpen = panel.open,
+        onTogglePanel = viewModel::togglePanel,
         pollTasks = {
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 viewModel.pollTasksWhileVisible()
             }
         },
         taskListState = taskList,
-        filter = ChatTaskFilter(filterStatus, hideCompleted),
-        onFilterChange = {
-            filterStatus = it.status
-            hideCompleted = it.hideCompleted
-        },
+        filter = panel.filter,
+        onFilterChange = viewModel::narrowTasks,
         openTask = openTask,
         onOpenTask = { task ->
-            openTaskId = task.id
+            viewModel.openTask(task.id)
             // A new task starts with an empty request rather than the last
             // one's words, which belonged to a different task — and with its
             // own key, so the two are never stored as one.
@@ -220,7 +217,7 @@ fun ChatScreen(api: ApiClient) {
             viewModel.clearTaskMaterials()
         },
         onCloseTask = {
-            openTaskId = null
+            viewModel.closeTask()
             turnsOpen = false
             viewModel.dismissTaskRequest()
             viewModel.clearTaskTurns()

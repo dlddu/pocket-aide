@@ -155,9 +155,34 @@ data class ChatTaskRequestUiState(
     val error: ChatTaskRequestError? = null,
 )
 
+/**
+ * Where the chat tab is standing in its task panel: whether the panel is open,
+ * how its list is narrowed, and which task's detail it is showing.
+ *
+ * This is the tab's position rather than the screen's, which is why it is kept
+ * here instead of by the composition that draws it. A tab in RootScreen is one
+ * `when` branch with no saveable state holder, so stepping to another tab takes
+ * ChatScreen out of composition entirely — everything it remembered goes with
+ * it, and a person who was reading one task's detail came back to the list.
+ * Held by the view model, which outlives the branch, the tab is re-entered on
+ * the same task's detail, and back from there still steps to the list rather
+ * than out of the tab (PRD-AI채팅.AC10).
+ */
+data class ChatPanelUiState(
+    val open: Boolean = true,
+    val filter: ChatTaskFilter = ChatTaskFilter(),
+    // The task whose detail is showing, or null for the list. An id, not the
+    // row: the row is resolved from the ledger on every read, so a task that
+    // leaves the ledger closes instead of freezing here.
+    val openTaskId: String? = null,
+)
+
 class ChatViewModel(private val api: ApiClient) : ViewModel() {
     private val _state = MutableStateFlow(ChatUiState())
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
+
+    private val _panel = MutableStateFlow(ChatPanelUiState())
+    val panel: StateFlow<ChatPanelUiState> = _panel.asStateFlow()
 
     private val _tasks = MutableStateFlow(ChatTasksUiState())
     val tasks: StateFlow<ChatTasksUiState> = _tasks.asStateFlow()
@@ -235,6 +260,27 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
 
     fun dismissNotice() {
         _state.update { it.copy(notice = null) }
+    }
+
+    fun togglePanel() {
+        _panel.update { it.copy(open = !it.open) }
+    }
+
+    fun narrowTasks(filter: ChatTaskFilter) {
+        _panel.update { it.copy(filter = filter) }
+    }
+
+    /**
+     * Steps into one task's detail, and [closeTask] steps back out to the list.
+     * Neither reads anything: they move where the tab is standing, and the
+     * screen is what decides which reads that position asks for.
+     */
+    fun openTask(taskId: String) {
+        _panel.update { it.copy(openTaskId = taskId) }
+    }
+
+    fun closeTask() {
+        _panel.update { it.copy(openTaskId = null) }
     }
 
     /**

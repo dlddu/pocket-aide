@@ -139,6 +139,73 @@ class ChatTaskRequestTest {
         )
     }
 
+    // ── 패널이 선 자리 ─────────────────────────────────────────────────────
+
+    // 선 자리는 뷰모델이 들고 있다 — 탭을 옮기면 채팅 화면이 조립에서 빠지므로
+    // 화면이 들고 있던 자리는 사라진다. 여기서는 그 자리가 어떻게 움직이는지와,
+    // 움직이는 데 서버가 필요하지 않다는 것을 본다.
+    @Test
+    fun thePanelStandsOnTheListWithTheWholeLedgerUntilSomebodyMovesIt() = runTest {
+        val vm = ChatViewModel(api())
+
+        val start = vm.panel.value
+        assertTrue("패널은 열린 채로 시작한다", start.open)
+        assertEquals("원장 전체가 보인다", ChatTaskFilter(), start.filter)
+        assertNull("목록에 서 있다", start.openTaskId)
+
+        vm.openTask("t2")
+        assertEquals("t2", vm.panel.value.openTaskId)
+        vm.narrowTasks(ChatTaskFilter(ChatTaskStatus.REVIEW, hideCompleted = true))
+        vm.togglePanel()
+
+        assertEquals("t2", vm.panel.value.openTaskId)
+        assertEquals(ChatTaskFilter(ChatTaskStatus.REVIEW, hideCompleted = true), vm.panel.value.filter)
+        assertFalse(vm.panel.value.open)
+        // 자리를 옮기는 것은 읽는 것이 아니다 — 상세를 열어도 아무 요청이 나가지
+        // 않고, 어느 읽기를 할지는 화면이 정한다.
+        assertEquals(0, server.requestCount)
+    }
+
+    // 뒤로는 목록으로 돌아간다 — 좁혀 둔 것은 그대로이므로 돌아온 목록이 떠날 때
+    // 보던 그 목록이다.
+    @Test
+    fun closingATaskGoesBackToTheListAndLeavesTheNarrowingAlone() = runTest {
+        val vm = ChatViewModel(api())
+        vm.narrowTasks(ChatTaskFilter(hideCompleted = true))
+        vm.openTask("t4")
+
+        vm.closeTask()
+
+        assertNull(vm.panel.value.openTaskId)
+        assertTrue("완료 숨김은 상세를 닫는 것과 다른 선택이다", vm.panel.value.filter.hideCompleted)
+        assertEquals(0, server.requestCount)
+    }
+
+    // 원장을 다시 읽는 것은 자리를 움직이지 않는다 — 폴링이 한 바퀴 돌 때마다
+    // 열어 둔 상세가 닫히거나 좁힌 목록이 넓어지면 안 된다.
+    @Test
+    fun readingTheLedgerAgainDoesNotMoveWhereThePanelStands() = runTest {
+        val vm = ChatViewModel(api())
+        vm.openTask("t2")
+        vm.narrowTasks(ChatTaskFilter(status = ChatTaskStatus.REVIEW))
+
+        server.enqueue(
+            MockResponse().setBody(
+                tasksJson(
+                    listOf(
+                        taskJson("t2", ChatTaskStatus.REVIEW),
+                        taskJson("t3", ChatTaskStatus.RUNNING),
+                    ).joinToString(","),
+                ),
+            ),
+        )
+        vm.loadTasks()
+
+        assertEquals(listOf("t2", "t3"), vm.tasks.value.tasks.map { it.id })
+        assertEquals("t2", vm.panel.value.openTaskId)
+        assertEquals(ChatTaskStatus.REVIEW, vm.panel.value.filter.status)
+    }
+
     // ── 저장하는 것: 사용자가 쓴 그 문장, 그 작업 ──────────────────────────
 
     // 자유 입력은 앞뒤 공백만 떼고 그대로 저장된다 — 앱이 문장을 덧붙이거나
