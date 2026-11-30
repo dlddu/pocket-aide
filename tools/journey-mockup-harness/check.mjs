@@ -432,15 +432,16 @@ const prdCount = checkHubPrds();
 // 이 잡은 경로 필터가 없어 모든 PR 에서 돌므로, 문서만 고친 변경도 걸린다.
 checks++;
 {
-  // 게이트는 이 하네스와 함께 있는 것을 쓰고, 읽는 문서는 ROOT 의 것이다 —
-  // --root 로 다른 트리를 가리키면 같은 판정을 그 트리의 커밋된 문서에 적용한다.
+  // 게이트는 이 하네스와 함께 있는 것을 쓰고, 읽는 트리는 ROOT 다 — 문서와
+  // 서버·앱 소스를 같은 ref 에서 함께 읽어 도메인이 어긋나면 빨개진다.
+  // --root 로 다른 트리를 가리키면 같은 판정을 그 트리의 커밋된 파일에 적용한다.
   const gate = spawnSync('python3', [
     path.join(here, '..', '..', 'scripts', 'doc-contract', 'check_task_state_contract.py'),
-    path.join(ROOT, 'docs', 'product', 'test-ai-chat.md'),
+    ROOT,
   ], { encoding: 'utf8' });
   if (gate.status !== 0) {
     const detail = (gate.stdout || '').trim().split('\n').filter((l) => l.startsWith('  - ') || l.startsWith('FAIL'));
-    fail('8', 'docs/product/test-ai-chat.md', `작업 상태도가 계약과 다른 전이를 가르친다 — ${detail.join(' / ') || gate.stderr.trim()}`);
+    fail('8', 'docs/product/test-ai-chat.md', `작업 상태 도메인이 문서·서버·앱에서 어긋난다 — ${detail.join(' / ') || gate.stderr.trim()}`);
   }
 }
 

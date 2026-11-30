@@ -6,7 +6,7 @@
 >
 > **적용 범위**: 이 문서의 상태도·상태표·범례·화면 도표·필터·fixture·시나리오와 기대값 전부. 이 문서는 그 목표
 > 모델을 기준으로 쓴다. **앱이 읽고 보이는 쪽은 이 모델이다** — 백엔드가 읽기 한 자리에서 원장의 `blocked` 를
-> `review` 로 접고 앱이 다섯 값만 그린다(pocket-aide#441, **열려 있다**). 상위 원장이 여섯째 값을 **보낼 수 있다는
+> `review` 로 접고 앱이 정식 여섯 값을 그린다(pocket-aide#441, **열려 있다**). 상위 원장이 정식이 아닌 `blocked` 를 **보낼 수 있다는
 > 호환**은 그것과 별개이고, 둘의 범위는 아래 「[현행 구현과 상위 계약 호환](#현행-구현과-상위-계약-호환)」 한 절에만
 > 적는다. 상위 플랫폼·writer 쪽 변경이나 머지·배포·마이그레이션이 됐다고 이 문서가 쓰지 않는다.
 
@@ -21,6 +21,7 @@ stateDiagram-v2
     state "running 「진행」" as running
     state "review 「검토」" as review
     state "completed 「완료」" as completed
+    state "cancelled 「취소」" as cancelled
     state "unknown 「알 수 없음」" as unknown
 
     [*] --> planned: 사용자가 일을 요청한다 · 부모 채팅이 대화로 범위를 확인하고 모니터에 인계한다 · 모니터가 작업을 적는다
@@ -41,6 +42,15 @@ stateDiagram-v2
         상태를 바꾸지 않는다. 이 상태를 떠나는 부수 전이는 하나뿐이다 —
         요청 **제출**의 접수(`review` → `planned`)이고, 그것은 플랫폼이
         요청을 저장하는 트랜잭션에서 적는다(아래 「제출의 접수」).
+    end note
+
+    note right of cancelled
+        완료와 다른 종료다 — 완료 기준이 충족돼 끝난 것이 아니라 더 하지
+        않기로 끝난 것이다. 칩·라벨·개수가 완료와 따로 서고 「끝난 작업
+        숨기기」는 둘을 함께 덜어낸다.
+        이 값을 쓰는 것은 상위 원장(모니터)이고, 어느 상태에서 여기로
+        오는지는 이 저장소의 PR·테스트로 보장되는 범위가 아니다. 그래서
+        들어오는 화살표를 두지 않는다 — 앱이 읽어 보이는 것만 적는다.
     end note
 
     note left of planned
@@ -74,8 +84,8 @@ stateDiagram-v2
 
 ## 현행 구현과 상위 계약 호환
 
-**앱이 보이는 값은 다섯이다.** 백엔드가 읽기 한 자리(`normaliseStatus`)에서 원장의 `blocked` 를 `review` 로 접어
-작업 목록·`counts`·작업 턴 라우트가 모두 `planned`·`running`·`review`·`completed`·`unknown` 으로만 답하고
+**앱이 보이는 값은 여섯이다.** 백엔드가 읽기 한 자리(`normaliseStatus`)에서 원장의 `blocked` 를 `review` 로 접어
+작업 목록·`counts`·작업 턴 라우트가 모두 `planned`·`running`·`review`·`completed`·`cancelled`·`unknown` 으로만 답하고
 (`backend/internal/chat/tasks.go`·`task_turns.go`), 안드로이드가 같은 규칙으로 서버 응답과 **기기에 저장된 필터**를
 접는다(`ChatTasks.kt`). 그래서 **별도 「차단」 칩·배지·개수가 없고** 같은 판단이 두 칩으로 갈리지 않는다. 이 구현은
 pocket-aide#441 이고 **아직 열려 있다** — 머지·배포·마이그레이션이 됐다고 이 문서가 쓰지 않는다.
@@ -88,7 +98,7 @@ pocket-aide#441 이고 **아직 열려 있다** — 머지·배포·마이그레
 테스트로 확인되는 범위가 아니므로, 이 문서는 그 진행 상태를 적지 않는다.
 
 **접는 값은 `blocked` 하나다.** 기다리는 일은 사용자에게 물을 것이 없으므로 접히지 않는다 — 아직 작업 세션에
-맡기지 않은 일(승인된 슬롯이 나기를 기다리는 것도 여기)은 `planned`, 이미 도는 일은 `running` 에 남는다. 다섯 값도
+맡기지 않은 일(승인된 슬롯이 나기를 기다리는 것도 여기)은 `planned`, 이미 도는 일은 `running` 에 남는다. 정식 여섯 값도
 `blocked` 도 아닌 값은 `review` 가 아니라 `unknown` 이다(근거 없이 사용자의 결정이 필요하다고 말하지 않는다).
 **예전 기록의 원인·근거 설명은 그대로 읽고**(작업의 「무엇을 · 왜」·완료 기준과 그 턴의 설명·질문), 칩·「완료
 숨기기」·개수·빈 목록 세 가지 이유·잘림 문구는 전과 같다. 이 접기가 모으는 것은 **읽는 쪽의 표시**뿐이다.
@@ -155,7 +165,7 @@ pocket-aide#441 이고 **아직 열려 있다** — 머지·배포·마이그레
 
 | 무엇의 상태 | 값 | 어디에 있나 |
 |---|---|---|
-| **작업 status** (이 문서의 대상) | 목표 모델: `planned`·`running`·`review`·`completed`·`unknown` | 슬롯 SQLite `sp_work_tasks.status` — 모니터가 쓰고 앱이 읽는다. 앱이 답하고 보이는 값은 이 다섯이고, 상위 원장 도메인은 `blocked` 를 포함해 여섯이다(「현행 구현과 상위 계약 호환」) |
+| **작업 status** (이 문서의 대상) | 목표 모델: `planned`·`running`·`review`·`completed`·`cancelled`·`unknown` | 슬롯 SQLite `sp_work_tasks.status` — 모니터가 쓰고 앱이 읽는다. 앱이 답하고 보이는 정식 값은 이 여섯이고, 상위 원장 도메인은 `cancelled` 대신 `blocked` 를 든 여섯이다(「현행 구현과 상위 계약 호환」) |
 | **모니터 실행상태** | `desired_state`·`observed_state`·`operation`·`generation`, `schedule_lost` 등 | 작업·세션과 **분리된** monitor 레코드. 작업 status 가 아니며 패널에 나오지 않는다 |
 | **턴·세션 실행상태** | 턴: `queued`·`running`·`done`(`lane_answer`) / 세션: 실행 중·대기·아카이브됨 | 턴과 세션의 수명주기다. 패널에서는 「읽을 수 없는 원장」(시나리오 6)으로만 드러난다 |
 
@@ -167,11 +177,12 @@ pocket-aide#441 이고 **아직 열려 있다** — 머지·배포·마이그레
 | `running` | 「진행」 | 모니터가 진행 중으로 기록했다 | 같은 곳 |
 | `review` | 「검토」 | 모니터가 **사용자의 판단·승인을 기다린다**고 기록했다 — **이유는 가리지 않는다**: 결과 확인이든, 권한이 없어 더 나아가지 못하는 경우든 이 하나다 | 같은 곳 · AC10(검토 칩) · 목표 모델 |
 | `completed` | 「완료」 | 모니터가 원래 완료 기준 충족과 **남은 작업·결정 없음**을 확인해 완료로 기록했다 | 같은 곳 |
+| `cancelled` | 「취소」 | 모니터가 그 작업을 **그만두기로** 기록했다 — 완료 기준이 충족돼 끝난 것이 아니라 더 하지 않기로 끝난 것이다. `completed` 와 **다른 종료**이므로 칩·라벨·개수가 따로 서고, 「끝난 작업 숨기기」가 둘을 함께 덜어낸다 | `backend/internal/chat/tasks.go` `TaskStatusCancelled` · `ChatTasks.kt` `ChatTaskStatus.CANCELLED`·`finished` · 상위 계약은 `dlddu/session-platform` AC-N12 |
 | `unknown` | 「알 수 없음」 | 상태를 알 수 없다 — **세 주체의 행동이 아니다**, 아래 참조 | 같은 곳 |
 
-표시 순서는 `review` → `running` → `planned` → `completed` → `unknown` 이다 — 사용자가 손대야 하는 것이
-먼저, 그다음 도는 것과 기다리는 것, 끝으로 끝난 것이다(`taskStatuses` / `ChatTaskStatus.order` 의 순서에서
-`blocked` 자리가 빠진 것이다). 이것은 **칩의 순서**이고 작업 줄의 순서가 아니다. 줄은 원장이 준 순서 그대로 그려진다.
+표시 순서는 `review` → `running` → `planned` → `completed` → `cancelled` → `unknown` 이다 — 사용자가
+손대야 하는 것이 먼저, 그다음 도는 것과 기다리는 것, 끝으로 끝난 둘(해낸 것 다음에 그만둔 것)이다
+(`taskStatuses` / `ChatTaskStatus.order` 의 순서 그대로이고, 정식이 아닌 `blocked` 자리는 없다). 이것은 **칩의 순서**이고 작업 줄의 순서가 아니다. 줄은 원장이 준 순서 그대로 그려진다.
 
 「손댈 것」은 `review` **하나**다(`needsAttention`) — 그 칩과 배지가 영역 강조색을 쓰고, 그 작업 줄은
 「묻는 것」·「완료 기준」을 적힌 대로(없으면 「미기록」) 함께 보인다. 사용자가 손대야 하는 자리가 둘로 갈리지
@@ -189,15 +200,15 @@ pocket-aide#441 이고 **아직 열려 있다** — 머지·배포·마이그레
 3. **옛 자료 호환** — 상위 원장 계약은 뒤늦게 반입한 이력을 `unknown` 으로 시작하게 하고 `running` 으로 들이지 않는다
    (같은 문서). pocket-aide 는 그 반입을 하지 않으므로, 패널에서는 2·3이 구분되지 않는다.
 
-`unknown` 은 「손댈 것」이 아니고 `completed` 도 아니므로, 강조색이 붙지 않고 「완료 숨기기」로 덜어내지지도 않는다.
+`unknown` 은 「손댈 것」이 아니고 끝난 둘(`completed`·`cancelled`) 도 아니므로, 강조색이 붙지 않고 「끝난 작업 숨기기」로 덜어내지지도 않는다.
 
 ## 이 레포가 강제하는 것과, 강제하지 않는 것
 
 | | 누가 정하나 | 이 레포에서 테스트할 수 있나 |
 |---|---|---|
-| 앱이 답하는 **값의 집합**(다섯 개)과, 원장의 `blocked` 가 `review` 로·그 밖의 값이 `unknown` 이 되는 것 | 플랫폼 계약(도메인 여섯) + 백엔드 `normaliseStatus`(읽어서 다섯으로) | **그렇다** — 시나리오 2 |
+| 앱이 답하는 **값의 집합**(정식 여섯)과, 원장의 `blocked` 가 `review` 로·그 밖의 값이 `unknown` 이 되는 것 | 플랫폼 계약(도메인 여섯, `cancelled` 대신 `blocked`) + 백엔드 `normaliseStatus`(읽어서 정식 여섯으로) | **그렇다** — 시나리오 2 |
 | 그 값이 패널에서 어떤 라벨·순서·강조로 보이는지 | 이 레포(안드로이드 `ChatTasks.kt`·`ChatTaskPanel.kt`) | **그렇다** — 시나리오 1·5 |
-| 사용자가 고른 칩·완료 숨김이 원장을 바꾸지 않는 것 | 이 레포(`ChatTaskFilter`) | **그렇다** — 시나리오 3·4 |
+| 사용자가 고른 칩·끝난 작업 숨김이 원장을 바꾸지 않는 것 | 이 레포(`ChatTaskFilter`) | **그렇다** — 시나리오 3·4 |
 | 읽을 수 없는 원장이 「작업 없음」으로 보이지 않는 것 | 백엔드 상태 코드 + 앱의 분기 | **그렇다** — 시나리오 6 |
 | 부모 채팅 레인이 기록을 쓰지 못하는 것 | **플랫폼**이 레인 주소와 가드로 강제한다(AC-N11 3) | 아니다 — 상위 레포의 테스트가 소유한다 |
 | 제출한 요청이 `review` 를 `planned` 로 **접수**시키는 것 | **플랫폼**이 요청을 저장하는 트랜잭션에서 적는다(AC-N7 6번) | 아니다 — 상위 레포의 테스트가 소유한다 |
@@ -285,10 +296,13 @@ pocket-aide#441 이고 **아직 열려 있다** — 머지·배포·마이그레
 
 - **완료에서 자동으로 되돌아가는 전이.** 위 「정정」과 구분된다 — 사용자의 정정 없이 저절로 열리는 길은 없고,
   그렇게 동작한다고 기대하는 시나리오를 두지 않았다.
-- **취소.** `cancelled` 같은 값은 현재 상태 도메인에 없다(main 의 `backend/internal/chat/tasks.go`·`ChatTasks.kt`
-  에 그 값이 없다).
-  그런 값이 원장에 적히면 패널은 「알 수 없음」으로 보인다(시나리오 2). 취소 상태를 더하는 변경이 PR #424 로
-  **열려 있고 머지되지 않았다**(2026-11-28 확인) — 이 문서는 그것을 현재 제품 동작으로 적지 않는다.
+- **취소로 들어가는 전이.** `cancelled` 는 **정식 값이다** — 앱이 읽어 「취소」 칩·라벨·개수로 보이고 「끝난 작업
+  숨기기」가 완료와 함께 덜어낸다(`backend/internal/chat/tasks.go` `TaskStatusCancelled` · `ChatTasks.kt`
+  `ChatTaskStatus.CANCELLED`·`finished`; pocket-aide#424 가 main 에 squash 로 들어갔다 — `36445f35`). 적혀 있지
+  않은 것은 **어느 상태에서 여기로 오는지**다: 그 값을 쓰는 것은 상위 원장(모니터)이고 상위 계약
+  (`dlddu/session-platform` AC-N12)의 소관이어서, 이 저장소의 PR·테스트로 보장되는 범위가 아니다. 그래서
+  상태도는 이 값을 **선언만 하고 들어오는 화살표를 두지 않으며**, 미제출 `review` 나 옛 `blocked` 에서 바로
+  취소로 가는 길을 이 문서가 만들지 않는다. 앱이 **읽어 표시하는 것**과 서버가 **보장하는 전이**는 다른 주장이다.
 - **단계(stage)·사유·다음 행동.** 옛 원장(`sp_ledger_tasks`)의 칸이고 **관리 세션의 기장**이다. 지금 패널이 읽는
   `sp_work_tasks` 에는 그 칸이 없어, 화면은 대신 작업의 `description`·`completion_criteria` 와 열린 턴의 `question`
   을 보인다(`backend/internal/chat/tasks.go` 머리 주석). AC10 본문은 아직 「상태·단계·사유·다음 행동」이라고 적고
@@ -326,12 +340,12 @@ stateDiagram-v2
     loading --> unreachable: 앱이 그 밖의 실패를 받는다
 
     list --> filtered: 사용자가 고른 칩에 해당하는 작업이 없다
-    list --> hidden: 사용자가 켠 완료 숨김이 남은 것을 모두 덜어냈다
+    list --> hidden: 사용자가 켠 끝난 작업 숨김이 남은 것을 모두 덜어냈다
     filtered --> list: 사용자가 「전체 보기」를 누른다 · 칩만 풀리고 숨김은 남는다
     hidden --> list: 사용자가 「완료 표시하기」를 누른다
 
     note right of list
-        칩과 완료 숨김은 사용자가 보는 방식만 바꾼다.
+        칩과 끝난 작업 숨김은 사용자가 보는 방식만 바꾼다.
         원장의 status 는 움직이지 않고, 모니터에게 아무것도 가지 않는다.
     end note
 
@@ -393,7 +407,7 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   1. 사용자가 패널을 연다.
   2. 네 줄의 상태 배지를 본다.
   3. 칩 줄과 개수를 본다.
-  4. 「완료 숨기기」를 켠다.
+  4. 「끝난 작업 숨기기」를 켠다.
 - **기대 결과**:
   - 2단계: `REVIEW` 는 「검토」, ` running ` 은 「진행」으로 보인다(소문자·공백 제거 뒤 일치). `deploying` 과
     빈 문자열은 둘 다 「알 수 없음」이다.
@@ -402,21 +416,21 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   - 4단계: 「알 수 없음」 두 줄은 그대로 남는다(완료가 아니다).
   - 이 결과는 세 주체의 행동이 아니라 **백엔드의 정규화**로 생긴다 — 모니터가 「알 수 없음」을 고른 것이 아니다.
 - **검증 AC**: AC10
-- **구현 상태**: 구현됨 — `normaliseStatus` 가 소문자·트림 후 원장의 `blocked` 를 `review` 로 접고 아는 다섯 값과
+- **구현 상태**: 구현됨 — `normaliseStatus` 가 소문자·트림 후 원장의 `blocked` 를 `review` 로 접고 정식 여섯 값과
   맞춰 보고 어느 것도 아니면 `unknown` 을 돌려주며(`backend/internal/chat/tasks.go`), 앱의
-  `ChatTaskStatus.label` 은 그 다섯 값만 번역하고 나머지를 「알 수 없음」으로 적는다. `unknown` 은
-  `needsAttention` 이 아니고 숨김 대상도 아니다. 접는 값은 `blocked` 하나여서 `planned`·`running` 은 그대로 지난다.
+  `ChatTaskStatus.label` 은 그 여섯 값만 번역하고 나머지를 「알 수 없음」으로 적는다. `unknown` 은
+  `needsAttention` 이 아니고 숨김 대상도 아니다 — 끝난 둘(`completed`·`cancelled`)만 숨김이 덜어낸다. 접는 값은 `blocked` 하나여서 `planned`·`running` 은 그대로 지난다.
 - **관련 코드 테스트**: `backend/internal/chat/tasks_test.go` — `TestTasks_UnknownStatusIsNotGuessed`·
   `TestTasks_OnlyBlockedFolds`·`TestTasks_BlockedAndReviewAreOneJudgmentStatus`,
   `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTasksTest.kt` — `anUnknownStatusIsLabelledNotGuessed`·
   `onlyTheLedgersOtherNameForAJudgmentFolds`·`waitingWorkIsNotDrawnAsSomethingToDecide`
 
 
-### 시나리오 3: 사용자가 칩과 완료 숨김을 함께 걸어도 원장은 바뀌지 않는다
+### 시나리오 3: 사용자가 칩과 끝난 작업 숨김을 함께 걸어도 원장은 바뀌지 않는다
 - **사전 조건**: 원장에 `review` 2건·`completed` 3건·`planned` 1건이 있다.
 - **실행 단계**:
   1. 사용자가 「검토」 칩을 누른다.
-  2. 그 상태에서 「완료 숨기기」를 켠다.
+  2. 그 상태에서 「끝난 작업 숨기기」를 켠다.
   3. 「검토」 칩을 다시 누른다.
   4. 「완료」 칩을 누른다.
   5. 패널을 접었다 펴고, 다시 조회가 돌 때까지 기다린다.
@@ -431,7 +445,7 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
     다시 조회해도 개수·상태가 같다.
 - **검증 AC**: AC10
 - **구현 상태**: 구현됨 — `ChatTaskFilter` 는 그릴 줄만 고르는 값이고 서버를 부르지 않는다. 사용자가 고른 칩을
-  다시 누르면 `전체` 로 풀리며(`toggled`) 숨김은 따로 남는다. 「완료 숨기기」 토글은 완료가 1건 이상이거나
+  다시 누르면 `전체` 로 풀리며(`toggled`) 숨김은 따로 남는다. 「끝난 작업 숨기기」 토글은 완료가 1건 이상이거나
   숨김이 켜져 있을 때 보인다(보이지 않는 선택은 되돌릴 수 없으므로).
 - **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskRequestTest.kt`(칩 + 숨김 교집합),
   `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskPanelInteractionTest.kt`
@@ -443,7 +457,7 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
 - **실행 단계**:
   1. (가) 사용자가 패널을 연다.
   2. (나) 「예정」 칩을 누른 뒤, 「검토」 칩으로 바꿔 누른다.
-  3. (다) 「완료 숨기기」를 켠다.
+  3. (다) 「끝난 작업 숨기기」를 켠다.
   4. (라) 「예정」 칩을 누른 상태로 패널을 다시 읽는다.
 - **기대 결과**:
   - 1단계: 「아직 기록된 작업이 없어요.」만 보인다. 되돌릴 칩이 함께 보이지 않는다.
