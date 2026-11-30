@@ -14,6 +14,7 @@ const JOURNEY_DOCS = path.join(DOCS, 'user-journeys');
 const PAGES = path.join(DOCS, 'journeys');
 const INDEX_MD = path.join(DOCS, 'mockups', '_index.md');
 const HUB = path.join(DOCS, 'index.html');
+const PRODUCT = path.join(DOCS, 'product');
 
 const failures = [];
 const fail = (rule, where, msg) => failures.push(`[${rule}] ${where}: ${msg}`);
@@ -368,6 +369,28 @@ function checkIndexes(pages) {
   for (const id of linked) if (!pages.has(id)) fail('7', 'docs/index.html', `없는 페이지 journeys/${id}/ 로 링크한다`);
 }
 
+function checkHubPrds() {
+  const hub = fs.existsSync(HUB) ? fs.readFileSync(HUB, 'utf8') : '';
+  const files = fs.existsSync(PRODUCT) ? fs.readdirSync(PRODUCT).filter((n) => /^prd-.+\.md$/.test(n)).sort() : [];
+  const rowList = [...hub.matchAll(/<tr data-prd="([^"]*)">([\s\S]*?)<\/tr>/g)];
+  const rows = new Map(rowList.map((m) => [m[1], m[2]]));
+  checks++;
+  if (rows.size !== rowList.length) fail('7', 'docs/index.html', 'PRD 목록에 같은 문서의 행이 둘 이상 있다');
+  const hrefs = new Set([...hub.matchAll(/href="reader\.html\?doc=product\/(prd-[^"]*\.md)"/g)].map((m) => m[1]));
+  for (const f of files) {
+    checks++;
+    const row = rows.get(f);
+    if (row === undefined) fail('7', 'docs/index.html', `배포된 product/${f} 가 PRD 목록에 없다`);
+    else if (!row.includes(`href="reader.html?doc=product/${f}"`)) fail('7', 'docs/index.html', `${f} 행이 reader.html?doc=product/${f} 로 링크하지 않는다`);
+    else if (!row.includes(`<code>${f}</code>`)) fail('7', 'docs/index.html', `${f} 행의 파일명 표기가 data-prd 와 다르다`);
+  }
+  for (const f of new Set([...rows.keys(), ...hrefs])) {
+    checks++;
+    if (!files.includes(f)) fail('7', 'docs/index.html', `없는 문서 product/${f} 를 PRD 목록에 둔다`);
+  }
+  return files.length;
+}
+
 const journeys = readJourneys();
 const exceptions = readExceptions();
 const pageDirs = fs.existsSync(PAGES)
@@ -400,7 +423,8 @@ for (const dir of pageDirs) {
   if (info) pages.set(dir, info);
 }
 checkIndexes(pages);
+const prdCount = checkHubPrds();
 
-console.log(`journey-mockup-harness: 여정 ${journeys.size} · 판정 대상 ${judged.length} · 예외 ${exceptions.ids.size} · 페이지 ${pageDirs.length} · 검사 ${checks} · 위반 ${failures.length}`);
+console.log(`journey-mockup-harness: 여정 ${journeys.size} · 판정 대상 ${judged.length} · 예외 ${exceptions.ids.size} · 페이지 ${pageDirs.length} · PRD ${prdCount} · 검사 ${checks} · 위반 ${failures.length}`);
 for (const f of failures) console.log('  ✗ ' + f);
 process.exit(failures.length ? 1 : 0);
