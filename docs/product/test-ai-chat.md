@@ -228,7 +228,7 @@ pocket-aide#441 이고 **아직 열려 있다** — 머지·배포·마이그레
 > 달라지지 않는다 — 그 전이의 소유자는 상위 레포이고, 여기서는 **다음 조회가 가져온 값이 화면에 그대로 보이는지**를
 > 본다.
 
-> **검증한 서버 커밋** `7ffdec3e0cf94015ed30effc09792190777fcd36`은 AC-N15의 통합 후보다. 위 두 문단은 서버 main `bdad46ab852bd79d15997f001451de42c7c47300` 기준이다. 공식 담당은 반영 시 #291의 전체 head를 검증 커밋과 대조하고 그 head의 CI를 확인한다. [서버 원장 AC-N15](https://github.com/dlddu/session-platform/blob/7ffdec3e0cf94015ed30effc09792190777fcd36/docs/session-ledger.md#transitions-are-events-and-the-server-decides-ac-n15) · [공식 PR](https://github.com/dlddu/session-platform/pull/291)
+> **검증한 서버 커밋** `e93be4874c7a7097d911e229ef30e742a437bfb1`은 AC-N15의 통합 후보다. 위 두 문단은 서버 main `54e66e9a1b6363c1245f0b8028f47844b7b82e5b` 기준이다. 공식 담당은 반영 시 #291의 전체 head를 검증 커밋과 대조하고 그 head의 CI를 확인한다. [서버 원장 AC-N15](https://github.com/dlddu/session-platform/blob/e93be4874c7a7097d911e229ef30e742a437bfb1/docs/session-ledger.md#transitions-are-events-and-the-server-decides-ac-n15) · [공식 PR](https://github.com/dlddu/session-platform/pull/291)
 >
 > **접수와 인수.** 서버는 화면상 `review`인 작업에 사용자가 실제 제출한 요청을 저장하면서 `planned`로 접수한다. 수락 문구와 같은 자유 입력도 일반 요청이다. `running`으로 옮기려면 최신 열린 배정의 작업·턴·claim·전송 대상이 실제 worker의 인수 ticket 및 seq와 맞아야 한다. 검토 질문에는 대상·범위·공식 경로·근거와 최신 턴의 온전한 질문·보낼 선택지를 함께 기록한다. 진행 중 사람의 결정이 필요하면 `review`에 들어가고, 접수 뒤에는 같은 사안이 실제 미적용인 경우에만 다시 묻는다.
 >
@@ -236,7 +236,7 @@ pocket-aide#441 이고 **아직 열려 있다** — 머지·배포·마이그레
 >
 > **결과에 대한 결정.** 서버는 최신 제출의 선택·action·대상을 해당 작업의 결과 턴·ticket·기준과 대조한다. 모호한 동문 선택은 거절된다. 완료 후 정정은 해당 완료 버전의 최신 미소비 결과에 기존 선택을 보존해 제시하고, 실제 `correct` 제출 뒤 그 결과를 `review`로 되돌린다. 버전이 바뀐 선택은 쓸 수 없다. 취소에는 해당 결과의 `cancel` 제출과 구조화된 중단 기록이 필요하다. `cancelled`의 제목 같은 메타데이터는 상태를 유지하며 고칠 수 있다.
 >
-> **외부 worker 인수 경계.** 설치 버전 `homelab-k3s-mcp@22908a731e58175ea9aa826261d6b80c72fc3923`의 실제 serializer를 사용한 격리 시험에서 write는 path/session, read는 payload/nextOffset/path/session을 반환했다. 단일 manager와 분리 monitor 모두 worker가 한 번 실행돼 같은 seq로 정상 종료했지만 write의 ticket·accepted_seq와 read의 ticket별 final/end가 전달되지 않아 인수는 conflict였다. 두 경우 모두 원래 턴과 `planned` v1을 보존했고 재배정하지 않았다. 외부 provider가 기본 응답에 영수증을 전달하고 양쪽에서 이를 수집하는지 확인하는 것이 설치 인수 조건이다. [서버 수집 코드](https://github.com/dlddu/session-platform/blob/7ffdec3e0cf94015ed30effc09792190777fcd36/data-plane/cmd/agent/session_work_remote_receipt.go) · [역할별 검증 기록](https://github.com/dlddu/plugin-marketplace/pull/150)
+> **외부 worker 인수 경계.** 설치 버전 `homelab-k3s-mcp@22908a731e58175ea9aa826261d6b80c72fc3923`의 실제 serializer를 사용한 격리 시험에서 write는 path/session, read는 payload/nextOffset/path/session을 반환했다. 단일 manager와 분리 monitor 모두 worker가 한 번 실행돼 같은 seq로 정상 종료했지만 write의 ticket·accepted_seq와 read의 ticket별 final/end가 전달되지 않아 인수는 conflict였다. 두 경우 모두 원래 턴과 `planned` v1을 보존했고 재배정하지 않았다. 외부 provider가 기본 응답에 영수증을 전달하고 양쪽에서 이를 수집하는지 확인하는 것이 설치 인수 조건이다. [서버 수집 코드](https://github.com/dlddu/session-platform/blob/e93be4874c7a7097d911e229ef30e742a437bfb1/data-plane/cmd/agent/session_work_remote_receipt.go) · [역할별 검증 기록](https://github.com/dlddu/plugin-marketplace/pull/150)
 >
 > **슬롯과 배포.** v4 서버는 v3 슬롯을 열 때 사건·의도 기록과 트리거를 한 트랜잭션으로 준비한다. 기존 상태·자유 입력에서 과거 결정을 만들어 채우지 않는다. 일반 상태 쓰기에는 일치하는 intent가 필요하며 스키마 자체를 변경할 수 있는 주체는 이 보호 범위 밖이다. v3 전용 이미지는 v4 슬롯을 거절한다. 운영 이미지 설치, provider 호환 확인과 운영 슬롯 전환은 서버·배포 담당의 별도 절차다.
 >
