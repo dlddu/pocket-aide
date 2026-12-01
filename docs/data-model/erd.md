@@ -127,6 +127,7 @@ erDiagram
 | `updated_at` | INTEGER | NO |  |
 | `platform_session_id` | TEXT | NO |  |
 | `transcript_offset` | INTEGER | NO |  |
+| `transcript_delivered` | INTEGER | NO |  |
 | `queued_content` | TEXT | YES |  |
 | `queued_at` | INTEGER | YES |  |
 | `queued_id` | TEXT | YES |  |
