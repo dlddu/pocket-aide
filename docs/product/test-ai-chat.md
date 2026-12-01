@@ -228,37 +228,17 @@ pocket-aide#441 이고 **아직 열려 있다** — 머지·배포·마이그레
 > 달라지지 않는다 — 그 전이의 소유자는 상위 레포이고, 여기서는 **다음 조회가 가져온 값이 화면에 그대로 보이는지**를
 > 본다.
 
-> **후보 — 아직 확정이 아니다(2026-11-30 확인).** 위 두 문단은 **상위 레포 main 기준의 현재 사실**이다. 상위
-> 레포에 전이를 서버가 정하도록 바꾸는 변경이 **초안(draft)으로 올라와 있다** —
-> [`dlddu/session-platform#291`](https://github.com/dlddu/session-platform/pull/291) AC-N15, 확인한 head
-> `2c71c712cd923e5a0060be0d30b8b5c6669cfc0f`, base `bdad46ab852bd79d15997f001451de42c7c47300`. 그 head 는
-> **draft 이고 검사 4건이 실패 중**이며(`pr-gate` · `test / data-plane (lint + unit)` ·
-> `test / static gates (docs <-> code)` · `e2e / API e2e (shard 2/5)`) 상위 레포의
-> `docs/session-ledger.md` 는 **아직 그 PR 에 들어 있지 않다**(서버 담당이 같은 PR 에서 고친다). 그래서 이 문서는
-> 그것을 **현재 제품 동작으로 적지 않는다** — 아래는 **대조할 후보**의 범위이고, 최종 일치는 공개된 **안정 head**
-> 로만 선언한다.
+> **검증한 서버 커밋** `7ffdec3e0cf94015ed30effc09792190777fcd36`은 AC-N15의 통합 후보다. 위 두 문단은 서버 main `bdad46ab852bd79d15997f001451de42c7c47300` 기준이다. 공식 담당은 반영 시 #291의 전체 head를 검증 커밋과 대조하고 그 head의 CI를 확인한다. [서버 원장 AC-N15](https://github.com/dlddu/session-platform/blob/7ffdec3e0cf94015ed30effc09792190777fcd36/docs/session-ledger.md#transitions-are-events-and-the-server-decides-ac-n15) · [공식 PR](https://github.com/dlddu/session-platform/pull/291)
 >
-> 버전으로 갈린다 — 상위 레포 슬롯 스키마 **v3**(= 지금 main)에서는 위에 적은 대로 전이 제약이 없고 접수
-> (`review` → `planned`)와 사람의 요청 없이 `review` 를 떠나지 못하게 하는 가드만 코드에 있다. 후보는
-> **v4**(`workSchemaVersionEnforced`)로 올리면서 (a) **사건 표** — 상태 짝의 그래프가 아니라 사건마다 한 행
-> (`create`·`amend`·`claim`·`hold`·`ask`·`receive_request`·`resume`·`complete`·`correct`·`cancel`·
-> `cancel_backfill`)을 두고 표에 없는 짝을 거절, (b) **payload·근거 검증** — 그 사건이 **이 작업·이 턴·이 버전**
-> 위에서 실제로 일어났는지, (c) **DB intent 행과 트리거 두 개** — 새 작업은 `planned` + intent 가 있어야 들어가고,
-> status 를 바꾸는 UPDATE 는 같은 `(작업, 다음 버전, 보일 상태, 떠난 상태)` intent 가 없으면 ABORT 된다. v4 를
-> 모르는 옛 이미지는 v3 에 남아 종전처럼 동작한다.
+> **접수와 인수.** 서버는 화면상 `review`인 작업에 사용자가 실제 제출한 요청을 저장하면서 `planned`로 접수한다. 수락 문구와 같은 자유 입력도 일반 요청이다. `running`으로 옮기려면 최신 열린 배정의 작업·턴·claim·전송 대상이 실제 worker의 인수 ticket 및 seq와 맞아야 한다. 검토 질문에는 대상·범위·공식 경로·근거와 최신 턴의 온전한 질문·보낼 선택지를 함께 기록한다. 진행 중 사람의 결정이 필요하면 `review`에 들어가고, 접수 뒤에는 같은 사안이 실제 미적용인 경우에만 다시 묻는다.
 >
-> **보안 보장으로 넓히지 않는다.** 트리거는 *이 파일을 거치지 않는* 일반 쓰기(raw SQL·디버그 UPDATE·묻지 않는
-> 다음 writer)를 **닫히는 방향으로** 막는 것이고, 스키마를 바꿀 수 있는 주체까지 막지는 못한다 — intent 행을 스스로
-> 넣거나 트리거를 지울 수 있는 자리에는 적용되지 않는다. PR 이나 main 병합은 **운영 배포가 아니다**.
+> **완료.** worker 결과는 같은 ticket·seq의 최종 응답 원문과 성공 종료 시각으로 확인한다. 부모 직답은 그 요청에 결합된 부모 발화의 final과 종료 시각을 explanation에 기록한다. 검증자는 `task_book_put.record.completion_check`에 결과 턴·원래 완료 기준·판정 근거를 기록한다. 일반 완료와 수락 완료 모두 서버가 최신 증거 ticket, 원래 기준, `criteria_met=true`, 빈 `remaining` 및 열린 요청·질문·배정이 없는지를 검사한다. 기승인 업무에는 사용자 수락을 더 요구하지 않는다. 결과 수락은 정식 선택 제출 뒤 그 요청을 인수해 `running`이 되고 처리 결과까지 회수한 다음, 처음 제시한 결과에 대한 검증을 마쳐야 완료된다.
 >
-> **후보의 미충족은 목표 동작이 아니다.** 확인한 그 head 에서 보고된 것들은 **결함**이고, 이 문서가 기대값으로
-> 옮겨 적지 않는다: 완료 기준 **텍스트가 있고 열린 요청이 0** 이기만 하면 **worker 의 최종 응답 근거 없이** 완료가
-> 통과하고(`requireGenericWriteEvidence` 의 `complete`), `complete` 가 `planned` 에서도 허용되어 **인수된 적 없는**
-> 일이 끝난 것이 되며, claim 의 근거가 **이 작업의 아무 턴(지난 종료 턴 포함)에 instruction 이 있는지**를 세는
-> 것이어서 과거 턴으로 claim 이 성립할 수 있고, `amend` 의 출발 상태에 **취소가 빠져 있어** 취소된 작업의
-> 같은-상태 메타 수정이 거절된다. 합법적 경로(인수 → 진행 → **근거 있는** 완료), `planned`·`running` 에서의 다른
-> `review` 진입 사건과 실제 질문 선택지, 같은 상태 취소 메타 수정, 정정·백필의 경계는 **서버 최종 구현과 실측으로**
-> 대조할 항목이다.
+> **결과에 대한 결정.** 서버는 최신 제출의 선택·action·대상을 해당 작업의 결과 턴·ticket·기준과 대조한다. 모호한 동문 선택은 거절된다. 완료 후 정정은 해당 완료 버전의 최신 미소비 결과에 기존 선택을 보존해 제시하고, 실제 `correct` 제출 뒤 그 결과를 `review`로 되돌린다. 버전이 바뀐 선택은 쓸 수 없다. 취소에는 해당 결과의 `cancel` 제출과 구조화된 중단 기록이 필요하다. `cancelled`의 제목 같은 메타데이터는 상태를 유지하며 고칠 수 있다.
+>
+> **외부 worker 인수 경계.** 설치 버전 `homelab-k3s-mcp@22908a731e58175ea9aa826261d6b80c72fc3923`의 실제 serializer를 사용한 격리 시험에서 write는 path/session, read는 payload/nextOffset/path/session을 반환했다. 단일 manager와 분리 monitor 모두 worker가 한 번 실행돼 같은 seq로 정상 종료했지만 write의 ticket·accepted_seq와 read의 ticket별 final/end가 전달되지 않아 인수는 conflict였다. 두 경우 모두 원래 턴과 `planned` v1을 보존했고 재배정하지 않았다. 외부 provider가 기본 응답에 영수증을 전달하고 양쪽에서 이를 수집하는지 확인하는 것이 설치 인수 조건이다. [서버 수집 코드](https://github.com/dlddu/session-platform/blob/7ffdec3e0cf94015ed30effc09792190777fcd36/data-plane/cmd/agent/session_work_remote_receipt.go) · [역할별 검증 기록](https://github.com/dlddu/plugin-marketplace/pull/150)
+>
+> **슬롯과 배포.** v4 서버는 v3 슬롯을 열 때 사건·의도 기록과 트리거를 한 트랜잭션으로 준비한다. 기존 상태·자유 입력에서 과거 결정을 만들어 채우지 않는다. 일반 상태 쓰기에는 일치하는 intent가 필요하며 스키마 자체를 변경할 수 있는 주체는 이 보호 범위 밖이다. v3 전용 이미지는 v4 슬롯을 거절한다. 운영 이미지 설치, provider 호환 확인과 운영 슬롯 전환은 서버·배포 담당의 별도 절차다.
 >
 > 이 레포가 보는 것은 어느 쪽이든 같다 — pocket-aide 는 상태를 **읽기만** 하고, 테스트는 「모니터가 적은 상태가
 > 화면에 그대로 보이는지」를 본다. 정식 값 여섯(`planned`·`running`·`review`·`completed`·`cancelled`·`unknown`),
