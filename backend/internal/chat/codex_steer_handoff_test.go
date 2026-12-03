@@ -3,6 +3,7 @@ package chat_test
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -214,4 +215,25 @@ func newPlacingEngineFor(t *testing.T, p chat.Platform) (*chat.Store, *chat.Engi
 	engine := chat.NewEngine(store, p, nil).WithPoll(5 * time.Millisecond)
 	t.Cleanup(engine.Wait)
 	return store, engine
+}
+
+// newPlacingEngineWithDB is newPlacingEngineFor with the connection exposed, so
+// a test can read the persisted cursor directly.
+func newPlacingEngineWithDB(t *testing.T, p chat.Platform) (*chat.Store, *chat.Engine, *sql.DB) {
+	t.Helper()
+	conn, err := db.Open(filepath.Join(t.TempDir(), "chat.db"))
+	if err != nil {
+		t.Fatalf("db open: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if _, err := conn.Exec(`INSERT INTO users (id, oidc_sub) VALUES (1, 'u1')`); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+	store := chat.New(conn)
+	// A short outage so a test can drop the connection and see the follow give
+	// the turn up without waiting out the production window.
+	engine := chat.NewEngine(store, p, nil).WithPoll(5 * time.Millisecond).
+		WithFollowOutage(50 * time.Millisecond)
+	t.Cleanup(engine.Wait)
+	return store, engine, conn
 }
