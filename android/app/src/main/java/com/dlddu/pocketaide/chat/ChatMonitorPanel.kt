@@ -376,7 +376,7 @@ private fun ActivityRow(turn: ChatMonitorTurn, onOpenLog: (String) -> Unit) {
             monitorTurnText(turn),
             style = DesignTokens.Typography.style(DesignTokens.Typography.body),
             color = if (turn.failed) DesignTokens.StatusColors.failure() else ink,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).testTag("chat.monitor.turn.${turn.turn}.state"),
         )
     }
 }
