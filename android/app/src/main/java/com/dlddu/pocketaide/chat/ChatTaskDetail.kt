@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -53,6 +54,36 @@ private const val MUTED_OPACITY = 0.55f
 private const val DISABLED_OPACITY = 0.4f
 private const val QUOTE_OPACITY = 0.06f
 private const val REQUEST_MAX_LINES = 6
+
+// Which text on this pane a person can take a piece of.
+//
+// Compose draws no selection unless a `Text` sits inside a `SelectionContainer`,
+// so until now the only text here anybody could pick a range out of was the
+// request field — a `BasicTextField`, selectable because it is editable. Every
+// other line was a `Text` and a long press on it did nothing. That is wrong for
+// the long ones: a session's answer, an instruction, a recorded decision are
+// written to be quoted, and "copy the whole thing" is not the same offer as
+// "copy this sentence out of the middle".
+//
+// So the rule is **recorded bodies are selectable; the pane's own words are
+// not**. A body is text that came off the task row or its turns — the title,
+// 「무엇을 · 왜」, 완료 기준, 묻는 것, a turn's request/instruction/answer/
+// explanation/question, a recorded decision, an alternative and its
+// advantages and drawbacks, an open question. The labels above them, the status
+// line, 「출처 · 턴 3」, the empty-state sentences and 「원장에 적혀 있지 않아요.」
+// are the app talking, and selecting those would hand somebody this screen's
+// phrasing as if the records held it.
+//
+// Each body gets its **own** container, which is what keeps a selection inside
+// one body: dragging a handle adjusts the range within that answer and cannot
+// run on into the next turn's, where it would silently join two people's words.
+// Nothing interactive is wrapped — the choice chips, the artifact rows, the
+// exchanges toggle and the store button stay plain taps, and selection starts
+// on a long press, so a drag still scrolls the pane.
+//
+// The highlight and handles are Material's, drawn from `colorScheme.primary`,
+// which PocketAideTheme sets to the System area's accent token — so this adds
+// no colour of its own (docs/design-system/tokens.md).
 
 /**
  * One work task, and the ways to ask about it.
@@ -234,12 +265,22 @@ private fun DetailHeader(task: ChatTask, onBack: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
             verticalAlignment = Alignment.Top,
         ) {
-            Text(
-                task.title.ifBlank { task.id },
-                style = DesignTokens.Typography.style(DesignTokens.Typography.bodyLg, FontWeight.Bold),
-                color = ink,
-                modifier = Modifier.weight(1f).testTag("chat.tasks.detail.title"),
-            )
+            // A title long enough to wrap is the one somebody wants a piece of
+            // — a repository name out of it, or the ticket it ends with.
+            //
+            // The id standing in for an unwritten title is selectable too, and
+            // that is not the thing 「제목 복사」 refuses to do: a selection hands
+            // over the glyphs somebody dragged across and claims nothing about
+            // what they are, where a button named for the title would be
+            // calling the id one.
+            SelectionContainer(Modifier.weight(1f)) {
+                Text(
+                    task.title.ifBlank { task.id },
+                    style = DesignTokens.Typography.style(DesignTokens.Typography.bodyLg, FontWeight.Bold),
+                    color = ink,
+                    modifier = Modifier.testTag("chat.tasks.detail.title"),
+                )
+            }
             StatusBadge(task.status, tag = "chat.tasks.detail.status.${task.status}")
         }
         // The id is what the follow-up names, so it is on screen rather than
@@ -265,14 +306,26 @@ private fun Field(label: String, value: String, tag: String) {
             style = DesignTokens.Typography.style(DesignTokens.Typography.caption2xs),
             color = ink.copy(alpha = MUTED_OPACITY),
         )
-        Text(
-            if (recorded) value else "원장에 적혀 있지 않아요.",
-            style = DesignTokens.Typography.style(DesignTokens.Typography.body),
-            color = ink,
-            modifier = Modifier
-                .then(if (recorded) Modifier else Modifier.alpha(MUTED_OPACITY))
-                .testTag(tag),
-        )
+        // Recorded, so selectable. The 미기록 sentence is not: it is this pane
+        // saying the ledger is empty here, and a person who copied it would be
+        // quoting the app as if the records had said it.
+        if (recorded) {
+            SelectionContainer {
+                Text(
+                    value,
+                    style = DesignTokens.Typography.style(DesignTokens.Typography.body),
+                    color = ink,
+                    modifier = Modifier.testTag(tag),
+                )
+            }
+        } else {
+            Text(
+                "원장에 적혀 있지 않아요.",
+                style = DesignTokens.Typography.style(DesignTokens.Typography.body),
+                color = ink,
+                modifier = Modifier.alpha(MUTED_OPACITY).testTag(tag),
+            )
+        }
     }
 }
 
@@ -499,12 +552,14 @@ private fun Tradeoffs(tradeoffs: List<ChatTaskTradeoff>) {
                     .testTag("chat.tasks.detail.materials.tradeoff.$index"),
                 verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
             ) {
-                Text(
-                    entry.alternative,
-                    style = DesignTokens.Typography.style(DesignTokens.Typography.body, FontWeight.Bold),
-                    color = ink,
-                    modifier = Modifier.testTag("chat.tasks.detail.materials.tradeoff.$index.alternative"),
-                )
+                SelectionContainer {
+                    Text(
+                        entry.alternative,
+                        style = DesignTokens.Typography.style(DesignTokens.Typography.body, FontWeight.Bold),
+                        color = ink,
+                        modifier = Modifier.testTag("chat.tasks.detail.materials.tradeoff.$index.alternative"),
+                    )
+                }
                 TradeoffSide("장점", entry.pros, "chat.tasks.detail.materials.tradeoff.$index.pros")
                 TradeoffSide("단점", entry.cons, "chat.tasks.detail.materials.tradeoff.$index.cons")
                 Text(
@@ -541,13 +596,18 @@ private fun TradeoffSide(label: String, values: List<String>, tag: String) {
             )
             return@Column
         }
+        // One advantage or drawback as its author wrote it — the evidence
+        // somebody weighing two alternatives wants to quote. The bullet is this
+        // pane's, and a reader who only wants the sentence drags past it.
         values.forEachIndexed { at, value ->
-            Text(
-                "· $value",
-                style = DesignTokens.Typography.style(DesignTokens.Typography.body),
-                color = ink,
-                modifier = Modifier.testTag("$tag.$at"),
-            )
+            SelectionContainer {
+                Text(
+                    "· $value",
+                    style = DesignTokens.Typography.style(DesignTokens.Typography.body),
+                    color = ink,
+                    modifier = Modifier.testTag("$tag.$at"),
+                )
+            }
         }
     }
 }
@@ -583,12 +643,14 @@ private fun Decisions(decisions: List<ChatTaskDecision>) {
                 Modifier.fillMaxWidth().testTag("chat.tasks.detail.materials.decision.$index"),
                 verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
             ) {
-                Text(
-                    decision.text,
-                    style = DesignTokens.Typography.style(DesignTokens.Typography.body),
-                    color = ink,
-                    modifier = Modifier.testTag("chat.tasks.detail.materials.decision.$index.text"),
-                )
+                SelectionContainer {
+                    Text(
+                        decision.text,
+                        style = DesignTokens.Typography.style(DesignTokens.Typography.body),
+                        color = ink,
+                        modifier = Modifier.testTag("chat.tasks.detail.materials.decision.$index.text"),
+                    )
+                }
                 Text(
                     "출처 · 턴 ${decision.turnId}${sourceSuffix(decision.source)}",
                     style = DesignTokens.Typography.style(DesignTokens.Typography.caption2xs),
@@ -642,12 +704,14 @@ private fun OpenPoints(points: List<ChatTaskOpenPoint>) {
                 verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
             ) {
                 if (point.question.isNotBlank()) {
-                    Text(
-                        point.question,
-                        style = DesignTokens.Typography.style(DesignTokens.Typography.body),
-                        color = ink,
-                        modifier = Modifier.testTag("chat.tasks.detail.materials.open.$index.question"),
-                    )
+                    SelectionContainer {
+                        Text(
+                            point.question,
+                            style = DesignTokens.Typography.style(DesignTokens.Typography.body),
+                            color = ink,
+                            modifier = Modifier.testTag("chat.tasks.detail.materials.open.$index.question"),
+                        )
+                    }
                 }
                 point.choices.forEachIndexed { at, choice ->
                     Text(
@@ -1153,6 +1217,17 @@ private fun TurnCard(turn: ChatTaskTurn) {
  * One labelled part of a turn. A part the records do not have is left out
  * entirely rather than shown as an empty row: a turn is written as it happens,
  * so a turn with only a request is the ordinary case and not a gap.
+ *
+ * The part itself is selectable, and this one function is why every exchange is
+ * — the request that went, the instruction the worker got, the session's answer
+ * verbatim, the explanation and the question all come through here, in the turn
+ * cards and in the frame above the choices alike. These are the longest things
+ * on the pane and the ones written to be quoted back: a line out of the answer
+ * into the request box below, an error out of the instruction into a search.
+ *
+ * The label stays unselectable. It is this pane's name for the part, not part
+ * of what was said, and a range that swallowed it would paste
+ * 「세션의 답(원문)」 into the middle of the quote.
  */
 @Composable
 private fun TurnPart(label: String, value: String?, tag: String) {
@@ -1164,12 +1239,14 @@ private fun TurnPart(label: String, value: String?, tag: String) {
             style = DesignTokens.Typography.style(DesignTokens.Typography.caption2xs),
             color = ink.copy(alpha = MUTED_OPACITY),
         )
-        Text(
-            value,
-            style = DesignTokens.Typography.style(DesignTokens.Typography.body),
-            color = ink,
-            modifier = Modifier.testTag(tag),
-        )
+        SelectionContainer {
+            Text(
+                value,
+                style = DesignTokens.Typography.style(DesignTokens.Typography.body),
+                color = ink,
+                modifier = Modifier.testTag(tag),
+            )
+        }
     }
 }
 
