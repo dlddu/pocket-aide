@@ -109,6 +109,10 @@ func main() {
 	}
 	chatEngine := chat.NewEngine(chatStore, chatPlatform, slog.Default())
 	chatPresence := chat.NewPresence()
+	// Process memory beside presence, for the same reason: these are minutes-old
+	// notes about one gesture, read by their owner while a fault is being
+	// chased, and worth nothing after a restart.
+	chatDiagnostics := chat.NewDiagnostics()
 
 	var apnsClient *apns.Client
 	if cfg.PRMonitorEnabled && !cfg.APNSDisabled {
@@ -214,6 +218,8 @@ func main() {
 		p.Get("/api/chat/tasks/{taskID}/turns", handlers.GetChatTaskTurns(chatEngine))
 		p.Get("/api/chat/tasks/{taskID}/materials", handlers.GetChatTaskMaterials(chatEngine, historyStore))
 		p.Post("/api/chat/refresh-plugins", handlers.RefreshChatPlugins(chatEngine))
+		p.Post("/api/chat/diagnostics", handlers.PostChatDiagnostics(chatDiagnostics))
+		p.Delete("/api/chat/diagnostics", handlers.DeleteChatDiagnostics(chatDiagnostics))
 		p.Get("/api/sessions/config", handlers.SessionConfig(sessionsPlatform))
 		p.Get("/api/sessions", handlers.ListSessions(sessionsPlatform))
 		p.Post("/api/sessions", handlers.CreateSession(sessionsPlatform))
@@ -254,6 +260,7 @@ func main() {
 		x.Post("/api/external/notifications", handlers.CreateExternalNotification(notificationSender, externalNotificationStore))
 		x.Post("/api/external/commit-status-requests", handlers.CreateExternalCommitStatusRequest(commitStatusStore, commitStatusPusher, operatorPlatform))
 		x.Get("/api/external/chat-presence", handlers.GetExternalChatPresence(chatPresence))
+		x.Get("/api/external/chat-diagnostics", handlers.GetExternalChatDiagnostics(chatDiagnostics))
 	})
 
 	srv := &http.Server{

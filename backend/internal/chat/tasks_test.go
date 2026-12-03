@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -181,6 +183,13 @@ func bindSession(t *testing.T, store *chat.Store, userID int64, sessionID string
 
 func str(s string) *string { return &s }
 
+// legacyBlockedStatus is what a work record written before "blocked" and
+// "review" became one judgment status holds, and what a writer that has not
+// caught up still produces. The package exports no constant for it on purpose
+// — nothing may build a count or a chip from it — so the tests that stand for
+// an old record spell the wire value out.
+const legacyBlockedStatus = "blocked"
+
 func row(id, status string) workRow {
 	return workRow{ID: id, Title: "작업 " + id, Status: status}
 }
@@ -212,7 +221,8 @@ func TestTasks_CarryTheAgreedModelAndWalkEveryPage(t *testing.T) {
 	rows[0].CompletionCriteria = str("머지되면 끝")
 	rows[0].TurnsTotal = 3
 	rows[0].Migrated = true
-	rows[1].Status = chat.TaskStatusBlocked
+	// A record written before the fold. It is a review task to the panel.
+	rows[1].Status = legacyBlockedStatus
 	platform.rows["sess-1"] = rows
 
 	list, err := engine.Tasks(context.Background(), 1)
@@ -234,13 +244,14 @@ func TestTasks_CarryTheAgreedModelAndWalkEveryPage(t *testing.T) {
 	if first.TurnsTotal != 3 || !first.Migrated {
 		t.Fatalf("task = %+v, want the turn count and the carried-over flag", first)
 	}
-	if list.Counts[chat.TaskStatusBlocked] != 1 || list.Counts[chat.TaskStatusRunning] != 149 {
+	if list.Counts[chat.TaskStatusReview] != 1 || list.Counts[chat.TaskStatusRunning] != 149 {
 		t.Fatalf("counts = %v", list.Counts)
 	}
 	// Every status is a key even at zero, so the panel's filter chips do not
 	// have to decide between "no such status" and "none of these".
 	for _, s := range []string{chat.TaskStatusPlanned, chat.TaskStatusReview,
-		chat.TaskStatusCompleted, chat.TaskStatusUnknown} {
+		chat.TaskStatusCompleted, chat.TaskStatusCancelled,
+		chat.TaskStatusUnknown, chat.TaskStatusRunning} {
 		if _, ok := list.Counts[s]; !ok {
 			t.Fatalf("counts = %v, want %s present at zero", list.Counts, s)
 		}
@@ -281,7 +292,7 @@ func TestTasks_DeduplicatesByTaskID(t *testing.T) {
 func TestTasks_WaitingComesFromTheLatestTurn(t *testing.T) {
 	store, engine, platform := workEngine(t)
 	bindSession(t, store, 1, "sess-1")
-	waiting := row("t-waiting", chat.TaskStatusBlocked)
+	waiting := row("t-waiting", chat.TaskStatusReview)
 	waiting.Latest = &workLatest{ID: 7, Request: str("이거 해 줘"), Question: str("어디까지 할까요?")}
 	running := row("t-running", chat.TaskStatusRunning)
 	running.Latest = &workLatest{ID: 8, Request: str("저것도"), StartedAt: str("2026-11-20T00:00:00Z")}
@@ -377,7 +388,7 @@ func TestTasks_ChoiceTurnWordsComeFromTheTurnThatOfferedThem(t *testing.T) {
 	}
 	// A turn that offered sentences without saying anything itself. Nothing to
 	// draw is not an empty frame.
-	mute := row("t-mute", chat.TaskStatusBlocked)
+	mute := row("t-mute", chat.TaskStatusReview)
 	mute.Latest = &workLatest{
 		ID: 50, Request: str("   "), Explanation: str(""),
 		Choices: []chat.TaskChoice{{Label: "그대로", RequestText: "그대로 진행해 줘"}},
@@ -600,6 +611,46 @@ func TestTasks_UnknownStatusIsNotGuessed(t *testing.T) {
 	}
 }
 
+// Cancelled is carried through as itself. Only the explicit word converts —
+// nothing near it does, and nothing is folded into completed, because the panel
+// hides the two together and would otherwise be reporting abandoned work as
+// delivered.
+func TestTasks_CancelledIsItsOwnStatusAndOnlyTheExplicitWordConverts(t *testing.T) {
+	store, engine, platform := workEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	platform.rows["sess-1"] = []workRow{
+		row("t1", "cancelled"), row("t2", "  CANCELLED  "), row("t3", "canceled"),
+		row("t4", "cancelling"), row("t5", "completed"),
+	}
+	list, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if taskByID(t, list, "t1").Status != chat.TaskStatusCancelled {
+		t.Fatalf("an explicit cancellation was not carried: %+v", list.Tasks)
+	}
+	// Case and padding are the platform's to write however it likes.
+	if taskByID(t, list, "t2").Status != chat.TaskStatusCancelled {
+		t.Fatalf("a padded cancellation was not normalised: %+v", list.Tasks)
+	}
+	// Neither the one-l American spelling nor the in-progress word is the
+	// agreed status, and guessing either would put a task in an ending it was
+	// never written into.
+	for _, id := range []string{"t3", "t4"} {
+		if got := taskByID(t, list, id).Status; got != chat.TaskStatusUnknown {
+			t.Fatalf("%s status = %q, want unknown rather than a guessed cancellation", id, got)
+		}
+	}
+	if taskByID(t, list, "t5").Status != chat.TaskStatusCompleted {
+		t.Fatalf("completed was not left alone: %+v", list.Tasks)
+	}
+	// The two endings are counted apart, which is what lets the panel offer
+	// either one back after hiding both.
+	if list.Counts[chat.TaskStatusCancelled] != 2 || list.Counts[chat.TaskStatusCompleted] != 1 {
+		t.Fatalf("counts = %v, want cancelled and completed counted separately", list.Counts)
+	}
+}
+
 // A monitoring loop is not a task and never arrives as one: the parent's loops
 // are a record of their own on the slot (platform AC-N10). The panel therefore
 // has no kind filter, and a task whose details once said "monitor" is just a
@@ -616,5 +667,310 @@ func TestTasks_NoMonitoringRowsArriveAsTasks(t *testing.T) {
 	}
 	if len(list.Tasks) != 2 {
 		t.Fatalf("tasks = %+v, want both — the platform sends no monitoring rows here", list.Tasks)
+	}
+}
+
+// There is one status for work that is the person's to decide. A record the
+// platform still writes as "blocked" and one written as "review" are the same
+// status to the panel, counted once under one name, so the panel has one chip
+// to press rather than two that mean the same thing.
+func TestTasks_BlockedAndReviewAreOneJudgmentStatus(t *testing.T) {
+	store, engine, platform := workEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	old := row("t-old", legacyBlockedStatus)
+	old.CompletionCriteria = str("권한이 생기면 끝")
+	old.Latest = &workLatest{ID: 7, Request: str("권한을 줘"), Question: str("이 저장소 읽기를 열어 줄까요?")}
+	platform.rows["sess-1"] = []workRow{
+		old,
+		row("t-new", chat.TaskStatusReview),
+		row("t-running", chat.TaskStatusRunning),
+	}
+
+	list, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"t-old", "t-new"} {
+		if got := taskByID(t, list, id).Status; got != chat.TaskStatusReview {
+			t.Fatalf("%s status = %q, want the one judgment status %q", id, got, chat.TaskStatusReview)
+		}
+	}
+	if list.Counts[chat.TaskStatusReview] != 2 || list.Counts[chat.TaskStatusRunning] != 1 {
+		t.Fatalf("counts = %v, want both judgment records under review once each", list.Counts)
+	}
+	// No second key for the same judgment: a panel that read one would draw a
+	// chip nothing can be filtered to, and the two counts would not add up to
+	// the list.
+	if _, ok := list.Counts[legacyBlockedStatus]; ok {
+		t.Fatalf("counts = %v, want no %q key", list.Counts, legacyBlockedStatus)
+	}
+	total := 0
+	for _, n := range list.Counts {
+		total += n
+	}
+	if total != len(list.Tasks) {
+		t.Fatalf("counts %v sum to %d, want one count per task (%d)", list.Counts, total, len(list.Tasks))
+	}
+	// Why the old record was the person's is still on it. Folding the name
+	// must not cost the evidence a person reads to act.
+	carried := taskByID(t, list, "t-old")
+	if carried.CompletionCriteria != "권한이 생기면 끝" ||
+		carried.Waiting == nil || carried.Waiting.Question != "이 저장소 읽기를 열어 줄까요?" {
+		t.Fatalf("the old record lost what it was waiting on: %+v", carried)
+	}
+}
+
+// The fold is exactly one value wide. A status the records do not have is still
+// unknown — reading it as review would tell a person a decision is theirs on no
+// evidence at all — and case and padding are the platform's own column, not a
+// different status.
+func TestTasks_OnlyBlockedFolds(t *testing.T) {
+	store, engine, platform := workEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	platform.rows["sess-1"] = []workRow{
+		row("t-pad", "  BLOCKED  "),
+		row("t-future", "awaiting_something"),
+		row("t-empty", ""),
+		// Work that is not anybody's decision. A task written down and not yet
+		// handed to a session waits under planned — including one waiting for an
+		// approved slot to come free, which nobody is being asked about — and
+		// work already under way, retries included, stays running. Neither is a
+		// question for a person, so neither may arrive under the status that
+		// means there is one.
+		row("t-waiting-for-a-slot", chat.TaskStatusPlanned),
+		row("t-under-way", chat.TaskStatusRunning),
+	}
+
+	list, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := taskByID(t, list, "t-pad").Status; got != chat.TaskStatusReview {
+		t.Fatalf("padded status = %q, want %q", got, chat.TaskStatusReview)
+	}
+	for _, id := range []string{"t-future", "t-empty"} {
+		if got := taskByID(t, list, id).Status; got != chat.TaskStatusUnknown {
+			t.Fatalf("%s status = %q, want %q — an unknown status is not a decision", id, got, chat.TaskStatusUnknown)
+		}
+	}
+	// The fold is one value wide in the other direction too: nothing but the
+	// records' second name for a judgment may land on the judgment status.
+	for id, want := range map[string]string{
+		"t-waiting-for-a-slot": chat.TaskStatusPlanned,
+		"t-under-way":          chat.TaskStatusRunning,
+	} {
+		if got := taskByID(t, list, id).Status; got != want {
+			t.Fatalf("%s status = %q, want %q — waiting is not a decision to make", id, got, want)
+		}
+	}
+	if list.Counts[chat.TaskStatusReview] != 1 || list.Counts[chat.TaskStatusUnknown] != 2 ||
+		list.Counts[chat.TaskStatusPlanned] != 1 || list.Counts[chat.TaskStatusRunning] != 1 {
+		t.Fatalf("counts = %v", list.Counts)
+	}
+}
+
+// A retried page can repeat a row, and across a writer upgrade the two
+// sightings can disagree on the name of the same judgment. The task is one row
+// either way, under the one status — neither duplicated nor flipped by whichever
+// sighting came last.
+func TestTasks_ARepeatedRowUnderBothNamesIsOneReviewTask(t *testing.T) {
+	store, engine, platform := workEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	platform.rows["sess-1"] = []workRow{
+		row("t-same", legacyBlockedStatus),
+		row("t-same", chat.TaskStatusReview),
+	}
+
+	list, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Tasks) != 1 || list.Tasks[0].Status != chat.TaskStatusReview {
+		t.Fatalf("tasks = %+v, want one review task", list.Tasks)
+	}
+	if list.Counts[chat.TaskStatusReview] != 1 {
+		t.Fatalf("counts = %v, want the repeat counted once", list.Counts)
+	}
+}
+
+// receiptPlatform is the two routes a submission actually touches, in one fake:
+// the read the panel polls and the write the request box performs. It applies
+// the platform's own receipt rule — a stored request moves the task to
+// `planned` **only when the stored status is `review`** — so a test can show
+// what the fold does and does not reach.
+type receiptPlatform struct {
+	status map[string]string // task id -> the status the slot holds
+	moved  []string          // task ids the receipt rule moved, in order
+}
+
+func (p *receiptPlatform) Do(_ context.Context, method, path string, _ []byte) (int, []byte, error) {
+	switch {
+	case method == http.MethodGet && strings.Contains(path, "/work/tasks?"):
+		rows := []string{}
+		for _, id := range []string{"t-legacy", "t-review"} {
+			if s, ok := p.status[id]; ok {
+				rows = append(rows, fmt.Sprintf(
+					`{"task":{"id":%q,"title":"작업","status":%q},"turns_total":1}`, id, s))
+			}
+		}
+		body := fmt.Sprintf(`{"tasks":[%s],"next_cursor":""}`, strings.Join(rows, ","))
+		return http.StatusOK, []byte(body), nil
+	case method == http.MethodPost && strings.Contains(path, "/requests"):
+		rest := strings.TrimPrefix(path, "/sessions/")
+		_, rest, _ = strings.Cut(rest, "/work/tasks/")
+		taskID, _, _ := strings.Cut(rest, "/requests")
+		if _, ok := p.status[taskID]; !ok {
+			return http.StatusNotFound, []byte(`{"error":"no task"}`), nil
+		}
+		// The receipt is the platform's, in the same transaction as the turn,
+		// and it keys off the status the slot holds — not off whatever a reader
+		// folded that status into.
+		if p.status[taskID] == TaskStatusReviewWire {
+			p.status[taskID] = "planned"
+			p.moved = append(p.moved, taskID)
+		}
+		return http.StatusCreated, []byte(
+			`{"turn":{"id":7,"request":"이거 해 줘","origin":"app_request"},"replayed":false}`), nil
+	}
+	return http.StatusNotFound, nil, nil
+}
+
+// TaskStatusReviewWire is the wire value the receipt rule keys off. Spelled out
+// rather than taken from the package so this fake stands for the platform
+// rather than for us.
+const TaskStatusReviewWire = "review"
+
+// The fold and the submission receipt, together, on a record written before the
+// fold. A legacy `blocked` task is shown as review, so the person can submit on
+// it — and the receipt that would move a review task to `planned` is the
+// platform's, keyed off the status the slot holds. The fold is a reader's
+// display and does not reach it, so this task stays where the slot leaves it.
+//
+// That is the honest outcome, not a wish: the panel never shows a status the
+// slot does not hold, and nothing here fabricates `planned` to make the screen
+// match the diagram.
+func TestTasks_FoldedLegacyBlockedDoesNotForgeTheServersReceipt(t *testing.T) {
+	store, _, _ := workEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	platform := &receiptPlatform{status: map[string]string{
+		"t-legacy": legacyBlockedStatus, "t-review": TaskStatusReviewWire,
+	}}
+	engine := chat.NewEngine(store, platform, nil)
+	t.Cleanup(engine.Wait)
+
+	// Both rows reach the person as the one judgment status.
+	before, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"t-legacy", "t-review"} {
+		if got := taskByID(t, before, id).Status; got != chat.TaskStatusReview {
+			t.Fatalf("%s = %q before any submission, want %q", id, got, chat.TaskStatusReview)
+		}
+	}
+	if before.Counts[chat.TaskStatusReview] != 2 {
+		t.Fatalf("counts = %v, want both under the one chip", before.Counts)
+	}
+
+	for _, id := range []string{"t-review", "t-legacy"} {
+		if _, err := engine.CreateTaskRequest(context.Background(), 1, id, "req-"+id, "이거 해 줘", 0); err != nil {
+			t.Fatalf("store on %s: %v", id, err)
+		}
+	}
+
+	after, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The row the slot holds as review was received, so the panel reads planned.
+	if got := taskByID(t, after, "t-review").Status; got != chat.TaskStatusPlanned {
+		t.Fatalf("t-review = %q after submitting, want the %q the slot wrote", got, chat.TaskStatusPlanned)
+	}
+	// The legacy row is still what the slot holds, read through the fold. The
+	// panel does not claim a receipt the platform did not make.
+	if got := taskByID(t, after, "t-legacy").Status; got != chat.TaskStatusReview {
+		t.Fatalf("t-legacy = %q, want %q — the fold is display, not a write", got, chat.TaskStatusReview)
+	}
+	if len(platform.moved) != 1 || platform.moved[0] != "t-review" {
+		t.Fatalf("the slot moved %v, want only the row it holds as review", platform.moved)
+	}
+	// And no status ever left this app: the receipt is the slot's own.
+	if after.Counts[chat.TaskStatusReview] != 1 || after.Counts[chat.TaskStatusPlanned] != 1 {
+		t.Fatalf("counts = %v", after.Counts)
+	}
+}
+
+// The state diagram in the product test document and the statuses this route
+// answers are one fact, so they are compared rather than kept in step by hand.
+// A diagram node this route cannot answer would be a status the panel is told
+// to draw and never gets; a status this route answers that the diagram does not
+// declare would be a chip nobody agreed to.
+//
+// Only the node set is pinned here. Which arrows the diagram draws is the
+// product owner's to revise, and a test that froze them would fail every time
+// that document is edited for a reason this package has no part in.
+func TestTasks_TheProductStateDiagramDeclaresExactlyTheStatusesWeAnswer(t *testing.T) {
+	const doc = "../../../docs/product/test-ai-chat.md"
+	raw, err := os.ReadFile(doc)
+	if err != nil {
+		t.Fatalf("read %s: %v", doc, err)
+	}
+	body := string(raw)
+	open := strings.Index(body, "```mermaid")
+	if open < 0 {
+		t.Fatalf("%s has no mermaid block — the diagram is the contract this compares against", doc)
+	}
+	diagram := body[open:]
+	if end := strings.Index(diagram[len("```mermaid"):], "```"); end >= 0 {
+		diagram = diagram[:len("```mermaid")+end]
+	}
+
+	// state "planned 「예정」" as planned
+	declared := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^\s*state\s+"[^"]*"\s+as\s+(\w+)\s*$`).
+		FindAllStringSubmatch(diagram, -1) {
+		declared[m[1]] = true
+	}
+	// 기대 집합은 손으로 적지 않는다 — 대시보드가 실제로 쓰는 경로를 불러
+	// 그 응답의 `counts` 키를 읽는다. 작업이 하나도 없어도 도메인마다 0 이
+	// 시드되므로(`emptyTaskList`), 이 키 집합이 곧 이 라우트가 답하는 상태
+	// 전부다. 여기에 이름을 다시 적으면 명단이 둘이 되고, 둘은 갈라진다.
+	store, engine, _ := workEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	list, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatalf("tasks: %v", err)
+	}
+	answered := map[string]bool{}
+	for status := range list.Counts {
+		answered[status] = true
+	}
+	if len(answered) == 0 {
+		t.Fatal("the route answered no status counts — the comparison would pass on nothing")
+	}
+	for node := range declared {
+		if !answered[node] {
+			t.Fatalf("the diagram declares %q but this route never answers it", node)
+		}
+	}
+	for status := range answered {
+		if !declared[status] {
+			t.Fatalf("this route answers %q but the diagram declares no such state", status)
+		}
+	}
+	// The retired name is not a state of its own anywhere in the diagram.
+	if declared[legacyBlockedStatus] {
+		t.Fatalf("the diagram still declares a %q state", legacyBlockedStatus)
+	}
+	// Every arrow has to land on a declared state, or the diagram would promise
+	// a place the panel cannot show.
+	for _, m := range regexp.MustCompile(`(?m)^\s*(\w+)\s*-->\s*(\w+)\s*:`).
+		FindAllStringSubmatch(diagram, -1) {
+		for _, side := range []string{m[1], m[2]} {
+			if side == "[*]" || declared[side] {
+				continue
+			}
+			t.Fatalf("an arrow names %q, which is not a declared state", side)
+		}
 	}
 }

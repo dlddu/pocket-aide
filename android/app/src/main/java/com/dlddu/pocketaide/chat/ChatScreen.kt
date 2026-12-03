@@ -36,10 +36,13 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,7 +51,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -65,6 +71,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -122,7 +129,7 @@ fun ChatScreen(api: ApiClient) {
     // way for the same reason: a fold or a rotation must not silently widen a
     // narrowed list or close a task the user was working on.
     var filterStatus by rememberSaveable { mutableStateOf<String?>(null) }
-    var hideCompleted by rememberSaveable { mutableStateOf(false) }
+    var hideFinished by rememberSaveable { mutableStateOf(false) }
     var openTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     // Whether the open task's exchanges are open. It is not saved across a
     // fold or a rotation on purpose: reopening them is one tap, and restoring
@@ -176,6 +183,19 @@ fun ChatScreen(api: ApiClient) {
         }
     }
 
+    // Diagnostics for the reported fault: a tap or a long press on a long AI
+    // bubble does nothing while the same gesture on a short one works. The
+    // recorder and the wrapped URI handler are provided here so the screen's
+    // own functions keep their signatures, and both are no-ops as far as the
+    // gesture is concerned — they watch and write down, never consume.
+    val diagnosticsScope = rememberCoroutineScope()
+    val diagnostics = remember(viewModel) { ApiChatDiagnostics(api, diagnosticsScope) }
+    DisposableEffect(diagnostics) { onDispose { diagnostics.flush() } }
+
+    CompositionLocalProvider(
+        LocalChatDiagnostics provides diagnostics,
+        LocalUriHandler provides RecordingUriHandler(LocalUriHandler.current, diagnostics),
+    ) {
     ChatPanes(
         state = state,
         tasks = tasks,
@@ -196,10 +216,14 @@ fun ChatScreen(api: ApiClient) {
             }
         },
         taskListState = taskList,
-        filter = ChatTaskFilter(filterStatus, hideCompleted),
+        // The saved status is read through the fold, because what a phone has
+        // saved was written by whichever build last ran here: a status this one
+        // no longer draws a chip for would narrow the list with no chip to
+        // press to widen it again.
+        filter = ChatTaskFilter(ChatTaskStatus.normaliseFilter(filterStatus), hideFinished),
         onFilterChange = {
             filterStatus = it.status
-            hideCompleted = it.hideCompleted
+            hideFinished = it.hideFinished
         },
         openTask = openTask,
         onOpenTask = { task ->
@@ -292,6 +316,7 @@ fun ChatScreen(api: ApiClient) {
             }
         },
     )
+    }
 }
 
 /**
@@ -644,9 +669,19 @@ internal fun Messages(
     }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val width = maxWidth
+        // The viewport the bubbles are measured against, so a diagnostic event
+        // can say whether the bubble under the finger was taller than it.
+        CompositionLocalProvider(LocalChatViewportHeight provides maxHeight) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().testTag("chat.messages"),
+            modifier = Modifier
+                .fillMaxSize()
+                .chatDiagnosticPointer(
+                    surface = ChatDiagnosticSurface.LIST,
+                    scrolling = { listState.isScrollInProgress },
+                    streaming = { state.isReplying },
+                )
+                .testTag("chat.messages"),
             verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.md),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(
                 horizontal = DesignTokens.Spacing.xl,
@@ -671,6 +706,9 @@ internal fun Messages(
                 }
             }
         }
+        }
+        // Outside the CompositionLocalProvider on purpose: `align` is a
+        // BoxScope extension and that provider's body is not BoxScope.
         val showsListEnd by rememberShowsListEndButton(listState)
         if (showsListEnd) {
             ListEndButton(
@@ -779,6 +817,14 @@ private fun AiBubble(text: String, pending: Boolean, modifier: Modifier) {
         bottomStart = BUBBLE_TAIL,
     )
     val clipboard = LocalClipboardManager.current
+    // The bubble's own height against the list's viewport. This is the only
+    // thing meant to differ between the gesture that works and the one that
+    // does not, so every event from this bubble carries it.
+    val diagnostics = LocalChatDiagnostics.current
+    val viewport = LocalChatViewportHeight.current
+    val density = LocalDensity.current
+    var ownHeight by remember { mutableStateOf(Dp.Unspecified) }
+    val heightBucket: () -> String? = { chatBubbleBucketOrNull(ownHeight, viewport) }
     Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm), verticalAlignment = Alignment.Bottom) {
         Avatar()
         Column(
@@ -786,24 +832,47 @@ private fun AiBubble(text: String, pending: Boolean, modifier: Modifier) {
                 .clip(shape)
                 .background(DesignTokens.Colors.card(CHAT_AREA))
                 .border(RULE_WIDTH, rule, shape)
+                .onSizeChanged { ownHeight = with(density) { it.height.toDp() } }
+                .chatDiagnosticPointer(surface = ChatDiagnosticSurface.BUBBLE, bubbleHeight = heightBucket)
                 .padding(horizontal = DesignTokens.Spacing.lg, vertical = DesignTokens.Spacing.md)
                 .then(if (pending) Modifier.testTag("chat.message.pending") else Modifier.testTag("chat.message.ai")),
             verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
         ) {
             if (text.isNotBlank()) {
-                SelectionContainer {
-                    Text(
-                        withLinks(text.trim(), DesignTokens.Colors.accent(CHAT_AREA)),
-                        style = DesignTokens.Typography.style(DesignTokens.Typography.bodyLg),
-                        color = ink,
-                    )
+                // The selection toolbar appearing is what says the text could
+                // be selected at all; nothing about the selection itself is read.
+                CompositionLocalProvider(
+                    LocalTextToolbar provides RecordingTextToolbar(LocalTextToolbar.current, diagnostics, heightBucket),
+                ) {
+                    SelectionContainer(
+                        Modifier.chatDiagnosticPointer(
+                            surface = ChatDiagnosticSurface.TEXT,
+                            bubbleHeight = heightBucket,
+                        ),
+                    ) {
+                        Text(
+                            withLinks(text.trim(), DesignTokens.Colors.accent(CHAT_AREA)),
+                            style = DesignTokens.Typography.style(DesignTokens.Typography.bodyLg),
+                            color = ink,
+                        )
+                    }
                 }
             }
             if (pending) {
                 Typing()
             } else {
                 Box(Modifier.fillMaxWidth().height(RULE_WIDTH).background(rule))
-                Chip("복사") { clipboard.setText(AnnotatedString(text)) }
+                Chip("복사") {
+                    diagnostics.record(
+                        ChatDiagnosticEvent(
+                            at = System.currentTimeMillis(),
+                            kind = ChatDiagnosticKind.COPY_HANDLER,
+                            surface = ChatDiagnosticSurface.CHIP,
+                            bubbleHeight = heightBucket(),
+                        ),
+                    )
+                    clipboard.setText(AnnotatedString(text))
+                }
             }
         }
     }
