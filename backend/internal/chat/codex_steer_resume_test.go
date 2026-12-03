@@ -30,6 +30,19 @@ type droppingPlatform struct {
 	ids       []string
 	applied   int
 	steerSeen int
+	// seeded is the prompt whose turn the transcript already carries, and turns
+	// is the seq that turn used — so a later write gets the next one.
+	seeded string
+	turns  int
+	// answers maps a prompt to the answer its turn gives.
+	answers map[string]string
+}
+
+func (d *droppingPlatform) answerFor(prompt string) string {
+	if a, ok := d.answers[prompt]; ok {
+		return a
+	}
+	return "알겠습니다."
 }
 
 func (d *droppingPlatform) setFail(v bool) {
@@ -53,6 +66,23 @@ func (d *droppingPlatform) Do(_ context.Context, method, path string, body []byt
 	case method == http.MethodGet && path == "/sessions":
 		return http.StatusOK, []byte(`{"sessions":[]}`), nil
 	case strings.HasSuffix(path, "/write"):
+		// One write is one turn (PRD-13 AC6): the prompt is queued and the
+		// session answers it as the next seq, framing it with its own
+		// input/output/end markers. A fake that only answered 202 left the
+		// follow of that turn polling for a turn block that never came.
+		var req map[string]string
+		_ = json.Unmarshal(body, &req)
+		prompt := req["payload"]
+		if prompt == d.seeded {
+			// The turn already in the transcript; do not frame it twice.
+			return http.StatusAccepted, []byte(`{}`), nil
+		}
+		d.turns++
+		seq := d.turns
+		d.full += markerLine("input", seq, " at=x") + prompt + "\n" +
+			markerLine("output", seq, "") + d.answerFor(prompt) + "\n" +
+			markerLine("end", seq, " status=ok at=x")
+		d.revealed = len(d.full)
 		return http.StatusAccepted, []byte(`{}`), nil
 	case strings.HasSuffix(path, "/read"):
 		if d.failReads {
@@ -81,16 +111,6 @@ func (d *droppingPlatform) Do(_ context.Context, method, path string, body []byt
 }
 
 func TestEngine_AResumedFollowKeepsTheOrderAndStoresEachPartOnce(t *testing.T) {
-	// UNFINISHED — skipped, not weakened. The drop half of this test runs and
-	// its assertions hold (see the log in logs/app-resume.log): A and the
-	// request are each stored once, B is absent, and the row keeps
-	// offset=0 (the turn's start) with delivered=155 (exactly the drop point,
-	// past the applied marker). What does not yet work is the harness for the
-	// *resuming* send: the follow of the second turn polls for a turn block
-	// this fake has not made visible to it, so engine.Wait never returns. The
-	// expectations below are the ones to keep; the fake is what needs fixing.
-	t.Skip("harness incomplete: the resuming send's turn is not served to its follow")
-
 	const (
 		answerA = "확인했습니다. 충돌 없음."
 		answerB = "승인 확인, 머지했습니다."
@@ -101,7 +121,13 @@ func TestEngine_AResumedFollowKeepsTheOrderAndStoresEachPartOnce(t *testing.T) {
 	tailBytes := answerB + "\n" + markerLine("end", 1, " status=ok at=x")
 	full := head + marker + tailBytes
 
-	d := &droppingPlatform{full: full, ids: []string{"steer-1"}}
+	d := &droppingPlatform{
+		full:    full,
+		ids:     []string{"steer-1"},
+		seeded:  "머지해줘",
+		turns:   1,
+		answers: map[string]string{"그리고 배포도": "배포 끝."},
+	}
 	d.revealed = len(head) // the turn is open with A written
 
 	store, engine, conn := newPlacingEngineWithDB(t, d)
@@ -167,12 +193,19 @@ func TestEngine_AResumedFollowKeepsTheOrderAndStoresEachPartOnce(t *testing.T) {
 	if !(ia < ir && ir < ib) {
 		t.Fatalf("order across the boundary is A=%d request=%d B=%d, want A < request < B: %q", ia, ir, ib, got)
 	}
-	// The request was offered to the platform once; a resume does not re-steer.
+	// Exactly one mid-turn offer was ever made, and the resume made none.
+	//
+	// The first send's turn was running, so the request was offered and applied
+	// — that is the one call. The resuming send found no turn running (the one
+	// that was given up released its claim), so it went out as its own turn
+	// without offering anything. What matters here is the second half: picking
+	// a turn back up must not re-offer a request the platform already applied,
+	// or the session would be told the same thing twice.
 	d.mu.Lock()
 	steers := d.steerSeen
 	d.mu.Unlock()
-	if steers != 2 {
-		t.Fatalf("steer calls = %d, want the two sends' own offers only", steers)
+	if steers != 1 {
+		t.Fatalf("steer calls = %d, want only the first send's offer and no re-offer on resume", steers)
 	}
 }
 
