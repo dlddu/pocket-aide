@@ -38,6 +38,7 @@ type workPlatform struct {
 // workRow is one task as the platform's page carries it: the agreed task, its
 // turn count, its latest turn and whether it came from the retired ledger.
 type workRow struct {
+	Observation        *chat.TaskObservation
 	ID                 string
 	Title              string
 	Status             string
@@ -103,10 +104,11 @@ func (p *workPlatform) Do(_ context.Context, method, path string, _ []byte) (int
 		Status             string  `json:"status"`
 	}
 	type outRow struct {
-		Task       outTask  `json:"task"`
-		TurnsTotal int64    `json:"turns_total"`
-		LatestTurn *outTurn `json:"latest_turn,omitempty"`
-		Migrated   bool     `json:"migrated,omitempty"`
+		Observation *chat.TaskObservation `json:"monitor_observation,omitempty"`
+		Task        outTask               `json:"task"`
+		TurnsTotal  int64                 `json:"turns_total"`
+		LatestTurn  *outTurn              `json:"latest_turn,omitempty"`
+		Migrated    bool                  `json:"migrated,omitempty"`
 	}
 	page := struct {
 		Tasks      []outRow `json:"tasks"`
@@ -123,6 +125,7 @@ func (p *workPlatform) Do(_ context.Context, method, path string, _ []byte) (int
 			break
 		}
 		out := outRow{
+			Observation: row.Observation,
 			Task: outTask{
 				ID: row.ID, Title: row.Title, Status: row.Status,
 				Description: row.Description, CompletionCriteria: row.CompletionCriteria,
@@ -217,6 +220,7 @@ func TestTasks_CarryTheAgreedModelAndWalkEveryPage(t *testing.T) {
 	for i := 0; i < 150; i++ {
 		rows = append(rows, row(fmt.Sprintf("t%03d", i), chat.TaskStatusRunning))
 	}
+	rows[0].Observation = &chat.TaskObservation{TurnID: 42, Owner: "worker", Evidence: "CI 접수 확인", Next: "CI 종료 뒤 결과 확인", ObservedAt: "2026-12-01T00:00:00Z"}
 	rows[0].Description = str("무엇을 why")
 	rows[0].CompletionCriteria = str("머지되면 끝")
 	rows[0].TurnsTotal = 3
@@ -231,6 +235,9 @@ func TestTasks_CarryTheAgreedModelAndWalkEveryPage(t *testing.T) {
 	}
 	if len(list.Tasks) != 150 || list.Truncated {
 		t.Fatalf("tasks = %d truncated=%v, want the whole walk", len(list.Tasks), list.Truncated)
+	}
+	if list.Tasks[0].Observation == nil || *list.Tasks[0].Observation != *rows[0].Observation || list.Tasks[1].Observation != nil {
+		t.Fatal("monitor evidence lost or crossed tasks")
 	}
 	if platform.pages < 2 {
 		t.Fatalf("pages = %d, want more than one page walked", platform.pages)
