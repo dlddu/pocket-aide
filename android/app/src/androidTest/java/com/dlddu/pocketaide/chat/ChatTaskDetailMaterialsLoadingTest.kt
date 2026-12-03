@@ -167,9 +167,11 @@ class ChatTaskDetailMaterialsLoadingTest {
     fun theTitleTheLedgerFieldsAndTheMaterialsArriveTogether() {
         val (_, setMaterials) = start()
 
-        setMaterials(
-            ChatTaskMaterialsUiState(taskId = "t1", materials = answer("t1", 440), hasLoaded = true),
-        )
+        compose.runOnIdle {
+            setMaterials(
+                ChatTaskMaterialsUiState(taskId = "t1", materials = answer("t1", 440), hasLoaded = true),
+            )
+        }
         compose.waitForIdle()
 
         absent("chat.tasks.detail.loading")
@@ -190,9 +192,9 @@ class ChatTaskDetailMaterialsLoadingTest {
     fun aRefusalStandsAsTheWholeDetailWithItsReasonAndARetry() {
         val (_, setMaterials) = start()
 
-        setMaterials(
-            ChatTaskMaterialsUiState(taskId = "t1", error = ChatTaskMaterialsError.UNREACHABLE),
-        )
+        compose.runOnIdle {
+            setMaterials(ChatTaskMaterialsUiState(taskId = "t1", error = ChatTaskMaterialsError.UNREACHABLE))
+        }
         compose.waitForIdle()
 
         absent("chat.tasks.detail.loading")
@@ -204,7 +206,7 @@ class ChatTaskDetailMaterialsLoadingTest {
         assertEquals(1, materialRetries)
 
         // 다시 읽는 중 — 뷰모델이 세우는 상태 그대로.
-        setMaterials(ChatTaskMaterialsUiState(taskId = "t1", isLoading = true))
+        compose.runOnIdle { setMaterials(ChatTaskMaterialsUiState(taskId = "t1", isLoading = true)) }
         compose.waitForIdle()
 
         present("chat.tasks.detail.loading")
@@ -218,16 +220,18 @@ class ChatTaskDetailMaterialsLoadingTest {
     @Test
     fun switchingTasksWhileReadingLeavesNothingOfThePreviousTask() {
         val (setTask, setMaterials) = start()
-        setMaterials(
-            ChatTaskMaterialsUiState(taskId = "t1", materials = answer("t1", 440), hasLoaded = true),
-        )
+        compose.runOnIdle {
+            setMaterials(
+                ChatTaskMaterialsUiState(taskId = "t1", materials = answer("t1", 440), hasLoaded = true),
+            )
+        }
         compose.waitForIdle()
         compose.onNodeWithTag("chat.tasks.detail.materials").performScrollTo()
         compose.onNodeWithTag("chat.tasks.detail.materials.artifact.0.label", useUnmergedTree = true)
             .assertTextEquals("작업 t1 의 PR")
 
         // 아직 t1 의 답을 들고 있는 그 순간에 t2 가 열린다.
-        setTask(task(id = "t2", title = "다른 작업"))
+        compose.runOnIdle { setTask(task(id = "t2", title = "다른 작업")) }
         compose.waitForIdle()
 
         present("chat.tasks.detail.loading")
@@ -237,9 +241,11 @@ class ChatTaskDetailMaterialsLoadingTest {
         // 그리고 새 작업의 자료를 읽으러 간다.
         assertEquals(2, materialLoads)
 
-        setMaterials(
-            ChatTaskMaterialsUiState(taskId = "t2", materials = answer("t2", 441), hasLoaded = true),
-        )
+        compose.runOnIdle {
+            setMaterials(
+                ChatTaskMaterialsUiState(taskId = "t2", materials = answer("t2", 441), hasLoaded = true),
+            )
+        }
         compose.waitForIdle()
 
         compose.onNodeWithTag("chat.tasks.detail.title").assertTextEquals("다른 작업")
@@ -255,13 +261,15 @@ class ChatTaskDetailMaterialsLoadingTest {
         val (_, setMaterials) = start()
 
         present("chat.tasks.detail.loading")
-        setMaterials(
-            ChatTaskMaterialsUiState(
-                taskId = "t1",
-                materials = ChatTaskMaterials(taskId = "t1", sessionId = "worker-1"),
-                hasLoaded = true,
-            ),
-        )
+        compose.runOnIdle {
+            setMaterials(
+                ChatTaskMaterialsUiState(
+                    taskId = "t1",
+                    materials = ChatTaskMaterials(taskId = "t1", sessionId = "worker-1"),
+                    hasLoaded = true,
+                ),
+            )
+        }
         compose.waitForIdle()
 
         absent("chat.tasks.detail.loading")

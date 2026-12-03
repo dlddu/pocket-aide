@@ -494,9 +494,14 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
             throw e
         } catch (e: Exception) {
             if (mine != materialsReadSeq) return false
+            // [ChatTaskMaterialsUiState.hasLoaded] stays what it was: it means
+            // an answer was read, and a refusal is not one. The pane needs the
+            // difference — it keeps its one loading state while a retry runs
+            // instead of drawing four "없음" headings that would read as "this
+            // task produced nothing", which is the one thing a failure must
+            // never look like.
             _taskMaterials.value = _taskMaterials.value.copy(
                 isLoading = false,
-                hasLoaded = true,
                 error = ChatTaskMaterialsError.from(e),
             )
             false
