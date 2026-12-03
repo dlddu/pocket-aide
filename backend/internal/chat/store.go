@@ -33,6 +33,13 @@ type Session struct {
 
 	platformSessionID string
 	transcriptOffset  int64
+	// transcriptDelivered is non-zero only when transcriptOffset is the input
+	// marker of a turn this server stopped following before it ended: it is
+	// the transcript position up to which that turn's output was already
+	// stored, as an interrupted answer. Picking the turn up again starts from
+	// its marker — so it is recognised as the same turn — and stores only what
+	// came after this point.
+	transcriptDelivered int64
 }
 
 // Message is one row of chat_messages.
@@ -59,11 +66,11 @@ type Store struct {
 // New wires a Store onto an open *sql.DB.
 func New(db *sql.DB) *Store { return &Store{db: db} }
 
-const sessionColumns = `id, title, created_at, updated_at, platform_session_id, transcript_offset`
+const sessionColumns = `id, title, created_at, updated_at, platform_session_id, transcript_offset, transcript_delivered`
 
 func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 	var out Session
-	err := row.Scan(&out.ID, &out.Title, &out.CreatedAt, &out.UpdatedAt, &out.platformSessionID, &out.transcriptOffset)
+	err := row.Scan(&out.ID, &out.Title, &out.CreatedAt, &out.UpdatedAt, &out.platformSessionID, &out.transcriptOffset, &out.transcriptDelivered)
 	return out, err
 }
 
@@ -83,11 +90,23 @@ func (s *Store) Conversation(ctx context.Context, userID int64) (Session, error)
 }
 
 // SetPlatform records the codex session answering a conversation and how far
-// its transcript has been read.
+// its transcript has been read. offset is a turn boundary, so nothing of the
+// turn after it has been delivered yet.
 func (s *Store) SetPlatform(ctx context.Context, userID, id int64, platformSessionID string, offset int64) error {
+	return s.setPlatform(ctx, userID, id, platformSessionID, offset, 0)
+}
+
+// SetAbandoned records a turn this server stopped following while the
+// platform may still be writing it: turnStart is its input marker and
+// delivered how far its output was already stored (PRD-1 AC1, 2026-12-01).
+func (s *Store) SetAbandoned(ctx context.Context, userID, id int64, platformSessionID string, turnStart, delivered int64) error {
+	return s.setPlatform(ctx, userID, id, platformSessionID, turnStart, delivered)
+}
+
+func (s *Store) setPlatform(ctx context.Context, userID, id int64, platformSessionID string, offset, delivered int64) error {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE chat_sessions SET platform_session_id = ?, transcript_offset = ? WHERE id = ? AND user_id = ?`,
-		platformSessionID, offset, id, userID)
+		`UPDATE chat_sessions SET platform_session_id = ?, transcript_offset = ?, transcript_delivered = ? WHERE id = ? AND user_id = ?`,
+		platformSessionID, offset, delivered, id, userID)
 	if err != nil {
 		return fmt.Errorf("update chat platform session: %w", err)
 	}

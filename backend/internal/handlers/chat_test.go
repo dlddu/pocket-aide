@@ -32,6 +32,9 @@ type chatPlatform struct {
 	// page it answers otherwise.
 	workStatus int
 	work       string
+	// workQueries is every query string the work routes were asked with, so a
+	// test can show what the app's page request became on the way out.
+	workQueries []string
 }
 
 func (p *chatPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +56,12 @@ func (p *chatPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.transcript[id] = ""
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]string{"id": id, "workloadType": body["workloadType"].(string)})
+	case r.Method == http.MethodGet && strings.Count(path, "/") == 2 && strings.HasPrefix(path, "/sessions/"):
+		if _, ok := p.transcript[strings.Split(path, "/")[2]]; !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"state":"active"}`))
 	case strings.HasSuffix(path, "/write"):
 		id := strings.Split(path, "/")[2]
 		seq := strings.Count(p.transcript[id], "input seq=") + 1
@@ -65,6 +74,7 @@ func (p *chatPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		offset := int(body["offset"].(float64))
 		_ = json.NewEncoder(w).Encode(map[string]any{"payload": t[min(offset, len(t)):], "nextOffset": len(t)})
 	case strings.Contains(path, "/work/tasks"):
+		p.workQueries = append(p.workQueries, r.URL.RawQuery)
 		if p.workStatus != 0 {
 			w.WriteHeader(p.workStatus)
 			_, _ = w.Write([]byte(`{"code":"x","error":"no"}`))
@@ -101,6 +111,7 @@ func newChatRouter(t *testing.T) (http.Handler, *chatPlatform, *chat.Engine) {
 	r := chi.NewRouter()
 	r.Get("/api/chat", handlers.GetChat(store, engine, chat.NewPresence()))
 	r.Get("/api/chat/tasks", handlers.GetChatTasks(engine))
+	r.Get("/api/chat/tasks/{taskID}/turns", handlers.GetChatTaskTurns(engine))
 	r.Post("/api/chat/messages", handlers.SendChatMessage(engine))
 	r.Delete("/api/chat/queue", handlers.CancelQueuedChatMessage(engine))
 	r.Post("/api/chat/refresh-plugins", handlers.RefreshChatPlugins(engine))
@@ -222,6 +233,33 @@ func TestChat_IncrementalReadAndETag(t *testing.T) {
 	}
 	if len(v.Messages) != 2 || v.Messages[0].Content != "둘" || v.Messages[1].Content != "re: 둘" {
 		t.Fatalf("only the newer messages = %+v", v.Messages)
+	}
+}
+
+// PRD-1 AC1 (2026-12-03 개정): a re-read shows the turns the session ran on
+// its own — a scheduled loop's report — and not only replies to sends. Until
+// then they stayed out of the history until the user next sent something,
+// and a poll answered 304 over them.
+func TestChat_ReReadShowsTheSessionsOwnTurns(t *testing.T) {
+	router, platform, engine := newChatRouter(t)
+	chatDo(t, router, http.MethodPost, "/api/chat/messages", map[string]string{"content": "하나"}, 1)
+	engine.Wait()
+	engine.WithCatchUpEvery(0)
+	v := getChat(t, router, 1)
+	if len(v.Messages) != 2 {
+		t.Fatalf("chat after the reply = %+v", v)
+	}
+
+	platform.mu.Lock()
+	platform.transcript["cx1"] += "\x1esession-platform input seq=9\nloop tick\n\x1esession-platform output seq=9\n22:59 보고\n\x1esession-platform end seq=9 status=ok\n"
+	platform.mu.Unlock()
+	v = getChat(t, router, 1)
+	engine.Wait()
+	if len(v.Messages) != 3 || v.Messages[2].Role != "assistant" || v.Messages[2].Content != "22:59 보고" {
+		t.Fatalf("re-read after the session's own turn = %+v", v.Messages)
+	}
+	if again := getChat(t, router, 1); len(again.Messages) != 3 {
+		t.Fatalf("a second re-read stored the turn again: %+v", again.Messages)
 	}
 }
 
