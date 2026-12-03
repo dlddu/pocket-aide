@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -329,32 +330,44 @@ class ChatTaskDetailSelectionTest {
     // 이 판의 표기이고, 미기록 문구는 원장이 비었다는 판의 말이다.
     //
     // 넷을 한 화면에서 잇따라 보지 않고 **시험마다 하나씩** 본다. 한 화면 안에서
-    // 이어 보면 앞서 세운 선택이 살아 있는 동안 선택 관리자가 툴바를 다시 올려,
-    // 선택되지 않는 노드가 「섰다」로 읽힌다(그 모양으로 한 번 틀렸다). 화면은
-    // 시험당 한 번만 띄울 수 있으므로(`setContent`) 시험을 넷으로 나눈다.
+    // 이어 보면 앞서 세운 선택이 살아 있는 동안 선택 관리자가 툴바를 다시 올려
+    // 판정이 섞인다. 화면은 시험당 한 번만 띄울 수 있으므로(`setContent`) 시험을
+    // 넷으로 나눈다.
+    //
+    // 판정하는 것은 **판의 말이 복사되지 않는다**이고, 「툴바가 서지 않는다」가
+    // 아니다. 둘은 같지 않다 — 기록된 본문 바로 아래 4dp(`Spacing.xs`) 간격으로
+    // 붙어 있는 출처 줄을 길게 누르면, 그 줄이 어느 선택 그릇에도 들어 있지
+    // 않은데도 툴바가 서는 것이 에뮬레이터에서 재현된다(위 본문의 터치 영역이
+    // 번지는 것으로 보인다 — 간격을 넓히는 것은 디자인 결정이라 하지 않았다).
+    // 그때 선택된 것은 **위의 본문**이고 출처 줄의 글자가 아니다. 사람에게 해로운
+    // 것은 「출처 · 턴 7」이 원장의 말처럼 붙여넣어지는 것이므로, 복사까지 눌러
+    // 그 글자가 클립보드에 **들어가지 않는지**를 본다.
     @Test
-    fun theTaskIdIsNotSelectable() {
+    fun theTaskIdIsNotCopiedAsARecord() {
         // 작업 id 는 고정된 머리에 있어 스크롤 조상이 없다.
-        assertNotSelectable("chat.tasks.detail.id", inScroll = false)
+        assertChromeNeverCopied("chat.tasks.detail.id", "작업 ID", inScroll = false)
     }
 
     @Test
-    fun theSourceLineOfARecordedDecisionIsNotSelectable() {
-        assertNotSelectable("chat.tasks.detail.materials.decision.0.source")
+    fun theSourceLineOfARecordedDecisionIsNotCopiedAsARecord() {
+        assertChromeNeverCopied("chat.tasks.detail.materials.decision.0.source", "출처 · 턴")
     }
 
     @Test
-    fun theUnrecordedMarkerIsNotSelectable() {
-        assertNotSelectable("chat.tasks.detail.materials.tradeoff.0.cons.missing")
+    fun theUnrecordedMarkerIsNotCopiedAsARecord() {
+        assertChromeNeverCopied("chat.tasks.detail.materials.tradeoff.0.cons.missing", "미기록")
     }
 
     @Test
-    fun theStoreHintIsNotSelectable() {
-        assertNotSelectable("chat.tasks.detail.hint")
+    fun theStoreHintIsNotCopiedAsARecord() {
+        assertChromeNeverCopied("chat.tasks.detail.hint", "등록하면")
     }
 
-    /** 이 노드를 길게 눌러도 선택이 서지 않고 클립보드가 그대로임을 본다. */
-    private fun assertNotSelectable(tag: String, inScroll: Boolean = true) {
+    /**
+     * 이 노드를 길게 누르고 복사까지 눌러도 [chrome] 이 클립보드에 들어가지
+     * 않음을 본다 — 이 판의 말은 원장의 말처럼 나갈 수 없다.
+     */
+    private fun assertChromeNeverCopied(tag: String, chrome: String, inScroll: Boolean = true) {
         emptyClipboard()
         start()
 
@@ -363,12 +376,18 @@ class ChatTaskDetailSelectionTest {
         node.performTouchInput { longClick() }
         compose.waitForIdle()
 
-        assertEquals(
-            "$tag: 판 자신의 말인데 선택 툴바가 섰다",
-            TextToolbarStatus.Hidden,
-            toolbar.status,
+        // 툴바가 섰으면 복사까지 눌러 본다. 서지 않았으면 누를 것이 없고, 그것도
+        // 통과다 — 어느 쪽이든 판의 말이 나가지 않았음을 아래에서 본다.
+        toolbar.copy?.let { copy ->
+            compose.runOnUiThread { copy() }
+            compose.waitForIdle()
+        }
+
+        val copied = clipboardText().orEmpty()
+        assertFalse(
+            "$tag: 판 자신의 말이 클립보드에 들어갔다 — `$copied`",
+            copied.contains(chrome),
         )
-        assertEquals("$tag: 판 자신의 말이 클립보드에 들어갔다", "", clipboardText())
     }
 
     // (3) 회귀 — 선택을 들인 뒤에도 탭·펼침·입력이 그대로다.

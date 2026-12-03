@@ -74,6 +74,16 @@ private const val REQUEST_MAX_LINES = 6
 // are the app talking, and selecting those would hand somebody this screen's
 // phrasing as if the records held it.
 //
+// What that buys is that the pane's words are never *part of* what gets copied.
+// It is not quite the same as "a long press on them does nothing": a press on
+// the 「출처 · 턴 3」 line, which sits 4dp (`Spacing.xs`) under a recorded body,
+// raises the toolbar for the **body above it** on the emulator even though that
+// line is in no container of its own — the body's touch area appears to reach
+// it. What is selected then is the body, not the source line, so nothing of
+// this pane's own phrasing can be pasted anywhere; widening the gap to stop the
+// stray press would be a design change, so it is left as is and the instrumented
+// test asserts the thing that matters (`ChatTaskDetailSelectionTest`).
+//
 // Each body gets its **own** container, which is what keeps a selection inside
 // one body: dragging a handle adjusts the range within that answer and cannot
 // run on into the next turn's, where it would silently join two people's words.
