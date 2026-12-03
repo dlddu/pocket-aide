@@ -41,10 +41,20 @@ type placingPlatform struct {
 	withID bool
 	// onApply appends to the transcript when a message is applied.
 	onApply func(p *placingPlatform, id string)
+	// onWrite appends to the transcript when a prompt is written, so a turn the
+	// queue drained has a turn of its own to be answered by.
+	onWrite func(p *placingPlatform, prompt string)
 	steered []string
 }
 
 func (p *placingPlatform) appendLocked(s string) { p.transcript += s }
+
+// add appends from outside Do, so a test can decide when a turn ends.
+func (p *placingPlatform) add(s string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.transcript += s
+}
 
 func (p *placingPlatform) Do(_ context.Context, method, path string, body []byte) (int, []byte, error) {
 	p.mu.Lock()
@@ -55,6 +65,11 @@ func (p *placingPlatform) Do(_ context.Context, method, path string, body []byte
 	case method == http.MethodGet && path == "/sessions":
 		return http.StatusOK, []byte(`{"sessions":[]}`), nil
 	case strings.HasSuffix(path, "/write"):
+		if p.onWrite != nil {
+			var req map[string]string
+			_ = json.Unmarshal(body, &req)
+			p.onWrite(p, req["payload"])
+		}
 		return http.StatusAccepted, []byte(`{}`), nil
 	case strings.HasSuffix(path, "/read"):
 		var req struct{ Offset int64 }
@@ -254,13 +269,14 @@ func TestEngine_AnUnnamedAppliedRequestKeepsTheOlderOrder(t *testing.T) {
 	}
 }
 
-// A refused mid-turn delivery is still the waiting message, and its own turn
-// gives it its own rows — the behaviour this change must not disturb.
-func TestEngine_ARefusedRequestStillWaitsForTheNextTurn(t *testing.T) {
+// A refused mid-turn delivery is still the waiting message, and cancelling it
+// while the turn is still running takes it back before it is ever sent. The
+// turn is ended only after the cancel, so the drain never races the assertion
+// and the follow has a real end marker to finish on.
+func TestEngine_ARefusedRequestWaitsAndCancelTakesItBack(t *testing.T) {
 	p := &placingPlatform{applies: false, withID: true}
-	p.transcript = markerLine("input", 1, " at=x") + "머지해줘\n" + markerLine("output", 1, "") + "A\n" +
-		markerLine("end", 1, " status=ok at=x")
-	_, engine := newPlacingEngine(t, p)
+	p.transcript = markerLine("input", 1, " at=x") + "머지해줘\n" + markerLine("output", 1, "") + "A\n"
+	store, engine := newPlacingEngine(t, p)
 	ctx := context.Background()
 	if _, err := engine.Send(ctx, 1, "머지해줘"); err != nil {
 		t.Fatal(err)
@@ -269,14 +285,54 @@ func TestEngine_ARefusedRequestStillWaitsForTheNextTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if queued == nil || sent.ID != 0 {
-		t.Fatalf("sent=%+v queued=%+v, want the refused request waiting", sent, queued)
+	if queued == nil {
+		t.Fatalf("queued = nil (sent=%+v), want the refused request waiting", sent)
 	}
-	if queued.Content != "승인 완료" {
-		t.Fatalf("queued = %+v", queued)
+	if sent.ID != 0 || queued.Content != "승인 완료" {
+		t.Fatalf("sent=%+v queued=%+v", sent, queued)
 	}
-	// Cancelling the waiting message is unchanged.
+	// Cancelled while the turn still runs: nothing has drained it yet.
 	if err := engine.CancelQueued(ctx, 1, queued.ID); err != nil {
 		t.Fatalf("cancel: %v", err)
+	}
+	// Only now does the turn end, so the follow finishes and no drain happens.
+	p.add(markerLine("end", 1, " status=ok at=x"))
+	engine.Wait()
+
+	got := history(t, store)
+	if got != "user:머지해줘|assistant:A|" {
+		t.Fatalf("history = %q, want the cancelled request absent", got)
+	}
+	if strings.Contains(got, "승인 완료") {
+		t.Fatalf("a cancelled request reached the history: %q", got)
+	}
+}
+
+// A refused request that is not cancelled goes out as its own turn once the
+// running one ends — its request and answer are their own rows, which is the
+// behaviour this change must leave alone.
+func TestEngine_ARefusedRequestIsSentOnTheNextTurn(t *testing.T) {
+	p := &placingPlatform{applies: false, withID: true}
+	p.transcript = markerLine("input", 1, " at=x") + "머지해줘\n" + markerLine("output", 1, "") + "A\n"
+	p.onWrite = func(p *placingPlatform, prompt string) {
+		if prompt == "승인 완료" {
+			p.appendLocked(markerLine("input", 2, " at=x") + prompt + "\n" +
+				markerLine("output", 2, "") + "B\n" + markerLine("end", 2, " status=ok at=x"))
+		}
+	}
+	store, engine := newPlacingEngine(t, p)
+	ctx := context.Background()
+	if _, err := engine.Send(ctx, 1, "머지해줘"); err != nil {
+		t.Fatal(err)
+	}
+	if _, queued, err := engine.Queue(ctx, 1, "승인 완료"); err != nil || queued == nil {
+		t.Fatalf("queued=%v err=%v, want it waiting", queued, err)
+	}
+	p.add(markerLine("end", 1, " status=ok at=x"))
+	engine.Wait()
+
+	want := "user:머지해줘|assistant:A|user:승인 완료|assistant:B|"
+	if got := history(t, store); got != want {
+		t.Fatalf("history = %q\nwant %q", got, want)
 	}
 }

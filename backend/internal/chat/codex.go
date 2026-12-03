@@ -421,13 +421,15 @@ func (e *Engine) storePieces(ctx context.Context, userID, convID int64, pieces [
 }
 
 func (e *Engine) finishTurn(ctx context.Context, userID, convID int64, sessionID string, offset, delivered int64) {
-	f := &turnFollower{skipUntil: delivered}
-	next, err := e.follow(ctx, sessionID, offset, f, func(text string) { e.appendPending(userID, text) })
 	save := context.WithoutCancel(ctx)
-	// The settled parts and the requests between them go in first, so the
-	// remainder below is the answer after the last request rather than the
-	// whole turn.
-	e.storePieces(save, userID, convID, f.pieces)
+	f := &turnFollower{skipUntil: delivered}
+	f.onPiece = func(piece turnPiece) {
+		e.storePieces(save, userID, convID, []turnPiece{piece})
+	}
+	next, err := e.follow(ctx, sessionID, offset, f, func(text string) { e.appendPending(userID, text) })
+	// The settled parts and the requests between them were stored as they were
+	// cut (onPiece), so what is left here is the answer after the last request
+	// rather than the whole turn.
 	if reply, interrupted, ok := turnReply(f, err); ok {
 		if _, saveErr := e.store.AppendReply(save, userID, convID, reply, interrupted); saveErr != nil {
 			e.logger.Error("chat: save codex reply", "user", userID, "err", saveErr)
@@ -1191,6 +1193,11 @@ type turnFollower struct {
 	// that followed — in the order the session recorded, not the order this
 	// reader or the apps happened to see.
 	pieces []turnPiece
+	// onPiece is called as each piece is cut. A mid-turn request is waiting on
+	// its place being stored, and the turn it belongs to may run for a long
+	// while yet — holding the piece to the turn's end would make the sender
+	// wait for the answer it was trying to redirect.
+	onPiece func(turnPiece)
 	// skipUntil is the transcript position up to which this turn's output was
 	// already stored when an earlier follow gave it up. Output before it is
 	// neither emitted nor kept, so picking the turn up again yields only what
@@ -1260,8 +1267,12 @@ func (f *turnFollower) cut(id string, at int64) {
 	if id == "" || at < f.skipUntil {
 		return
 	}
-	f.pieces = append(f.pieces, turnPiece{text: strings.TrimSpace(f.reply.String()), id: id})
+	piece := turnPiece{text: strings.TrimSpace(f.reply.String()), id: id}
+	f.pieces = append(f.pieces, piece)
 	f.reply.Reset()
+	if f.onPiece != nil {
+		f.onPiece(piece)
+	}
 }
 
 func (f *turnFollower) output(p []byte, emit func(string)) {
