@@ -242,12 +242,17 @@ class ChatTaskDetailSelectionTest {
      * 누르는 자리는 본문 **첫 줄의 왼쪽 안쪽**이다. 세로 한가운데는 본문이 두
      * 줄로 접힐 때 줄 사이 여백에 떨어질 수 있고, 맨 앞 글자는 글머리를 집어
      * 「본문 가운데 일부」가 아니게 된다.
+     *
+     * [inScroll] 이 false 면 스크롤하지 않는다. 상세의 **머리는 스크롤 영역 밖**에
+     * 고정돼 있어(제목·상태·작업 id 는 `DetailHeader`, 스크롤은 그 아래 `Column`
+     * 의 것) 그 노드에는 스크롤 조상이 없고, `performScrollTo` 가 그대로
+     * 「Scroll SemanticsAction 을 가진 부모가 없다」로 실패한다.
      */
-    private fun selectAndCopy(tag: String): String {
+    private fun selectAndCopy(tag: String, inScroll: Boolean = true): String {
         emptyClipboard()
         compose.runOnUiThread { toolbar.hide() }
         val node = compose.onNodeWithTag(tag)
-        node.performScrollTo()
+        if (inScroll) node.performScrollTo()
         val size = node.fetchSemanticsNode().size
         node.performTouchInput { longClick(Offset(size.width * 0.2f, size.height * 0.3f)) }
         compose.waitForIdle()
@@ -275,7 +280,8 @@ class ChatTaskDetailSelectionTest {
     fun theBasicDetailBodiesGiveUpAPieceOfThemselves() {
         start()
 
-        assertPartOf(title, selectAndCopy("chat.tasks.detail.title"), "제목")
+        // 제목은 고정된 머리에 있어 스크롤 대상이 아니다.
+        assertPartOf(title, selectAndCopy("chat.tasks.detail.title", inScroll = false), "제목")
         assertPartOf(description, selectAndCopy("chat.tasks.detail.description"), "무엇을 · 왜")
         assertPartOf(criteria, selectAndCopy("chat.tasks.detail.criteria"), "완료 기준")
     }
@@ -321,15 +327,19 @@ class ChatTaskDetailSelectionTest {
     fun thePanesOwnWordsAreNotSelectable() {
         start()
 
-        for (tag in listOf(
-            "chat.tasks.detail.id",
-            "chat.tasks.detail.materials.decision.0.source",
-            "chat.tasks.detail.materials.tradeoff.0.cons.missing",
-            "chat.tasks.detail.hint",
+        // 작업 id 는 고정된 머리에 있어 스크롤 조상이 없다 — 나머지 셋은
+        // 스크롤 영역 안이다(`selectAndCopy` 의 주석).
+        for ((tag, inScroll) in listOf(
+            "chat.tasks.detail.id" to false,
+            "chat.tasks.detail.materials.decision.0.source" to true,
+            "chat.tasks.detail.materials.tradeoff.0.cons.missing" to true,
+            "chat.tasks.detail.hint" to true,
         )) {
             emptyClipboard()
             compose.runOnUiThread { toolbar.hide() }
-            compose.onNodeWithTag(tag).performScrollTo().performTouchInput { longClick() }
+            val node = compose.onNodeWithTag(tag)
+            if (inScroll) node.performScrollTo()
+            node.performTouchInput { longClick() }
             compose.waitForIdle()
 
             assertEquals(
