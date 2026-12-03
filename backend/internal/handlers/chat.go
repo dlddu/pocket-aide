@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -8,12 +9,18 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dlddu/pocket-aide/backend/internal/auth"
 	"github.com/dlddu/pocket-aide/backend/internal/chat"
 )
 
 const maxChatMessageBytes = 16 * 1024
+
+// catchUpBudget bounds the platform calls a chat re-read makes before it
+// answers (Engine.CatchUp): a slow platform delays the poll by at most this
+// much, and the turns it could not read are read by a later poll.
+const catchUpBudget = 5 * time.Second
 
 // GetChat handles GET /api/chat: the user's one conversation, its messages,
 // and the reply still being written, if any — the apps poll this while a
@@ -27,6 +34,12 @@ const maxChatMessageBytes = 16 * 1024
 // with the last ETag gets an empty 304 — one conversation grows without end
 // and the apps poll it every 1.5 s during a reply, so a full read per poll
 // cost gigabytes a day of mobile data (PRD-1 AC1, 2026-11-27 개정).
+//
+// Before the store is read, the session's own turns — a scheduled loop's
+// report, say — are brought into it (Engine.CatchUp), so a re-read shows what
+// the session did since and not only replies to sends (PRD-1 AC1, 2026-12-03
+// 개정). That step is bounded by catchUpBudget and its failure is not this
+// read's: the history is answered either way.
 func GetChat(store *chat.Store, engine *chat.Engine, presence *chat.Presence) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		u, ok := auth.FromContext(r.Context())
@@ -40,6 +53,9 @@ func GetChat(store *chat.Store, engine *chat.Engine, presence *chat.Presence) ht
 			http.Error(w, "after must be a non-negative message id", http.StatusBadRequest)
 			return
 		}
+		catchUpCtx, cancel := context.WithTimeout(r.Context(), catchUpBudget)
+		engine.CatchUp(catchUpCtx, u.ID)
+		cancel()
 		conv, err := store.Conversation(r.Context(), u.ID)
 		if err != nil {
 			http.Error(w, "get failed", http.StatusInternalServerError)

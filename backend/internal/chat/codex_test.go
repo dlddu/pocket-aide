@@ -59,6 +59,8 @@ type fakePlatform struct {
 	// nothing but read, so a limit on the follow is a deadline on its reads.
 	boundedReads int
 	firstBound   time.Duration
+	// stateReads counts GET /sessions/{id}, the passive look at a session.
+	stateReads int
 }
 
 type fakeSession struct {
@@ -68,6 +70,8 @@ type fakeSession struct {
 	transcript     []byte
 	turns          int
 	prompts        []string
+	// state is what GET /sessions/{id} reports; empty reads as active.
+	state string
 }
 
 func newFakePlatform() *fakePlatform {
@@ -113,6 +117,18 @@ func (f *fakePlatform) Do(ctx context.Context, method, path string, body []byte)
 			list = append(list, map[string]string{"id": id, "name": s.name, "workloadType": s.workload, "createdAt": s.createdAt})
 		}
 		raw, _ := json.Marshal(map[string]any{"sessions": list})
+		return http.StatusOK, raw, nil
+	case method == http.MethodGet && len(parts) == 2:
+		s, ok := f.sessions[parts[1]]
+		if !ok {
+			return http.StatusNotFound, nil, nil
+		}
+		f.stateReads++
+		state := s.state
+		if state == "" {
+			state = "active"
+		}
+		raw, _ := json.Marshal(map[string]string{"id": parts[1], "name": s.name, "workloadType": s.workload, "state": state})
 		return http.StatusOK, raw, nil
 	case len(parts) == 3 && parts[2] == "steer":
 		if _, ok := f.sessions[parts[1]]; !ok {

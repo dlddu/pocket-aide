@@ -75,6 +75,11 @@ const (
 	// followBackoffMax caps the wait between reads while the platform is
 	// failing, so a recovered platform is noticed within this long.
 	followBackoffMax = 30 * time.Second
+	// defaultCatchUpEvery spaces out the transcript reads a re-read of the
+	// chat makes (CatchUp). The idle poll is 15 s, so this lets every idle
+	// poll look; what it holds back is a burst of sync taps, each of which
+	// would otherwise be a platform read.
+	defaultCatchUpEvery = 10 * time.Second
 )
 
 var (
@@ -142,7 +147,12 @@ type Engine struct {
 	// failed, so a platform that keeps refusing is not hammered once per
 	// poll. In memory only: a restart just means one earlier retry.
 	retryAfter map[int64]time.Time
-	running    sync.WaitGroup
+	// caughtUp is when CatchUp last read each user's transcript, and
+	// catchUpEvery how long it waits before reading it again. In memory only:
+	// a restart just means the next poll reads.
+	caughtUp     map[int64]time.Time
+	catchUpEvery time.Duration
+	running      sync.WaitGroup
 }
 
 func NewEngine(store *Store, platform Platform, logger *slog.Logger) *Engine {
@@ -153,7 +163,15 @@ func NewEngine(store *Store, platform Platform, logger *slog.Logger) *Engine {
 		store: store, platform: platform, logger: logger,
 		poll: defaultPoll, now: time.Now, followOutage: defaultFollowOutage,
 		turns: map[int64]*Pending{}, retryAfter: map[int64]time.Time{},
+		caughtUp: map[int64]time.Time{}, catchUpEvery: defaultCatchUpEvery,
 	}
+}
+
+// WithCatchUpEvery sets how long CatchUp waits between transcript reads, for
+// tests.
+func (e *Engine) WithCatchUpEvery(d time.Duration) *Engine {
+	e.catchUpEvery = d
+	return e
 }
 
 // WithPoll shortens the transcript poll for tests.
@@ -580,6 +598,85 @@ func (e *Engine) drainQueued(ctx context.Context, userID, convID int64) {
 	e.finishTurn(ctx, userID, convID, sessionID, offset, 0)
 }
 
+// CatchUp brings into the history the turns the session ran without a send
+// from this server behind them — a scheduled loop waking the session, most
+// often — so a re-read of the chat shows them (PRD-1 AC1, 2026-12-03 개정).
+// Until then only a send read the transcript, so such a turn stayed out of
+// the history until the user next sent something, and the chat said nothing
+// new however often it was re-read.
+//
+// It reads the same way a send's catch-up does: finished turns are stored as
+// replies, and a turn still running is followed in the background, its text
+// showing as the reply in progress. It does nothing while a turn of this
+// server is running (that turn's follow stores everything), when the
+// conversation has no session yet, or when the transcript was read less than
+// catchUpEvery ago.
+//
+// It never wakes an archived session: a read of a snapshot session restores
+// it, which is the user's explicit act (PRD-12 AC9), so the session's state is
+// looked up first — a passive call — and only an active or idle session is
+// read. A read does promote an idle session to active; that is the price of
+// seeing what it did, paid at most once per catchUpEvery and only while the
+// chat screen is polling.
+func (e *Engine) CatchUp(ctx context.Context, userID int64) {
+	if e.platform == nil || !e.catchUpDue(userID) {
+		return
+	}
+	if !e.claim(userID) {
+		return
+	}
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			e.release(userID)
+		}
+	}()
+	e.markCaughtUp(userID)
+	conv, err := e.store.Conversation(ctx, userID)
+	if err != nil || conv.platformSessionID == "" {
+		return
+	}
+	if !e.readable(ctx, conv.platformSessionID) {
+		return
+	}
+	_, err = e.catchUp(ctx, userID, conv.ID, conv.platformSessionID, conv.transcriptOffset, conv.transcriptDelivered)
+	switch {
+	case errors.Is(err, errBusyHandedOff):
+		handedOff = true // the background follower releases the claim
+	case err != nil:
+		e.logger.Warn("chat: catch up on the session's own turns", "user", userID, "session", conv.platformSessionID, "err", err)
+	}
+}
+
+func (e *Engine) catchUpDue(userID int64) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	last, ok := e.caughtUp[userID]
+	return !ok || !e.now().Before(last.Add(e.catchUpEvery))
+}
+
+func (e *Engine) markCaughtUp(userID int64) {
+	e.mu.Lock()
+	e.caughtUp[userID] = e.now()
+	e.mu.Unlock()
+}
+
+// readable says whether reading sessionID's transcript leaves the session
+// where it is, short of promoting an idle one: only an active or idle session
+// is. Anything else — a snapshot, a session the platform no longer has, an
+// answer that cannot be read — is not, and is left alone.
+func (e *Engine) readable(ctx context.Context, sessionID string) bool {
+	status, raw, err := e.platform.Do(ctx, http.MethodGet, "/sessions/"+url.PathEscape(sessionID), nil)
+	if err != nil || status != http.StatusOK {
+		return false
+	}
+	var s sessions.Session
+	if json.Unmarshal(raw, &s) != nil {
+		return false
+	}
+	return s.State == "active" || s.State == "idle"
+}
+
 // catchUp reads what the transcript holds past offset. Finished turns are
 // saved as replies; an unfinished one is followed in the background and the
 // caller is told the user is busy. delivered is the transcript's
@@ -596,6 +693,11 @@ func (e *Engine) catchUp(ctx context.Context, userID, convID int64, sessionID st
 	if status != http.StatusOK {
 		return offset, &PlatformError{Op: "read", Status: status}
 	}
+	// Once the read is in hand, its turns and the offset past them are stored
+	// even if the caller goes away: a poll the app abandoned half way must not
+	// leave turns stored with the offset still before them, or the next
+	// catch-up stores them a second time.
+	save := context.WithoutCancel(ctx)
 	pos := offset
 	data := []byte(payload)
 	for {
@@ -613,7 +715,7 @@ func (e *Engine) catchUp(ctx context.Context, userID, convID int64, sessionID st
 			// catch-up would then read these finished turns again and store
 			// every one of them a second time.
 			if turnStart != offset {
-				if err := e.store.SetPlatform(ctx, userID, convID, sessionID, turnStart); err != nil {
+				if err := e.store.SetPlatform(save, userID, convID, sessionID, turnStart); err != nil {
 					return offset, err
 				}
 			}
@@ -628,7 +730,7 @@ func (e *Engine) catchUp(ctx context.Context, userID, convID int64, sessionID st
 		// Read out of the transcript rather than followed live, but the same
 		// turn either way: history and the live path get one rule.
 		if reply, interrupted, ok := turnReply(f, nil); ok {
-			if _, err := e.store.AppendReply(ctx, userID, convID, reply, interrupted); err != nil {
+			if _, err := e.store.AppendReply(save, userID, convID, reply, interrupted); err != nil {
 				return offset, err
 			}
 		}
@@ -636,7 +738,7 @@ func (e *Engine) catchUp(ctx context.Context, userID, convID int64, sessionID st
 		pos = f.end
 	}
 	if pos != offset {
-		if err := e.store.SetPlatform(ctx, userID, convID, sessionID, pos); err != nil {
+		if err := e.store.SetPlatform(save, userID, convID, sessionID, pos); err != nil {
 			return offset, err
 		}
 	}
