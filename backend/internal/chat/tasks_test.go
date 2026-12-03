@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -46,6 +47,10 @@ type workRow struct {
 	TurnsTotal         int64
 	Migrated           bool
 	Latest             *workLatest
+	// UpdatedAt is when the platform's record says this task last moved, and
+	// nil is a row whose record does not say — which is what a task migrated
+	// from the retired ledger honestly carries.
+	UpdatedAt *string
 }
 
 type workLatest struct {
@@ -101,6 +106,7 @@ func (p *workPlatform) Do(_ context.Context, method, path string, _ []byte) (int
 		Description        *string `json:"description"`
 		CompletionCriteria *string `json:"completion_criteria"`
 		Status             string  `json:"status"`
+		UpdatedAt          *string `json:"updated_at"`
 	}
 	type outRow struct {
 		Task       outTask  `json:"task"`
@@ -126,6 +132,7 @@ func (p *workPlatform) Do(_ context.Context, method, path string, _ []byte) (int
 			Task: outTask{
 				ID: row.ID, Title: row.Title, Status: row.Status,
 				Description: row.Description, CompletionCriteria: row.CompletionCriteria,
+				UpdatedAt: row.UpdatedAt,
 			},
 			TurnsTotal: row.TurnsTotal, Migrated: row.Migrated,
 		}
@@ -192,6 +199,25 @@ const legacyBlockedStatus = "blocked"
 
 func row(id, status string) workRow {
 	return workRow{ID: id, Title: "작업 " + id, Status: status}
+}
+
+// rowAt is a task whose record says when it last moved. The stamp is written
+// the way the platform writes it — RFC3339, to the second — because that
+// precision is what makes equal stamps ordinary rather than exotic.
+func rowAt(id, status, updatedAt string) workRow {
+	r := row(id, status)
+	r.UpdatedAt = str(updatedAt)
+	return r
+}
+
+// taskIDs is the answer's order as a list of ids, so an assertion can state the
+// order it expects instead of walking indexes.
+func taskIDs(list chat.TaskList) []string {
+	ids := make([]string, 0, len(list.Tasks))
+	for _, task := range list.Tasks {
+		ids = append(ids, task.ID)
+	}
+	return ids
 }
 
 // taskByID finds one task in the answer, so an assertion names the task it is
@@ -972,5 +998,261 @@ func TestTasks_TheProductStateDiagramDeclaresExactlyTheStatusesWeAnswer(t *testi
 			}
 			t.Fatalf("an arrow names %q, which is not a declared state", side)
 		}
+	}
+}
+
+// The order the panel reads the list in: what moved most recently is first.
+// The walk pages by id, so this also shows the order is decided over the whole
+// walk — a task that moved a minute ago sits on top even when its id puts it on
+// the last page, which is exactly what ordering each page as it arrived would
+// get wrong.
+func TestTasks_MostRecentlyUpdatedComesFirstAcrossEveryPage(t *testing.T) {
+	store, engine, platform := workEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	rows := []workRow{}
+	// 150 tasks in id order: more than one page, so the walk must read two.
+	// They share one stamp, the way a parent's single write of many tasks
+	// leaves them, so the tie spans the page boundary too.
+	for i := 1; i <= 150; i++ {
+		rows = append(rows, rowAt(fmt.Sprintf("t%03d", i), chat.TaskStatusRunning, "2026-11-29T04:00:00Z"))
+	}
+	// The task that moved last is on the final page, where a per-page sort
+	// would leave it under a hundred older rows.
+	rows[149] = rowAt("t150", chat.TaskStatusRunning, "2026-11-29T05:00:00Z")
+	platform.rows["sess-1"] = rows
+
+	list, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if platform.pages < 2 {
+		t.Fatalf("the fixture was read in %d page(s); this test is about a walk that pages", platform.pages)
+	}
+	if len(list.Tasks) != 150 {
+		t.Fatalf("tasks = %d, want all 150 read across the pages", len(list.Tasks))
+	}
+	if got := taskIDs(list)[0]; got != "t150" {
+		t.Fatalf("first task = %q, want t150 — the one that moved most recently, from the last page", got)
+	}
+	if list.Truncated {
+		t.Fatal("a walk that reached the end was reported as truncated")
+	}
+	// The rest share one stamp and so run by id — across the page boundary as
+	// well, which is the join a per-page sort would leave stepped.
+	want := make([]string, 0, 150)
+	want = append(want, "t150")
+	for i := 1; i <= 149; i++ {
+		want = append(want, fmt.Sprintf("t%03d", i))
+	}
+	if got := taskIDs(list); !slices.Equal(got, want) {
+		for i := range got {
+			if got[i] != want[i] {
+				t.Fatalf("order breaks at row %d: got %q, want %q (first rows %v)", i, got[i], want[i], got[:min(i+3, len(got))])
+			}
+		}
+		t.Fatalf("order = %d rows, want %d", len(got), len(want))
+	}
+}
+
+// Equal stamps are ordinary, not an edge case: the platform stamps to the
+// second, so one write of several tasks gives them all the same second. The tie
+// is settled by id, and the same unchanged list read twice gives the very same
+// order — a tie broken some other way each read would reshuffle rows under
+// somebody's finger between two polls.
+func TestTasks_EqualStampsAreOrderedByIDAndEveryReadAgrees(t *testing.T) {
+	store, engine, platform := workEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	same := "2026-11-29T05:00:00Z"
+	platform.rows["sess-1"] = []workRow{
+		rowAt("t-a", chat.TaskStatusRunning, same),
+		rowAt("t-b", chat.TaskStatusPlanned, same),
+		rowAt("t-c", chat.TaskStatusCompleted, same),
+		rowAt("t-older", chat.TaskStatusRunning, "2026-11-29T04:59:59Z"),
+	}
+	first, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"t-a", "t-b", "t-c", "t-older"}
+	if got := taskIDs(first); !slices.Equal(got, want) {
+		t.Fatalf("order = %v, want %v — ties by id, then the older row", got, want)
+	}
+	second, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := taskIDs(second); !slices.Equal(got, taskIDs(first)) {
+		t.Fatalf("a second read of the same list reordered it: %v then %v", taskIDs(first), got)
+	}
+}
+
+// A refresh after somebody's work moves: that task rises to the top, and the
+// list still holds every task exactly once. This is the duplicate-and-miss
+// check the order could plausibly break — sorting is where a row gets written
+// twice or dropped.
+func TestTasks_ARefreshRaisesWhatMovedWithoutRepeatingOrLosingATask(t *testing.T) {
+	store, engine, platform := workEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	platform.rows["sess-1"] = []workRow{
+		rowAt("t-a", chat.TaskStatusRunning, "2026-11-29T05:00:00Z"),
+		rowAt("t-b", chat.TaskStatusPlanned, "2026-11-29T04:00:00Z"),
+		rowAt("t-c", chat.TaskStatusCompleted, "2026-11-29T03:00:00Z"),
+	}
+	before, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := taskIDs(before), []string{"t-a", "t-b", "t-c"}; !slices.Equal(got, want) {
+		t.Fatalf("order = %v, want %v", got, want)
+	}
+	// The oldest row is the one that moves.
+	platform.rows["sess-1"][2] = rowAt("t-c", chat.TaskStatusRunning, "2026-11-29T06:00:00Z")
+	after, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := taskIDs(after), []string{"t-c", "t-a", "t-b"}; !slices.Equal(got, want) {
+		t.Fatalf("order after the refresh = %v, want %v", got, want)
+	}
+	sortedBefore, sortedAfter := slices.Clone(taskIDs(before)), slices.Clone(taskIDs(after))
+	slices.Sort(sortedBefore)
+	slices.Sort(sortedAfter)
+	if !slices.Equal(sortedBefore, sortedAfter) {
+		t.Fatalf("the refresh changed which tasks are listed: %v then %v", sortedBefore, sortedAfter)
+	}
+	if n := len(after.Counts); n == 0 {
+		t.Fatal("the refresh answered no counts")
+	}
+}
+
+// A row repeated across a page boundary is one task, in one place. The repeat
+// is dropped before anything is ordered, so a retried page cannot put the same
+// task on screen twice — and cannot move it either, because the first sighting
+// is the one that was kept.
+func TestTasks_ARepeatAcrossAPageBoundaryIsOneRowInOnePlace(t *testing.T) {
+	store, engine, platform := workEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	rows := []workRow{}
+	for i := 1; i <= 100; i++ {
+		rows = append(rows, rowAt(fmt.Sprintf("t%03d", i), chat.TaskStatusRunning, "2026-11-29T04:00:00Z"))
+	}
+	// The first page ends here; the next page repeats its last row, with a
+	// stamp that would have floated it to the top had the repeat been taken.
+	rows = append(rows, rowAt("t100", chat.TaskStatusCompleted, "2026-11-29T09:00:00Z"))
+	rows = append(rows, rowAt("t101", chat.TaskStatusRunning, "2026-11-29T05:00:00Z"))
+	platform.rows["sess-1"] = rows
+
+	list, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	for _, task := range list.Tasks {
+		seen[task.ID]++
+	}
+	if seen["t100"] != 1 {
+		t.Fatalf("t100 appears %d times; a repeated row is one task", seen["t100"])
+	}
+	if len(list.Tasks) != 101 {
+		t.Fatalf("tasks = %d, want 101 — the repeat dropped and nothing else lost", len(list.Tasks))
+	}
+	if got := taskIDs(list)[0]; got != "t101" {
+		t.Fatalf("first task = %q, want t101 — the repeat's later stamp was not the one kept", got)
+	}
+	if list.Counts[chat.TaskStatusCompleted] != 0 {
+		t.Fatalf("counts = %v, want the repeat's status uncounted", list.Counts)
+	}
+}
+
+// A record that does not say when its task moved goes last, together and by id,
+// and is never shown as the work that just moved. "Not recorded" is not "moved
+// long ago" — a migrated task carries no stamp at all — so it is kept apart
+// from the oldest real stamp rather than collapsed onto the zero instant.
+func TestTasks_TasksWithNoRecordedUpdateComeLastByID(t *testing.T) {
+	store, engine, platform := workEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	platform.rows["sess-1"] = []workRow{
+		row("t-no-b", chat.TaskStatusRunning),
+		row("t-no-a", chat.TaskStatusRunning),
+		rowAt("t-oldest", chat.TaskStatusCompleted, "2020-01-01T00:00:00Z"),
+		rowAt("t-newest", chat.TaskStatusRunning, "2026-11-29T05:00:00Z"),
+	}
+	list, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"t-newest", "t-oldest", "t-no-a", "t-no-b"}
+	if got := taskIDs(list); !slices.Equal(got, want) {
+		t.Fatalf("order = %v, want %v — unstamped rows last, after even the oldest stamp", got, want)
+	}
+}
+
+// A stamp nobody can read as a time is treated as not recorded. Ordering by a
+// string that is not a time would be a guess, and this list is the one place a
+// guess is read as "this is the newest work".
+func TestTasks_AStampThatIsNotATimeIsTreatedAsNotRecorded(t *testing.T) {
+	store, engine, platform := workEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	platform.rows["sess-1"] = []workRow{
+		rowAt("t-junk", chat.TaskStatusRunning, "9999-99-99 nonsense"),
+		rowAt("t-blank", chat.TaskStatusRunning, "   "),
+		rowAt("t-real", chat.TaskStatusRunning, "2020-01-01T00:00:00Z"),
+	}
+	list, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"t-real", "t-blank", "t-junk"}
+	if got := taskIDs(list); !slices.Equal(got, want) {
+		t.Fatalf("order = %v, want %v — an unreadable stamp is not a time", got, want)
+	}
+}
+
+// Stamps are compared as instants, not as text. The platform writes UTC today,
+// which makes string order happen to be time order; a record that arrived with
+// an offset would sort by the digits of its local clock and land in the wrong
+// place while looking like a valid answer.
+func TestTasks_StampsAreComparedAsInstantsNotText(t *testing.T) {
+	store, engine, platform := workEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	platform.rows["sess-1"] = []workRow{
+		// 2026-11-28T20:00:00Z, written in a +09:00 offset. Its digits start
+		// with the later date, so text order would put it first.
+		rowAt("t-offset", chat.TaskStatusRunning, "2026-11-29T05:00:00+09:00"),
+		// An hour later in real time, and earlier as text.
+		rowAt("t-utc", chat.TaskStatusRunning, "2026-11-28T21:00:00Z"),
+	}
+	list, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"t-utc", "t-offset"}
+	if got := taskIDs(list); !slices.Equal(got, want) {
+		t.Fatalf("order = %v, want %v — the offset stamp is the older instant", got, want)
+	}
+}
+
+// A walk that stopped at its page bound is ordered by recency within what it
+// read, and says so. The unread tail may hold a task that moved more recently
+// than the row now on top, so "most recent first" is not claimed for the whole
+// session's work.
+func TestTasks_ATruncatedWalkOrdersWhatItRead(t *testing.T) {
+	store, engine, platform := workEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	platform.rows["sess-1"] = []workRow{
+		rowAt("t-a", chat.TaskStatusRunning, "2026-11-29T04:00:00Z"),
+		rowAt("t-b", chat.TaskStatusRunning, "2026-11-29T05:00:00Z"),
+	}
+	platform.stuckCursor = true
+	list, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !list.Truncated {
+		t.Fatal("a walk that never reached the end was reported as whole")
+	}
+	want := []string{"t-b", "t-a"}
+	if got := taskIDs(list); !slices.Equal(got, want) {
+		t.Fatalf("order = %v, want %v — what was read is still ordered by recency", got, want)
 	}
 }
