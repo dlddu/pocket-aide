@@ -112,6 +112,10 @@ class ChatTaskDetailSelectionTest {
         }
     }
 
+    // 시험마다 새로 만들어진다(JUnit 이 시험당 인스턴스를 새로 둔다). 한 화면에서
+    // 선택을 세운 뒤 다음 노드를 보려고 `hide()` 로 되돌리면, 선택이 아직 살아
+    // 있는 동안 선택 관리자가 툴바를 **다시** 올린다 — 그래서 음성 판정은 한
+    // 화면에 하나씩만 담는다.
     private val toolbar = RecordingToolbar()
 
     private var picked: ChatTaskChoice? = null
@@ -323,32 +327,48 @@ class ChatTaskDetailSelectionTest {
 
     // (2) 음성 — 판 자신의 말에는 선택이 서지 않는다. 출처 줄은 「턴 7」이라는
     // 이 판의 표기이고, 미기록 문구는 원장이 비었다는 판의 말이다.
+    //
+    // 넷을 한 화면에서 잇따라 보지 않고 **시험마다 하나씩** 본다. 한 화면 안에서
+    // 이어 보면 앞서 세운 선택이 살아 있는 동안 선택 관리자가 툴바를 다시 올려,
+    // 선택되지 않는 노드가 「섰다」로 읽힌다(그 모양으로 한 번 틀렸다). 화면은
+    // 시험당 한 번만 띄울 수 있으므로(`setContent`) 시험을 넷으로 나눈다.
     @Test
-    fun thePanesOwnWordsAreNotSelectable() {
+    fun theTaskIdIsNotSelectable() {
+        // 작업 id 는 고정된 머리에 있어 스크롤 조상이 없다.
+        assertNotSelectable("chat.tasks.detail.id", inScroll = false)
+    }
+
+    @Test
+    fun theSourceLineOfARecordedDecisionIsNotSelectable() {
+        assertNotSelectable("chat.tasks.detail.materials.decision.0.source")
+    }
+
+    @Test
+    fun theUnrecordedMarkerIsNotSelectable() {
+        assertNotSelectable("chat.tasks.detail.materials.tradeoff.0.cons.missing")
+    }
+
+    @Test
+    fun theStoreHintIsNotSelectable() {
+        assertNotSelectable("chat.tasks.detail.hint")
+    }
+
+    /** 이 노드를 길게 눌러도 선택이 서지 않고 클립보드가 그대로임을 본다. */
+    private fun assertNotSelectable(tag: String, inScroll: Boolean = true) {
+        emptyClipboard()
         start()
 
-        // 작업 id 는 고정된 머리에 있어 스크롤 조상이 없다 — 나머지 셋은
-        // 스크롤 영역 안이다(`selectAndCopy` 의 주석).
-        for ((tag, inScroll) in listOf(
-            "chat.tasks.detail.id" to false,
-            "chat.tasks.detail.materials.decision.0.source" to true,
-            "chat.tasks.detail.materials.tradeoff.0.cons.missing" to true,
-            "chat.tasks.detail.hint" to true,
-        )) {
-            emptyClipboard()
-            compose.runOnUiThread { toolbar.hide() }
-            val node = compose.onNodeWithTag(tag)
-            if (inScroll) node.performScrollTo()
-            node.performTouchInput { longClick() }
-            compose.waitForIdle()
+        val node = compose.onNodeWithTag(tag)
+        if (inScroll) node.performScrollTo()
+        node.performTouchInput { longClick() }
+        compose.waitForIdle()
 
-            assertEquals(
-                "$tag: 판 자신의 말인데 선택 툴바가 섰다",
-                TextToolbarStatus.Hidden,
-                toolbar.status,
-            )
-            assertEquals("$tag: 판 자신의 말이 클립보드에 들어갔다", "", clipboardText())
-        }
+        assertEquals(
+            "$tag: 판 자신의 말인데 선택 툴바가 섰다",
+            TextToolbarStatus.Hidden,
+            toolbar.status,
+        )
+        assertEquals("$tag: 판 자신의 말이 클립보드에 들어갔다", "", clipboardText())
     }
 
     // (3) 회귀 — 선택을 들인 뒤에도 탭·펼침·입력이 그대로다.
