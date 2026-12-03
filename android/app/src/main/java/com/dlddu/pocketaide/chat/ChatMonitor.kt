@@ -164,11 +164,12 @@ sealed interface ChatMonitorSummary {
  * rather than a resting monitor: an answer the app cannot read is not an answer
  * that nothing is happening.
  */
-fun ChatMonitor.summary(): ChatMonitorSummary = when {
-    !paired -> ChatMonitorSummary.NotPaired
-    lane?.observed != true -> ChatMonitorSummary.Unobserved
-    else -> ChatMonitorSummary.Standing(
-        working = lane.working,
+fun ChatMonitor.summary(): ChatMonitorSummary {
+    val answered = lane
+    if (!paired) return ChatMonitorSummary.NotPaired
+    if (answered == null || !answered.observed) return ChatMonitorSummary.Unobserved
+    return ChatMonitorSummary.Standing(
+        working = answered.working,
         running = counts?.running ?: 0,
         waiting = counts?.waiting ?: 0,
         attention = (counts?.lost ?: 0) + (counts?.unknown ?: 0),

@@ -33,9 +33,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -83,6 +81,7 @@ import com.dlddu.pocketaide.api.ApiClient
 import com.dlddu.pocketaide.designsystem.Area
 import com.dlddu.pocketaide.designsystem.DesignTokens
 import com.dlddu.pocketaide.designsystem.components.AreaLabel
+import com.dlddu.pocketaide.designsystem.components.Sheet
 import com.dlddu.pocketaide.designsystem.components.PlainTextField
 
 // docs/mockups/screen-chat-text.html — header, bubbles, composer. The header's
@@ -554,11 +553,7 @@ internal fun ChatPanes(
         // it leaves the composer's draft and both reading positions where they
         // were.
         if (!wide && monitorOpen) {
-            ModalBottomSheet(
-                onDismissRequest = onToggleMonitor,
-                sheetState = rememberModalBottomSheetState(),
-                containerColor = DesignTokens.Colors.surface(CHAT_AREA),
-            ) {
+            Sheet(area = CHAT_AREA, onClose = onToggleMonitor) {
                 Box(Modifier.fillMaxWidth().height(MONITOR_SHEET_HEIGHT)) {
                     ChatMonitorPanel(
                         state = monitor,

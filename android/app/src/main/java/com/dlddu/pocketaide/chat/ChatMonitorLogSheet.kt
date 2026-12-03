@@ -5,19 +5,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.dlddu.pocketaide.designsystem.Area
 import com.dlddu.pocketaide.designsystem.DesignTokens
+import com.dlddu.pocketaide.designsystem.components.Sheet
 
 // docs/design-system/tokens.md §6.2 — the chat tab's area, like the panel that
 // opens this.
@@ -47,15 +44,10 @@ fun ChatMonitorLogSheet(
 ) {
     if (state.receipt == null) return
     val ink = DesignTokens.Colors.ink(LOG_AREA)
-    ModalBottomSheet(
-        onDismissRequest = onClose,
-        sheetState = rememberModalBottomSheetState(),
-        containerColor = DesignTokens.Colors.surface(LOG_AREA),
-    ) {
+    Sheet(area = LOG_AREA, onClose = onClose) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .padding(DesignTokens.Spacing.md)
                 .testTag("chat.monitor.log"),
             verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
