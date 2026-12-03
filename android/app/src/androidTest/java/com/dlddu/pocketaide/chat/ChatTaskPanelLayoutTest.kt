@@ -83,8 +83,9 @@ class ChatTaskPanelLayoutTest {
                     onLoadTurns = {},
                     onRetryTurns = {},
                     onLoadMoreTurns = {},
-                    // 검토 자료는 자기 테스트가 본다. 여기서는 읽지 않은
-                    // 기본 상태로 둔다.
+                    // 검토 자료는 자기 테스트가 본다. 이 테스트는 작업을 열지
+                    // 않으므로(`openTask = null`) 상세가 아예 그려지지 않고,
+                    // 이 값은 어느 판정에도 닿지 않는다.
                     materials = ChatTaskMaterialsUiState(),
                     onLoadMaterials = {},
                     onRetryMaterials = {},
