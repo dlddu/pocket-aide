@@ -145,6 +145,13 @@ type Engine struct {
 	// rather than a source: a restart costs the next read one walk of the turns
 	// it would otherwise have resumed.
 	materials map[string]materialsFold
+	// placements are the mid-turn requests the platform has applied but whose
+	// place in the answer is not stored yet, by the platform's id for each. The
+	// turn's own follow stores them when it reaches the marker that names them,
+	// which is what puts each between the answer it came after and the answer
+	// it changed. In memory only: a request whose place is never stored is one
+	// the sender was never told about either.
+	placements map[string]*steerPlacement
 	// retryAfter holds off the next dispatch of a message whose last one
 	// failed, so a platform that keeps refusing is not hammered once per
 	// poll. In memory only: a restart just means one earlier retry.
@@ -172,7 +179,8 @@ func NewEngine(store *Store, platform Platform, logger *slog.Logger) *Engine {
 		store: store, platform: platform, logger: logger,
 		poll: defaultPoll, now: time.Now, followOutage: defaultFollowOutage,
 		turns: map[int64]*Pending{}, retryAfter: map[int64]time.Time{},
-		caughtUp: map[int64]time.Time{}, catchUpEvery: defaultCatchUpEvery,
+		placements: map[string]*steerPlacement{},
+		caughtUp:   map[int64]time.Time{}, catchUpEvery: defaultCatchUpEvery,
 	}
 }
 
@@ -341,10 +349,85 @@ func (e *Engine) Send(ctx context.Context, userID int64, content string) (Messag
 // finishTurn follows the turn at offset to its end and stores its reply.
 // delivered is non-zero when that turn was given up on before and its output
 // up to there is already stored: only what follows it becomes this reply.
+
+// steerPlacement is one applied mid-turn request waiting for the turn's own
+// record to say where it goes.
+type steerPlacement struct {
+	content string
+	placed  chan Message
+}
+
+// placementWait bounds how long a sender waits for the turn's follow to reach
+// the marker naming its request. The platform writes that marker before it
+// answers "applied", so the next read of the transcript already carries it —
+// this only has to cover one poll and the read behind it.
+const placementWait = 5 * time.Second
+
+func (e *Engine) awaitPlacement(id, content string) *steerPlacement {
+	p := &steerPlacement{content: content, placed: make(chan Message, 1)}
+	e.mu.Lock()
+	e.placements[id] = p
+	e.mu.Unlock()
+	return p
+}
+
+func (e *Engine) forgetPlacement(id string) {
+	e.mu.Lock()
+	delete(e.placements, id)
+	e.mu.Unlock()
+}
+
+// takePlacement claims the request a marker names, so one request is stored
+// once however many times its marker is read — a re-followed turn, a replayed
+// reply line, a retry of the same id.
+func (e *Engine) takePlacement(id string) (*steerPlacement, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	p, ok := e.placements[id]
+	if ok {
+		delete(e.placements, id)
+	}
+	return p, ok
+}
+
+// storePieces writes the settled parts of a turn's answer and, after each, the
+// request that closed it. The order of the rows is the order of the record:
+// answer A, the request, answer B.
+func (e *Engine) storePieces(ctx context.Context, userID, convID int64, pieces []turnPiece) {
+	for _, piece := range pieces {
+		if piece.text != "" {
+			if _, err := e.store.AppendReply(ctx, userID, convID, piece.text, false); err != nil {
+				e.logger.Error("chat: save a settled part of the answer", "user", userID, "err", err)
+			}
+		}
+		placement, ok := e.takePlacement(piece.id)
+		if !ok {
+			// Nothing is waiting on this id: the sender was already answered,
+			// or this server did not take the request (a restart, another
+			// reader). The answer is still cut in the right places and no
+			// request is attached twice.
+			continue
+		}
+		sent, err := e.store.AppendMessage(ctx, userID, convID, RoleUser, placement.content)
+		if err != nil {
+			e.logger.Error("chat: save an applied mid-turn request", "user", userID, "err", err)
+			continue
+		}
+		select {
+		case placement.placed <- sent:
+		default:
+		}
+	}
+}
+
 func (e *Engine) finishTurn(ctx context.Context, userID, convID int64, sessionID string, offset, delivered int64) {
 	f := &turnFollower{skipUntil: delivered}
 	next, err := e.follow(ctx, sessionID, offset, f, func(text string) { e.appendPending(userID, text) })
 	save := context.WithoutCancel(ctx)
+	// The settled parts and the requests between them go in first, so the
+	// remainder below is the answer after the last request rather than the
+	// whole turn.
+	e.storePieces(save, userID, convID, f.pieces)
 	if reply, interrupted, ok := turnReply(f, err); ok {
 		if _, saveErr := e.store.AppendReply(save, userID, convID, reply, interrupted); saveErr != nil {
 			e.logger.Error("chat: save codex reply", "user", userID, "err", saveErr)
@@ -389,20 +472,24 @@ func (e *Engine) finishTurn(ctx context.Context, userID, convID int64, sessionID
 // platform says the running turn took it; anything else — a turn that ended
 // first, a platform that does not take mid-turn messages — leaves the
 // message for the caller to queue instead, so it is never lost.
-func (e *Engine) steer(ctx context.Context, sessionID, content string) (bool, error) {
+// steer offers content to the turn in progress. The id it returns is the
+// platform's name for the message, and the same name appears on the marker the
+// turn's output carries — which is how the request's place is found rather than
+// guessed. A platform too old to name it answers applied with an empty id.
+func (e *Engine) steer(ctx context.Context, sessionID, content string) (bool, string, error) {
 	answer, status, err := e.steerPlatform(ctx, sessionID, content, "", 0, "")
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	switch status {
 	case http.StatusOK:
-		return answer.Status == steerApplied, nil
+		return answer.Status == steerApplied, answer.ID, nil
 	case http.StatusConflict, http.StatusUnprocessableEntity, http.StatusNotFound, http.StatusMethodNotAllowed:
 		// 409 the turn would not take it; 422/404/405 the platform has no
 		// mid-turn path for this session at all. Both mean: queue it.
-		return false, nil
+		return false, "", nil
 	default:
-		return false, platformError("steer", status, answer.raw)
+		return false, "", platformError("steer", status, answer.raw)
 	}
 }
 
@@ -412,7 +499,12 @@ func (e *Engine) steer(ctx context.Context, sessionID, content string) (bool, er
 // stop has not thereby stopped, so nothing but the target's own state and end
 // status reports an ending.
 type steerAnswer struct {
-	Status   string       `json:"status"`
+	Status string `json:"status"`
+	// ID is the platform's name for this delivery, the same name the applied
+	// marker carries in the turn's output (platform AC-J9). It is how the
+	// request's place is found rather than guessed; a platform that predates
+	// the marker leaves it empty.
+	ID       string       `json:"id"`
 	Reason   string       `json:"reason"`
 	Ticket   string       `json:"ticket"`
 	Replayed bool         `json:"replayed"`
@@ -501,14 +593,36 @@ func (e *Engine) Queue(ctx context.Context, userID int64, content string) (Messa
 	}
 	// The reply in progress may take the message and change course with it.
 	if conv.platformSessionID != "" {
-		applied, sErr := e.steer(ctx, conv.platformSessionID, content)
+		applied, steerID, sErr := e.steer(ctx, conv.platformSessionID, content)
 		if sErr != nil {
 			e.logger.Warn("chat: mid-turn delivery failed; queueing instead", "user", userID, "err", sErr)
 		}
 		if applied {
 			// It belongs to the running turn now, so it reads as a message
 			// that went out — not as one still waiting.
-			sent, aErr := e.store.AppendMessage(context.WithoutCancel(ctx), userID, conv.ID, RoleUser, content)
+			//
+			// Where it goes is the turn's own record to say: the platform
+			// named this message and marked the point of its output it took
+			// it at, so the turn's follow stores it there — after the answer
+			// it came after, before the answer it changed. The wait is for
+			// that, not for the turn.
+			save := context.WithoutCancel(ctx)
+			if steerID != "" {
+				placement := e.awaitPlacement(steerID, content)
+				select {
+				case sent := <-placement.placed:
+					return sent, nil, nil
+				case <-time.After(placementWait):
+					// The record did not arrive in time. Store it now rather
+					// than lose a message the platform has already taken: the
+					// order is the old one for this one request, and the next
+					// marker for the same id finds nothing waiting.
+					e.forgetPlacement(steerID)
+					e.logger.Warn("chat: the applied request's place did not arrive; storing it as sent",
+						"user", userID, "steer_id", steerID)
+				}
+			}
+			sent, aErr := e.store.AppendMessage(save, userID, conv.ID, RoleUser, content)
 			if aErr != nil {
 				return Message{}, nil, aErr
 			}
@@ -1070,6 +1184,13 @@ type turnFollower struct {
 	// status at all.
 	status string
 	reply  strings.Builder
+	// pieces are this turn's answer cut at the places the platform recorded a
+	// mid-turn request it applied (its AC-J9 marker). Each piece is the answer
+	// that came before one such request, with the platform's own id for it, so
+	// the request can be stored between the piece it answered and the piece
+	// that followed — in the order the session recorded, not the order this
+	// reader or the apps happened to see.
+	pieces []turnPiece
 	// skipUntil is the transcript position up to which this turn's output was
 	// already stored when an earlier follow gave it up. Output before it is
 	// neither emitted nor kept, so picking the turn up again yields only what
@@ -1104,18 +1225,43 @@ func (f *turnFollower) feed(p []byte, emit func(string)) bool {
 			return false
 		}
 		markerAt := f.base + int64(i)
-		kind, seq, status := parseMarker(string(f.buf[i+1 : i+nl]))
+		kind, seq, status, id := parseMarker(string(f.buf[i+1 : i+nl]))
 		f.consume(i + nl + 1)
 		switch {
 		case f.stage == 0 && kind == "input":
 			f.stage, f.seq, f.startedAt = 1, seq, markerAt
 		case f.stage == 1 && kind == "output" && seq == f.seq:
 			f.stage = 2
+		case f.stage == 2 && kind == "steer" && seq == f.seq:
+			f.cut(id, markerAt)
 		case f.stage == 2 && kind == "end" && seq == f.seq:
 			f.stage, f.end, f.status = 3, f.base, status
 		}
 	}
 	return true
+}
+
+// turnPiece is one settled part of a turn's answer and the mid-turn request
+// that closed it.
+type turnPiece struct {
+	text string
+	id   string
+}
+
+// cut closes the piece of the answer that came before one applied mid-turn
+// request. at is the marker's own position in the transcript, so where the cut
+// falls is where the session recorded the request rather than where this
+// follow happened to be reading.
+//
+// A marker at or before skipUntil belongs to a piece an earlier follow already
+// stored — output() dropped that output, so there is nothing left to cut and
+// storing the request again would attach it twice.
+func (f *turnFollower) cut(id string, at int64) {
+	if id == "" || at < f.skipUntil {
+		return
+	}
+	f.pieces = append(f.pieces, turnPiece{text: strings.TrimSpace(f.reply.String()), id: id})
+	f.reply.Reset()
 }
 
 func (f *turnFollower) output(p []byte, emit func(string)) {
@@ -1143,13 +1289,13 @@ func (f *turnFollower) consume(n int) {
 	f.base += int64(n)
 }
 
-func parseMarker(header string) (kind, seq, status string) {
+func parseMarker(header string) (kind, seq, status, id string) {
 	if !strings.HasPrefix(header, turnLead) {
-		return "", "", ""
+		return "", "", "", ""
 	}
 	fields := strings.Fields(strings.TrimPrefix(header, turnLead))
 	if len(fields) == 0 {
-		return "", "", ""
+		return "", "", "", ""
 	}
 	kind = fields[0]
 	for _, field := range fields[1:] {
@@ -1159,8 +1305,14 @@ func parseMarker(header string) (kind, seq, status string) {
 		if v, ok := strings.CutPrefix(field, "status="); ok {
 			status = v
 		}
+		// id= names one mid-turn request the platform applied (its AC-J9
+		// marker). Markers that carry no id leave it empty, as every marker
+		// written before this field existed does.
+		if v, ok := strings.CutPrefix(field, "id="); ok {
+			id = v
+		}
 	}
-	return kind, seq, status
+	return kind, seq, status, id
 }
 
 // turnReply is what one turn becomes in the history. followErr is set when
@@ -1178,7 +1330,11 @@ func parseMarker(header string) (kind, seq, status string) {
 // that the turn was cut short.
 func turnReply(f *turnFollower, followErr error) (reply string, interrupted, ok bool) {
 	partial := strings.TrimSpace(f.reply.String())
-	if f.resumed() && partial == "" {
+	if (f.resumed() || len(f.pieces) > 0) && partial == "" {
+		// Every word of this turn is already in the history — as pieces, or as
+		// what an earlier follow stored. A row for the empty remainder would
+		// read as the session answering with nothing after a request it did
+		// answer.
 		return "", false, false
 	}
 	// A turn with no status= ended on a platform that wrote none, which only
