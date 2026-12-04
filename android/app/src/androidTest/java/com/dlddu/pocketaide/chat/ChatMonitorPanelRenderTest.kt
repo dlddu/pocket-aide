@@ -145,7 +145,9 @@ class ChatMonitorPanelRenderTest {
             val line = compose.topOf("chat.monitor.summary")
             val pane = compose.topOf("chat.messages.pane")
             assertTrue("한 줄이 대화 위에 있어야 한다 ($line < $pane)", line <= pane)
-            compose.onNodeWithTag("chat.monitor.summary.text")
+            // 한 줄은 열리는 손잡이라 자식 의미가 그 줄로 합쳐진다. 그려진 문장은
+            // 합치기 전 트리에서 본다 — 합친 트리에는 이 태그의 노드가 없다.
+            compose.onNodeWithTag("chat.monitor.summary.text", useUnmergedTree = true)
                 .assertTextContains("확인 필요 2건", substring = true)
         }
     }
@@ -183,7 +185,7 @@ class ChatMonitorPanelRenderTest {
         start(840.dp, ChatMonitorUiState(hasLoaded = true, view = ChatMonitor(paired = false)), true)
         compose.onNodeWithTag("chat.monitor.unpaired").assertIsDisplayed()
         compose.countOf("chat.monitor.list", 0)
-        compose.onNodeWithTag("chat.monitor.summary.text")
+        compose.onNodeWithTag("chat.monitor.summary.text", useUnmergedTree = true)
             .assertTextContains("분리된 모니터가 없어요", substring = true)
     }
 
@@ -205,7 +207,7 @@ class ChatMonitorPanelRenderTest {
         )
         compose.onNodeWithTag("chat.monitor.lane")
             .assertTextContains("쉬는 중이라는 뜻은 아니에요", substring = true)
-        compose.onNodeWithTag("chat.monitor.summary.text")
+        compose.onNodeWithTag("chat.monitor.summary.text", useUnmergedTree = true)
             .assertTextContains("알 수 없어요", substring = true)
         compose.onNodeWithTag("chat.monitor.activity.scope")
             .assertTextContains("알려 주지 않았어요", substring = true)
@@ -242,7 +244,8 @@ class ChatMonitorPanelRenderTest {
         start(840.dp, paired(), monitorOpen = true)
         compose.onNodeWithTag("chat.monitor.activity.scope")
             .assertTextContains("다시 시작하면", substring = true)
-        compose.onNodeWithTag("chat.monitor.turn.8.state")
+        // 회차 줄도 기록을 여는 손잡이라 같은 이유로 합쳐진다.
+        compose.onNodeWithTag("chat.monitor.turn.8.state", useUnmergedTree = true)
             .assertTextContains("잘 끝나지 못했어요", substring = true)
     }
 
