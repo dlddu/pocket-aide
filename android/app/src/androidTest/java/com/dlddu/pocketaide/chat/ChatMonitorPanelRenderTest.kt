@@ -135,19 +135,27 @@ class ChatMonitorPanelRenderTest {
     }
 
     // 한 줄은 두 폭 모두에서 맨 위에 있다 — 대화 영역보다 위이고, 패널을 열지
-    // 않아도 보인다.
+    // 않아도 보인다. 폭마다 테스트가 따로인 것은 `setContent` 가 테스트당 한 번만
+    // 불릴 수 있기 때문이다(한 테스트에서 두 창을 세울 수 없다).
     @Test
-    fun theSummaryLineSitsAboveTheConversationInBothWidths() {
-        for (width in listOf(599.dp, 840.dp)) {
-            opened.clear()
-            start(width, paired(), monitorOpen = false)
-            compose.onNodeWithTag("chat.monitor.summary").assertIsDisplayed()
-            val line = compose.topOf("chat.monitor.summary")
-            val pane = compose.topOf("chat.messages.pane")
-            assertTrue("한 줄이 대화 위에 있어야 한다 ($line < $pane)", line <= pane)
-            compose.onNodeWithTag("chat.monitor.summary.text")
-                .assertTextContains("확인 필요 2건", substring = true)
-        }
+    fun theSummaryLineSitsAboveTheConversationInANarrowWindow() {
+        start(599.dp, paired(), monitorOpen = false)
+        assertSummaryLineAboveTheConversation()
+    }
+
+    @Test
+    fun theSummaryLineSitsAboveTheConversationInAWideWindow() {
+        start(840.dp, paired(), monitorOpen = false)
+        assertSummaryLineAboveTheConversation()
+    }
+
+    private fun assertSummaryLineAboveTheConversation() {
+        compose.onNodeWithTag("chat.monitor.summary").assertIsDisplayed()
+        val line = compose.topOf("chat.monitor.summary")
+        val pane = compose.topOf("chat.messages.pane")
+        assertTrue("한 줄이 대화 위에 있어야 한다 ($line < $pane)", line <= pane)
+        compose.onNodeWithTag("chat.monitor.summary.text")
+            .assertTextContains("확인 필요 2건", substring = true)
     }
 
     // 좁은 창에는 둘째 칸이 없으므로 패널은 대화 위로 올라오는 시트다. 작업 패널은
