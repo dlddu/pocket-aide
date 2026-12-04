@@ -348,8 +348,13 @@ func (e *Engine) finishTurn(ctx context.Context, userID, convID int64, sessionID
 		// given-up turn back up and failed before reaching it again, which
 		// leaves that turn exactly as it was. delivered never moves back: a
 		// picked-up turn that fails again early has stored nothing new.
+		// A transcript that started over took this turn's remaining output
+		// with it, and every offset of the old run with it too: reading goes
+		// on from the start of the new run, with nothing counted as delivered.
 		var saveErr error
 		switch {
+		case errors.Is(err, errTranscriptRestarted):
+			saveErr = e.store.SetPlatform(save, userID, convID, sessionID, 0)
 		case f.started():
 			saveErr = e.store.SetAbandoned(save, userID, convID, sessionID, f.startedAt, max(f.base, delivered))
 		case delivered > 0:
@@ -683,7 +688,7 @@ func (e *Engine) readable(ctx context.Context, sessionID string) bool {
 // transcriptDelivered: output before it is already stored and is not stored
 // again.
 func (e *Engine) catchUp(ctx context.Context, userID, convID int64, sessionID string, offset, delivered int64) (int64, error) {
-	payload, _, status, err := e.read(ctx, sessionID, offset)
+	payload, next, status, err := e.read(ctx, sessionID, offset)
 	if err != nil {
 		return offset, err
 	}
@@ -698,6 +703,22 @@ func (e *Engine) catchUp(ctx context.Context, userID, convID int64, sessionID st
 	// leave turns stored with the offset still before them, or the next
 	// catch-up stores them a second time.
 	save := context.WithoutCancel(ctx)
+	if transcriptRestarted(offset, next) {
+		// Everything this run holds is new to the history: read it from its
+		// start. The stored offset moves first, so a failed re-read leaves
+		// the next catch-up starting there too instead of past the run's end.
+		e.logger.Warn("chat: transcript started over; reading it from the start", "user", userID, "session", sessionID, "offset", offset, "end", next)
+		if err := e.store.SetPlatform(save, userID, convID, sessionID, 0); err != nil {
+			return offset, err
+		}
+		offset, delivered = 0, 0
+		if payload, _, status, err = e.read(ctx, sessionID, 0); err != nil {
+			return offset, err
+		}
+		if status != http.StatusOK {
+			return offset, &PlatformError{Op: "read", Status: status}
+		}
+	}
 	pos := offset
 	data := []byte(payload)
 	for {
@@ -745,6 +766,20 @@ func (e *Engine) catchUp(ctx context.Context, userID, convID int64, sessionID st
 	return pos, nil
 }
 
+// errTranscriptRestarted ends a follow whose turn was in a transcript run that
+// has since been replaced by a new one.
+var errTranscriptRestarted = errors.New("session transcript started over")
+
+// transcriptRestarted reports whether a read at offset found a transcript that
+// ends before it. Within one run the transcript only grows, so such a read
+// means a new run: the session's pod was replaced — restored from a checkpoint
+// or restarted — and its transcript begins again at offset 0, with the old
+// run's offsets naming nothing in it. Without this a follow keeps reading past
+// the new run's end, never sees its prompt's turn begin, and waits for good.
+func transcriptRestarted(offset, end int64) bool {
+	return end < offset
+}
+
 // errBusyHandedOff is ErrBusy after the claim passed to a background follower.
 var errBusyHandedOff = fmt.Errorf("%w (resuming an earlier turn)", ErrBusy)
 
@@ -760,6 +795,19 @@ func (e *Engine) follow(ctx context.Context, sessionID string, offset int64, f *
 			if !failingSince.IsZero() {
 				e.logger.Info("chat: transcript readable again", "session", sessionID, "after", e.now().Sub(failingSince))
 				failingSince, backoff = time.Time{}, e.poll
+			}
+			if transcriptRestarted(cursor, next) {
+				// A turn already under way was in the run that ended; the
+				// rest of it is not in this one. A turn not yet seen may be:
+				// the prompt was most likely written to the new run, whose
+				// offsets begin again at 0 — look for it from there.
+				if f.started() {
+					return 0, errTranscriptRestarted
+				}
+				e.logger.Warn("chat: transcript started over; following from its start", "session", sessionID, "offset", cursor, "end", next)
+				f.startOver()
+				cursor = 0
+				continue
 			}
 			if f.feed([]byte(payload), emit) {
 				return f.end, nil
@@ -1024,6 +1072,13 @@ func (f *turnFollower) output(p []byte, emit func(string)) {
 	if emit != nil {
 		emit(string(p))
 	}
+}
+
+// startOver points a follower that has not yet seen its turn begin at the
+// start of a new transcript run. Nothing of the old run is kept: its offsets,
+// skipUntil among them, say nothing about the new one.
+func (f *turnFollower) startOver() {
+	f.buf, f.base, f.skipUntil = nil, 0, 0
 }
 
 func (f *turnFollower) consume(n int) {
