@@ -456,3 +456,96 @@ func TestMonitor_IsScopedToTheCallersOwnConversation(t *testing.T) {
 		t.Fatalf("a second user's read reached the first one's lane: %v", platform.reads)
 	}
 }
+
+// What the monitor did in one turn, step by step — and the boundary that makes
+// it safe to show: the platform publishes its own sentences and the tools'
+// display names, and this route relays exactly those.
+func TestMonitorLog_RelaysTheStepsThePlatformPublishesAndNothingElse(t *testing.T) {
+	store, engine, platform := monitorEngine(t)
+	bindSession(t, store, 1, "s-pair")
+	platform.laneRead["e7-9"] = `{
+	  "payload": "", "nextOffset": 120,
+	  "turn": {"ticket": "e7-9", "epoch": "e7", "seq": 9, "state": "running",
+	    "events": [
+	      {"kind": "message", "text": "테스트를 돌리고 있어요", "at": "t1"},
+	      {"kind": "tool", "tool": "k3s.pod_list", "status": "started", "at": "t2"},
+	      {"kind": "tool", "tool": "skills.read_skill", "status": "failed", "at": "t3"},
+	      {"kind": "message", "text": "앞부분만", "truncated": true, "at": "t4"},
+	      {"kind": "message", "text": "   ", "at": "t5"},
+	      {"kind": "tool", "tool": "", "status": "started", "at": "t6"},
+	      {"kind": "reasoning", "text": "secret thoughts", "at": "t7"}
+	    ],
+	    "events_dropped": 3, "events_collected": true}
+	}`
+
+	log, err := engine.MonitorLog(context.Background(), 1, "e7-9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !log.Collected {
+		t.Fatal("a recorded turn arrived as not collected")
+	}
+	if log.Dropped != 3 {
+		t.Errorf("dropped = %d, want the platform's 3", log.Dropped)
+	}
+	got := make([]string, 0, len(log.Steps))
+	for _, step := range log.Steps {
+		switch step.Kind {
+		case chat.MonitorStepMessage:
+			got = append(got, "message:"+step.Text)
+		case chat.MonitorStepTool:
+			got = append(got, "tool:"+step.Tool+":"+step.Status)
+		default:
+			t.Errorf("a relayed step of unknown kind %q", step.Kind)
+		}
+	}
+	want := []string{
+		"message:테스트를 돌리고 있어요",
+		"tool:k3s.pod_list:started",
+		"tool:skills.read_skill:failed",
+		"message:앞부분만",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("steps =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if !log.Steps[3].Truncated {
+		t.Error("a cut sentence arrived as a whole one")
+	}
+	// A kind this app does not draw, a blank sentence and an unnamed tool are
+	// dropped rather than relayed as rows a person cannot read. The reasoning
+	// the fixture carried is one of them, and it must not reach the app at all.
+	encoded, err := json.Marshal(log.Steps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "secret thoughts") {
+		t.Errorf("the relayed steps carry the model's reasoning: %s", encoded)
+	}
+}
+
+// A turn the platform never recorded is "cannot be determined", not a turn in
+// which nothing happened. The flag travels so the screen can say which.
+func TestMonitorLog_AnUnrecordedTurnIsNotAQuietTurn(t *testing.T) {
+	store, engine, platform := monitorEngine(t)
+	bindSession(t, store, 1, "s-pair")
+	platform.laneRead["e7-1"] = `{
+	  "payload": "", "turn": {"ticket": "e7-1", "epoch": "e7", "seq": 1, "state": "done",
+	    "ended_at": "2026-12-04T00:00:00Z", "final_answer": "다 봤어요"}
+	}`
+
+	log, err := engine.MonitorLog(context.Background(), 1, "e7-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if log.Collected {
+		t.Error("a turn the platform did not record arrived as collected")
+	}
+	if len(log.Steps) != 0 {
+		t.Errorf("an unrecorded turn carried %d steps", len(log.Steps))
+	}
+	// What the turn did say is still there — the missing part is the step list,
+	// not the turn.
+	if log.Answer != "다 봤어요" {
+		t.Errorf("the answer = %q, want what the monitor wrote", log.Answer)
+	}
+}

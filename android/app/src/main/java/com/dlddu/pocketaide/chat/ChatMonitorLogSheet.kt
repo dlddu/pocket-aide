@@ -84,20 +84,51 @@ fun ChatMonitorLogSheet(
                 }
 
                 state.log != null -> {
+                    val log = state.log
                     Text(
-                        monitorLogStateText(state.log),
+                        monitorLogStateText(log),
                         style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
-                        color = if (state.log.failed) {
+                        color = if (log.failed) {
                             DesignTokens.StatusColors.failure()
                         } else {
                             ink.copy(alpha = MUTED_OPACITY)
                         },
                         modifier = Modifier.testTag("chat.monitor.log.state"),
                     )
+                    // What the monitor did, before what it finally said. The
+                    // note above the rows is what keeps an unrecorded turn from
+                    // reading as a quiet one.
                     Text(
-                        state.log.answer.ifBlank { "이 회차에서 모니터가 남긴 말이 아직 없어요." },
+                        monitorStepsNote(log),
+                        style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
+                        color = ink.copy(alpha = MUTED_OPACITY),
+                        modifier = Modifier.testTag("chat.monitor.log.steps.note"),
+                    )
+                    log.steps.forEachIndexed { index, step ->
+                        val said = monitorStepText(step)
+                        if (said.isNotEmpty()) {
+                            Text(
+                                said,
+                                style = DesignTokens.Typography.style(DesignTokens.Typography.body),
+                                color = when {
+                                    step.kind == ChatMonitorStepKind.TOOL &&
+                                        step.status == ChatMonitorToolStatus.FAILED ->
+                                        DesignTokens.StatusColors.failure()
+                                    // A tool row is drawn quieter than the
+                                    // monitor's own words: the words are what a
+                                    // person reads, the tool is context.
+                                    step.kind == ChatMonitorStepKind.TOOL ->
+                                        ink.copy(alpha = MUTED_OPACITY)
+                                    else -> ink
+                                },
+                                modifier = Modifier.testTag("chat.monitor.log.step.$index"),
+                            )
+                        }
+                    }
+                    Text(
+                        log.answer.ifBlank { "이 회차에서 모니터가 남긴 말이 아직 없어요." },
                         style = DesignTokens.Typography.style(DesignTokens.Typography.body),
-                        color = if (state.log.answer.isBlank()) ink.copy(alpha = MUTED_OPACITY) else ink,
+                        color = if (log.answer.isBlank()) ink.copy(alpha = MUTED_OPACITY) else ink,
                         modifier = Modifier.testTag("chat.monitor.log.answer"),
                     )
                 }

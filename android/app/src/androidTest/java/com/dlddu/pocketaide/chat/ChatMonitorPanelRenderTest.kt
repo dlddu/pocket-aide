@@ -74,6 +74,7 @@ class ChatMonitorPanelRenderTest {
         monitor: ChatMonitorUiState,
         monitorOpen: Boolean,
         draft: String = "",
+        log: ChatMonitorLogUiState = ChatMonitorLogUiState(),
     ) {
         compose.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(width, 800.dp))) {
@@ -98,7 +99,7 @@ class ChatMonitorPanelRenderTest {
                     pollTasks = {},
                     taskListState = rememberLazyListState(),
                     monitor = monitor,
-                    monitorLog = ChatMonitorLogUiState(),
+                    monitorLog = log,
                     monitorOpen = monitorOpen,
                     onToggleMonitor = {},
                     monitorListState = rememberLazyListState(),
@@ -254,6 +255,72 @@ class ChatMonitorPanelRenderTest {
         // 회차 줄도 기록을 여는 손잡이라 같은 이유로 합쳐진다.
         compose.onNodeWithTag("chat.monitor.turn.8.state", useUnmergedTree = true)
             .assertTextContains("잘 끝나지 못했어요", substring = true)
+    }
+
+    // The log sheet, drawn. The panel's own narrow/wide evidence is above; the
+    // sheet is the same surface in both widths (it is a step out of whatever was
+    // being looked at), so it is drawn once — at the narrow width, where a sheet
+    // over the conversation is the harder case.
+    @Test
+    fun aTurnsLogDrawsTheMonitorsWordsAndItsToolNames() {
+        start(
+            599.dp,
+            paired(),
+            monitorOpen = true,
+            log = ChatMonitorLogUiState(
+                receipt = "e7-9",
+                log = ChatMonitorLog(
+                    receipt = "e7-9", run = "e7", turn = 9, state = "running", partial = true,
+                    collected = true, dropped = 3,
+                    answer = "다음 회차에 이어서 봅니다",
+                    steps = listOf(
+                        ChatMonitorStep(kind = "message", text = "테스트를 돌리고 있어요", at = "t1"),
+                        ChatMonitorStep(kind = "tool", tool = "k3s.pod_list", status = "started", at = "t2"),
+                        ChatMonitorStep(kind = "tool", tool = "skills.read_skill", status = "failed", at = "t3"),
+                    ),
+                ),
+            ),
+        )
+        compose.onNodeWithTag("chat.monitor.log").assertIsDisplayed()
+        compose.onNodeWithTag("chat.monitor.log.steps.note")
+            .assertTextContains("3개는 생략", substring = true)
+        compose.onNodeWithTag("chat.monitor.log.step.0")
+            .assertTextContains("테스트를 돌리고 있어요", substring = true)
+        compose.onNodeWithTag("chat.monitor.log.step.1")
+            .assertTextContains("도구 k3s.pod_list", substring = true)
+        compose.onNodeWithTag("chat.monitor.log.step.2")
+            .assertTextContains("실패", substring = true)
+        // The turn's own last word is still there, below what it did.
+        compose.onNodeWithTag("chat.monitor.log.answer")
+            .assertTextContains("다음 회차에 이어서 봅니다", substring = true)
+        // A running turn is marked as still changing rather than shown as final.
+        compose.onNodeWithTag("chat.monitor.log.state")
+            .assertTextContains("아직 하고 있어요", substring = true)
+    }
+
+    // A turn nobody recorded says **it cannot be determined** and draws no step
+    // rows. Drawing an empty list here would tell a person a busy turn was a
+    // quiet one, which is the whole reason the flag travels.
+    @Test
+    fun aTurnNobodyRecordedSaysSoOnScreenAndDrawsNoSteps() {
+        start(
+            599.dp,
+            paired(),
+            monitorOpen = true,
+            log = ChatMonitorLogUiState(
+                receipt = "e7-1",
+                log = ChatMonitorLog(
+                    receipt = "e7-1", run = "e7", turn = 1, state = "done", ended = true,
+                    collected = false, answer = "다 봤어요",
+                ),
+            ),
+        )
+        compose.onNodeWithTag("chat.monitor.log.steps.note")
+            .assertTextContains("확인할 수 없어요", substring = true)
+        compose.countOf("chat.monitor.log.step.0", 0)
+        // What the turn did say is still shown — the missing part is the steps.
+        compose.onNodeWithTag("chat.monitor.log.answer")
+            .assertTextContains("다 봤어요", substring = true)
     }
 
     // 패널을 여는 것은 작성 중인 말을 건드리지 않는다.

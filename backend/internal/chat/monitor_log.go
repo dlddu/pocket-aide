@@ -71,7 +71,49 @@ type MonitorLog struct {
 	// Carried so the app can mark it rather than presenting a snapshot of a
 	// running turn as the final word.
 	Partial bool `json:"partial,omitempty"`
+	// Steps is what the monitor did in that turn, in the facts the platform
+	// publishes: its own sentences and the display names of the tools it
+	// called. Nothing else — no tool arguments, no results, no failure text and
+	// none of the model's reasoning (platform AC-N16).
+	Steps []MonitorStep `json:"steps"`
+	// Dropped is how many steps the platform's own bound left out, so the app
+	// can say the list is a window rather than the whole turn.
+	Dropped int `json:"dropped,omitempty"`
+	// Collected says the platform was recording that turn's steps at all.
+	// **False is "cannot be determined"**, not "the monitor did nothing": a
+	// turn from a previous run of the monitor, or any turn from before the
+	// platform published any of this, was never written down. Collapsing the
+	// two would tell a person a busy turn was a quiet one.
+	Collected bool `json:"collected"`
 }
+
+// MonitorStep is one published step of a monitor turn.
+type MonitorStep struct {
+	// Kind is MonitorStepMessage or MonitorStepTool.
+	Kind string `json:"kind"`
+	// Text is the monitor's own sentence, on a message step.
+	Text string `json:"text,omitempty"`
+	// Truncated says the platform cut Text at its own bound.
+	Truncated bool `json:"truncated,omitempty"`
+	// Tool is the display name, on a tool step. It is the name the monitor's
+	// own conversation already shows, which is the surface its permissions
+	// allow it to call — so no permission decision is made here.
+	Tool string `json:"tool,omitempty"`
+	// Status is MonitorToolStarted or MonitorToolFailed.
+	Status string `json:"status,omitempty"`
+	At     string `json:"at,omitempty"`
+}
+
+// The step kinds and tool statuses this route answers with. Keep in step with
+// dlddu/session-platform `control-plane/internal/session/manager.go`
+// (TurnPublicEvent) — a word this app spelled differently would arrive as an
+// empty string and be drawn as neither kind.
+const (
+	MonitorStepMessage = "message"
+	MonitorStepTool    = "tool"
+	MonitorToolStarted = "started"
+	MonitorToolFailed  = "failed"
+)
 
 // monitorReadResp is the platform's lane read, decoded into what this reads.
 type monitorReadResp struct {
@@ -84,6 +126,16 @@ type monitorReadResp struct {
 		Status      string `json:"status"`
 		EndedAt     string `json:"ended_at"`
 		FinalAnswer string `json:"final_answer"`
+		Events      []struct {
+			Kind      string `json:"kind"`
+			Text      string `json:"text"`
+			Truncated bool   `json:"truncated"`
+			Tool      string `json:"tool"`
+			Status    string `json:"status"`
+			At        string `json:"at"`
+		} `json:"events"`
+		EventsDropped   int  `json:"events_dropped"`
+		EventsCollected bool `json:"events_collected"`
 	} `json:"turn"`
 }
 
@@ -170,6 +222,34 @@ func (e *Engine) MonitorLog(ctx context.Context, userID int64, receipt string) (
 		out.Answer = answer
 	} else {
 		out.Answer = strings.TrimSpace(stripTurnMarkers(decoded.Payload))
+	}
+	// What the monitor did, step by step. Only the two kinds the platform
+	// publishes are relayed: a step this app does not recognise is dropped
+	// rather than shown as a blank row, because a row a person cannot read
+	// invites them to guess what it was.
+	out.Collected = turn.EventsCollected
+	out.Dropped = turn.EventsDropped
+	out.Steps = []MonitorStep{}
+	for _, event := range turn.Events {
+		switch event.Kind {
+		case MonitorStepMessage:
+			if text := strings.TrimSpace(event.Text); text != "" {
+				out.Steps = append(out.Steps, MonitorStep{
+					Kind: MonitorStepMessage, Text: text,
+					Truncated: event.Truncated, At: event.At,
+				})
+			}
+		case MonitorStepTool:
+			if tool := strings.TrimSpace(event.Tool); tool != "" {
+				status := event.Status
+				if status != MonitorToolFailed {
+					status = MonitorToolStarted
+				}
+				out.Steps = append(out.Steps, MonitorStep{
+					Kind: MonitorStepTool, Tool: tool, Status: status, At: event.At,
+				})
+			}
+		}
 	}
 	return out, nil
 }

@@ -128,7 +128,76 @@ data class ChatMonitorLog(
     // The turn has not ended, so this account can still change. Shown as such
     // rather than presented as the monitor's final word.
     val partial: Boolean = false,
+    // What the monitor did in that turn: its own sentences and the display
+    // names of the tools it called. The platform publishes nothing else —
+    // no tool arguments, no results, no failure text, no reasoning.
+    val steps: List<ChatMonitorStep> = emptyList(),
+    // How many steps the platform's own bound left out.
+    val dropped: Int = 0,
+    // Whether the platform was recording that turn's steps at all. **False is
+    // "cannot be determined"** — a turn of a previous run of the monitor, or
+    // any turn from before the platform published any of this. It is not "the
+    // monitor did nothing", and the screen must not draw it as that.
+    val collected: Boolean = false,
 )
+
+@Serializable
+data class ChatMonitorStep(
+    val kind: String = "",
+    val text: String = "",
+    // The platform cut this sentence at its own bound; the monitor's own
+    // conversation has it whole.
+    val truncated: Boolean = false,
+    // `<server>.<tool>`, the name the monitor's conversation already shows.
+    val tool: String = "",
+    val status: String = "",
+    val at: String = "",
+)
+
+/** The step kinds and tool statuses the backend answers with. */
+object ChatMonitorStepKind {
+    const val MESSAGE = "message"
+    const val TOOL = "tool"
+}
+
+object ChatMonitorToolStatus {
+    const val STARTED = "started"
+    const val FAILED = "failed"
+}
+
+/**
+ * What one step's row says.
+ *
+ * A tool step is drawn as a tool, never as something the monitor said — the two
+ * are separate kinds for that reason, and a row that mixed them would put a
+ * tool name in the monitor's mouth.
+ */
+fun monitorStepText(step: ChatMonitorStep): String = when (step.kind) {
+    ChatMonitorStepKind.TOOL -> when (step.status) {
+        ChatMonitorToolStatus.FAILED -> "도구 ${step.tool} · 실패"
+        else -> "도구 ${step.tool}"
+    }
+    ChatMonitorStepKind.MESSAGE -> if (step.truncated) step.text + " …(줄임)" else step.text
+    // A kind this build does not know is not drawn as a blank row.
+    else -> ""
+}
+
+/**
+ * What the step list says about itself above the rows.
+ *
+ * The three cases are three different sentences, and the first is the one this
+ * whole surface exists for: a turn nobody recorded is **not** a turn in which
+ * nothing happened.
+ */
+fun monitorStepsNote(log: ChatMonitorLog): String = when {
+    !log.collected ->
+        "이 회차의 진행 내역은 기록되지 않아 확인할 수 없어요 — 모니터가 이 기능보다 먼저 돌던 회차예요. " +
+            "아래 남긴 말은 그대로예요."
+    log.steps.isEmpty() && log.partial -> "아직 보여 줄 진행 내역이 없어요."
+    log.steps.isEmpty() -> "이 회차에는 보여 줄 진행 내역이 없었어요."
+    log.dropped > 0 -> "진행 내역 ${log.steps.size}개 (${log.dropped}개는 생략됐어요)"
+    else -> "진행 내역 ${log.steps.size}개"
+}
 
 /**
  * What the summary line says, as one value the line and its tests agree on.

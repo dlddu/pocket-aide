@@ -225,6 +225,65 @@ class ChatMonitorTest {
         assertFalse(runningText, runningText.contains("끝났어요"))
     }
 
+    // What the monitor did in one turn, as the app reads and words it. The two
+    // kinds stay two kinds: a tool row must never read as something the monitor
+    // said.
+    @Test
+    fun `one turn's steps are the monitor's words and the tool names`() = runTest {
+        reply(
+            """
+            {"session_id":"cx1","receipt":"e7-9","run":"e7","turn":9,"state":"running",
+             "partial":true,"collected":true,"dropped":3,
+             "steps":[
+               {"kind":"message","text":"테스트를 돌리고 있어요","at":"t1"},
+               {"kind":"tool","tool":"k3s.pod_list","status":"started","at":"t2"},
+               {"kind":"tool","tool":"skills.read_skill","status":"failed","at":"t3"},
+               {"kind":"message","text":"앞부분만","truncated":true,"at":"t4"}
+             ]}
+            """.trimIndent(),
+        )
+        val log = api().chatMonitorLog("e7-9")
+
+        assertTrue(log.collected)
+        assertEquals(4, log.steps.size)
+        assertEquals("테스트를 돌리고 있어요", monitorStepText(log.steps[0]))
+        assertEquals("도구 k3s.pod_list", monitorStepText(log.steps[1]))
+        assertEquals("도구 skills.read_skill · 실패", monitorStepText(log.steps[2]))
+        val cut = monitorStepText(log.steps[3])
+        assertTrue(cut, cut.contains("줄임"))
+        // A kind this build does not know draws nothing rather than a blank row.
+        assertEquals("", monitorStepText(ChatMonitorStep(kind = "something_new", text = "x")))
+
+        val note = monitorStepsNote(log)
+        assertTrue(note, note.contains("4개"))
+        assertTrue(note, note.contains("3개는 생략"))
+    }
+
+    // The reading this whole surface exists for: a turn nobody recorded is not a
+    // turn in which nothing happened, and the sentence has to carry that.
+    @Test
+    fun `a turn nobody recorded says it cannot be determined`() = runTest {
+        reply(
+            """
+            {"session_id":"cx1","receipt":"e7-1","run":"e7","turn":1,"state":"done",
+             "ended":true,"collected":false,"steps":[],"answer":"다 봤어요"}
+            """.trimIndent(),
+        )
+        val log = api().chatMonitorLog("e7-1")
+
+        val note = monitorStepsNote(log)
+        assertTrue(note, note.contains("확인할 수 없어요"))
+        assertFalse(note, note.contains("없었어요"))
+        // What the turn did say is still shown — the missing part is the steps.
+        assertEquals("다 봤어요", log.answer)
+
+        // A recorded turn with nothing to show says that instead, and the two
+        // sentences are different.
+        val quietNote = monitorStepsNote(log.copy(collected = true))
+        assertTrue(quietNote, quietNote.contains("없었어요"))
+        assertFalse(quietNote, quietNote.contains("확인할 수 없어요"))
+    }
+
     private fun badStatus(status: Int) =
         com.dlddu.pocketaide.api.ApiException.BadStatus(status, "")
 }
