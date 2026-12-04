@@ -135,21 +135,28 @@ class ChatMonitorPanelRenderTest {
     }
 
     // 한 줄은 두 폭 모두에서 맨 위에 있다 — 대화 영역보다 위이고, 패널을 열지
-    // 않아도 보인다.
+    // 않아도 보인다. 폭마다 시험이 따로인 것은 `setContent` 가 시험당 한 번만
+    // 불릴 수 있어서다(작업 패널 레이아웃 시험도 폭마다 시험을 나눈다).
     @Test
-    fun theSummaryLineSitsAboveTheConversationInBothWidths() {
-        for (width in listOf(599.dp, 840.dp)) {
-            opened.clear()
-            start(width, paired(), monitorOpen = false)
-            compose.onNodeWithTag("chat.monitor.summary").assertIsDisplayed()
-            val line = compose.topOf("chat.monitor.summary")
-            val pane = compose.topOf("chat.messages.pane")
-            assertTrue("한 줄이 대화 위에 있어야 한다 ($line < $pane)", line <= pane)
-            // 한 줄은 열리는 손잡이라 자식 의미가 그 줄로 합쳐진다. 그려진 문장은
-            // 합치기 전 트리에서 본다 — 합친 트리에는 이 태그의 노드가 없다.
-            compose.onNodeWithTag("chat.monitor.summary.text", useUnmergedTree = true)
-                .assertTextContains("확인 필요 2건", substring = true)
-        }
+    fun theSummaryLineSitsAboveTheConversationInANarrowWindow() {
+        assertSummaryLineSitsAboveTheConversation(599.dp)
+    }
+
+    @Test
+    fun theSummaryLineSitsAboveTheConversationInAWideWindow() {
+        assertSummaryLineSitsAboveTheConversation(840.dp)
+    }
+
+    private fun assertSummaryLineSitsAboveTheConversation(width: Dp) {
+        start(width, paired(), monitorOpen = false)
+        compose.onNodeWithTag("chat.monitor.summary").assertIsDisplayed()
+        val line = compose.topOf("chat.monitor.summary")
+        val pane = compose.topOf("chat.messages.pane")
+        assertTrue("한 줄이 대화 위에 있어야 한다 ($line < $pane)", line <= pane)
+        // 한 줄은 열리는 손잡이라 자식 의미가 그 줄로 합쳐진다. 그려진 문장은
+        // 합치기 전 트리에서 본다 — 합친 트리에는 이 태그의 노드가 없다.
+        compose.onNodeWithTag("chat.monitor.summary.text", useUnmergedTree = true)
+            .assertTextContains("확인 필요 2건", substring = true)
     }
 
     // 좁은 창에는 둘째 칸이 없으므로 패널은 대화 위로 올라오는 시트다. 작업 패널은
