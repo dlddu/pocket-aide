@@ -217,6 +217,12 @@ func main() {
 		p.Post("/api/chat/tasks/{taskID}/requests", handlers.PostChatTaskRequest(chatEngine))
 		p.Get("/api/chat/tasks/{taskID}/turns", handlers.GetChatTaskTurns(chatEngine))
 		p.Get("/api/chat/tasks/{taskID}/materials", handlers.GetChatTaskMaterials(chatEngine, historyStore))
+		// Where the separate monitor stands, and one of its turns. The first is
+		// passive like the task reads beside it; the second reads the monitor's
+		// own conversation and so is a person's explicit gesture, never
+		// something the panel pulls while it is on screen.
+		p.Get("/api/chat/monitor", handlers.GetChatMonitor(chatEngine))
+		p.Get("/api/chat/monitor/turns/{receipt}", handlers.GetChatMonitorTurn(chatEngine))
 		p.Post("/api/chat/refresh-plugins", handlers.RefreshChatPlugins(chatEngine))
 		p.Post("/api/chat/diagnostics", handlers.PostChatDiagnostics(chatDiagnostics))
 		p.Delete("/api/chat/diagnostics", handlers.DeleteChatDiagnostics(chatDiagnostics))
