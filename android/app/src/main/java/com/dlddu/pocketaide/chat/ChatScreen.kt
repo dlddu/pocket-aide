@@ -170,11 +170,14 @@ fun ChatScreen(api: ApiClient) {
 
     // Which request the stop sheet has named and the words for it. Held here
     // beside the composer's draft and the task request's, because the three are
-    // three different sentences and writing one must never touch another. The
-    // key beside them is this intent's identity: the same id with the same words
-    // is answered from the first delivery, so a retry after an answer the app
-    // never saw cannot tell the turn twice. A new key is drawn only once an
-    // intent has actually been delivered.
+    // three different sentences and writing one must never touch another.
+    //
+    // The key beside them is this intent's identity: the same id with the same
+    // words is answered from the first delivery, so a retry after an answer the
+    // app never saw cannot tell the turn twice. It is drawn when the sheet
+    // opens, when a different request is named, and after a delivery — never
+    // when the send button is tapped, which is what makes a retry of those same
+    // words one intent rather than two.
     val requests by viewModel.requests.collectAsStateWithLifecycle()
     val stop by viewModel.stop.collectAsStateWithLifecycle()
     var stopPickedMessageId by rememberSaveable { mutableStateOf(0L) }
