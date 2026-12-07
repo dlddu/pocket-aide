@@ -56,6 +56,37 @@ data class ChatTasksUiState(
 }
 
 /**
+ * Where the separate monitor stands, as the summary line and the panel read it.
+ *
+ * [view] keeps the last answer that arrived. An error does **not** clear it the
+ * way a failed task read clears the list: the monitor's queue is on the
+ * session's own volume and did not stop existing because this read failed, and
+ * blanking it would turn one failed request into "there is nothing there".
+ * [error] beside it is what says the reading is stale.
+ */
+data class ChatMonitorUiState(
+    val view: ChatMonitor? = null,
+    val hasLoaded: Boolean = false,
+    val error: ChatMonitorError? = null,
+) {
+    val isLoading: Boolean get() = !hasLoaded && error == null
+    val summary: ChatMonitorSummary? get() = view?.summary()
+}
+
+/**
+ * One turn's log, which is its own read because it reaches the monitor's own
+ * conversation and so can wake the session. [receipt] is which turn is open;
+ * null is the sheet being closed.
+ */
+data class ChatMonitorLogUiState(
+    val receipt: String? = null,
+    val log: ChatMonitorLog? = null,
+    val error: ChatMonitorLogError? = null,
+) {
+    val isLoading: Boolean get() = receipt != null && log == null && error == null
+}
+
+/**
  * The request the panel is storing on a task's ledger.
  *
  * It carries its own in-flight flag so a second tap cannot store a second copy,
@@ -170,6 +201,14 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
     private val _tasks = MutableStateFlow(ChatTasksUiState())
     val tasks: StateFlow<ChatTasksUiState> = _tasks.asStateFlow()
 
+    private val _monitor = MutableStateFlow(ChatMonitorUiState())
+    val monitor: StateFlow<ChatMonitorUiState> = _monitor.asStateFlow()
+
+    private val _monitorLog = MutableStateFlow(ChatMonitorLogUiState())
+    val monitorLog: StateFlow<ChatMonitorLogUiState> = _monitorLog.asStateFlow()
+
+    private var monitorReadSeq = 0L
+
     private val _taskRequest = MutableStateFlow(ChatTaskRequestUiState())
     val taskRequest: StateFlow<ChatTaskRequestUiState> = _taskRequest.asStateFlow()
 
@@ -222,6 +261,80 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
         while (coroutineContext.isActive) {
             loadTasks()
             delay(if (_state.value.isReplying) TASKS_REPLY_POLL_MILLIS else TASKS_IDLE_POLL_MILLIS)
+        }
+    }
+
+    /**
+     * Polls where the monitor stands while the summary line is on screen.
+     *
+     * The summary line is always on screen in the chat tab, so this runs with
+     * it — the read is passive on the platform's side (it restores nothing and
+     * queues the monitor nothing), which is what makes polling it acceptable at
+     * all. The log read is not polled, ever: it reaches the monitor's own
+     * conversation and would wake the session on a timer.
+     */
+    suspend fun pollMonitorWhileVisible() {
+        while (coroutineContext.isActive) {
+            loadMonitor()
+            delay(if (_state.value.isReplying) TASKS_REPLY_POLL_MILLIS else TASKS_IDLE_POLL_MILLIS)
+        }
+    }
+
+    internal suspend fun loadMonitor() {
+        val mine = ++monitorReadSeq
+        try {
+            val view = api.chatMonitor()
+            if (mine != monitorReadSeq) return
+            _monitor.update { ChatMonitorUiState(view = view, hasLoaded = true, error = null) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (mine != monitorReadSeq) return
+            // The last answer is kept. What failed is this read, and the
+            // monitor's queue is on the session's own volume — clearing it
+            // would draw a failed request as an empty monitor.
+            _monitor.update { it.copy(hasLoaded = true, error = ChatMonitorError.from(e)) }
+        }
+    }
+
+    /**
+     * Opens one turn's log. This is the one gesture in the panel that reaches
+     * the monitor's conversation, so it happens on a person's tap and nowhere
+     * else.
+     */
+    fun openMonitorLog(receipt: String) {
+        if (receipt.isBlank()) return
+        _monitorLog.value = ChatMonitorLogUiState(receipt = receipt)
+        viewModelScope.launch { loadMonitorLog(receipt) }
+    }
+
+    /** One read of where the monitor stands, for the panel's retry. */
+    fun retryMonitor() {
+        viewModelScope.launch { loadMonitor() }
+    }
+
+    fun closeMonitorLog() {
+        _monitorLog.value = ChatMonitorLogUiState()
+    }
+
+    fun retryMonitorLog() {
+        val receipt = _monitorLog.value.receipt ?: return
+        _monitorLog.value = ChatMonitorLogUiState(receipt = receipt)
+        viewModelScope.launch { loadMonitorLog(receipt) }
+    }
+
+    internal suspend fun loadMonitorLog(receipt: String) {
+        try {
+            val log = api.chatMonitorLog(receipt)
+            // A reply for a turn the person has since closed or swapped is
+            // dropped rather than shown under the receipt now open.
+            if (_monitorLog.value.receipt != receipt) return
+            _monitorLog.update { it.copy(log = log, error = null) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (_monitorLog.value.receipt != receipt) return
+            _monitorLog.update { it.copy(log = null, error = ChatMonitorLogError.from(e)) }
         }
     }
 

@@ -63,6 +63,23 @@ class ChatTaskTurnsRenderTest {
         status = ChatTaskStatus.normalise("blocked"),
     )
 
+    @Test
+    fun existingTaskShowsRoundObservationBesideItsOwnHistory() {
+        val observation = TaskObservation(
+            turnId = 42, requestedAt = "2026-12-01T10:00:00Z",
+            observedAt = "2026-12-01T10:02:00Z", owner = "worker-7",
+            evidence = "CI 실행 접수 확인", next = "같은 실행이 끝나면 결과 확인",
+        )
+        start(ChatTaskTurnsUiState(), task = task.copy(observation = observation), open = false)
+        for ((tag, value) in mapOf(
+            "requested" to observation.requestedAt!!, "observed" to observation.observedAt,
+            "owner" to observation.owner, "evidence" to observation.evidence, "next" to observation.next,
+        )) {
+            compose.onNodeWithTag("chat.tasks.detail.round.$tag").performScrollTo().assertIsDisplayed().assertTextEquals(value)
+        }
+        assertEquals(0, turnLoads)
+    }
+
     private val finished = ChatTaskTurn(
         id = 1,
         request = "이거 먼저 해 줘",

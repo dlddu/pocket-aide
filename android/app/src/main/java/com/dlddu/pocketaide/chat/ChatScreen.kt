@@ -82,6 +82,7 @@ import com.dlddu.pocketaide.api.ApiClient
 import com.dlddu.pocketaide.designsystem.Area
 import com.dlddu.pocketaide.designsystem.DesignTokens
 import com.dlddu.pocketaide.designsystem.components.AreaLabel
+import com.dlddu.pocketaide.designsystem.components.Sheet
 import com.dlddu.pocketaide.designsystem.components.PlainTextField
 
 // docs/mockups/screen-chat-text.html — header, bubbles, composer. The header's
@@ -158,6 +159,14 @@ fun ChatScreen(api: ApiClient) {
     // collapsing the panel and stepping into a task and back.
     val messageList = rememberLazyListState()
     val taskList = rememberLazyListState()
+    // The monitor panel's own reading position and its open/closed choice, held
+    // here for the same reason the task panel's are: opening one turn's log on
+    // top of the panel, or folding the device under it, must not scroll it back
+    // to the start or close it.
+    val monitorList = rememberLazyListState()
+    val monitor by viewModel.monitor.collectAsStateWithLifecycle()
+    val monitorLog by viewModel.monitorLog.collectAsStateWithLifecycle()
+    var monitorOpen by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(viewModel, lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { viewModel.pollWhileVisible() }
@@ -216,6 +225,38 @@ fun ChatScreen(api: ApiClient) {
             }
         },
         taskListState = taskList,
+        monitor = monitor,
+        monitorLog = monitorLog,
+        monitorOpen = monitorOpen,
+        onToggleMonitor = { monitorOpen = !monitorOpen },
+        monitorListState = monitorList,
+        // The summary line is on screen whenever the chat tab is, and the read
+        // behind it is passive on the platform's side — it restores nothing and
+        // asks the monitor for nothing. The log read is not polled at all: it
+        // reaches the monitor's own conversation, which can wake the session.
+        pollMonitor = {
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                viewModel.pollMonitorWhileVisible()
+            }
+        },
+        onRetryMonitor = viewModel::retryMonitor,
+        onOpenMonitorLog = viewModel::openMonitorLog,
+        onCloseMonitorLog = viewModel::closeMonitorLog,
+        onRetryMonitorLog = viewModel::retryMonitorLog,
+        // A row's "담당 작업 보기" steps into the task the monitor is working
+        // on, which is the panel the app already has for it. A task the panel
+        // no longer carries opens nothing rather than an empty detail.
+        onOpenTaskById = { taskId ->
+            if (tasks.tasks.any { it.id == taskId }) {
+                openTaskId = taskId
+                monitorOpen = false
+                requestDraft = ""
+                requestKey = newTaskRequestKey()
+                requestChoiceTurnId = 0L
+                requestChoiceText = ""
+                turnsOpen = false
+            }
+        },
         // The saved status is read through the fold, because what a phone has
         // saved was written by whichever build last ran here: a status this one
         // no longer draws a chip for would narrow the list with no chip to
@@ -347,6 +388,23 @@ internal fun ChatPanes(
     // Runs for exactly as long as the panel is on screen.
     pollTasks: suspend () -> Unit,
     taskListState: androidx.compose.foundation.lazy.LazyListState,
+    // Where the separate monitor stands, and one of its turns. The summary line
+    // is on screen in both layouts; the panel is the bottom sheet in a narrow
+    // window and the side pane in a wide one.
+    monitor: ChatMonitorUiState = ChatMonitorUiState(),
+    monitorLog: ChatMonitorLogUiState = ChatMonitorLogUiState(),
+    monitorOpen: Boolean = false,
+    onToggleMonitor: () -> Unit = {},
+    monitorListState: androidx.compose.foundation.lazy.LazyListState =
+        androidx.compose.foundation.lazy.rememberLazyListState(),
+    // Runs for as long as the summary line is on screen, which is the whole
+    // time the chat tab is.
+    pollMonitor: suspend () -> Unit = {},
+    onRetryMonitor: () -> Unit = {},
+    onOpenMonitorLog: (String) -> Unit = {},
+    onCloseMonitorLog: () -> Unit = {},
+    onRetryMonitorLog: () -> Unit = {},
+    onOpenTaskById: (String) -> Unit = {},
     filter: ChatTaskFilter,
     onFilterChange: (ChatTaskFilter) -> Unit,
     // The task whose detail the right pane is showing, or null for the list.
@@ -384,7 +442,11 @@ internal fun ChatPanes(
             .testTag("chat.screen"),
     ) {
         val wide = isWideChatWindow(maxWidth)
-        val panelShown = wide && panelOpen
+        // In a wide window the monitor takes the side pane, which the task list
+        // and a task's detail share: the three are steps in one pane, never two
+        // panels stacked, so the conversation keeps its half either way.
+        val monitorInPane = wide && monitorOpen
+        val panelShown = wide && panelOpen && !monitorInPane
 
         // Polling follows what is on screen: this effect exists only while the
         // panel does, so a narrow window or a collapsed panel costs no requests
@@ -392,8 +454,13 @@ internal fun ChatPanes(
         if (panelShown) {
             LaunchedEffect(Unit) { pollTasks() }
         }
+        // The summary line is on screen in both layouts, so its read runs with
+        // the tab. It is the passive one.
+        LaunchedEffect(Unit) { pollMonitor() }
 
-        Row(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+        ChatMonitorSummaryLine(state = monitor, onOpen = onToggleMonitor)
+        Row(Modifier.fillMaxWidth().weight(1f)) {
             Conversation(
                 state = state,
                 draft = draft,
@@ -411,6 +478,26 @@ internal fun ChatPanes(
                 onTogglePanel = onTogglePanel,
                 modifier = Modifier.weight(DesignTokens.Split.paneWeight),
             )
+            if (monitorInPane) {
+                Box(
+                    Modifier
+                        .fillMaxHeight()
+                        .width(DesignTokens.Split.rule)
+                        .background(DesignTokens.Colors.rule(CHAT_AREA)),
+                )
+                Box(Modifier.weight(DesignTokens.Split.paneWeight).fillMaxHeight()) {
+                    // Back belongs to the step the person took, so it returns to
+                    // the task pane rather than leaving the chat tab.
+                    BackHandler(onBack = onToggleMonitor)
+                    ChatMonitorPanel(
+                        state = monitor,
+                        listState = monitorListState,
+                        onOpenLog = onOpenMonitorLog,
+                        onOpenTask = onOpenTaskById,
+                        onRetry = onRetryMonitor,
+                    )
+                }
+            }
             if (panelShown) {
                 Box(
                     Modifier
@@ -464,8 +551,41 @@ internal fun ChatPanes(
                 }
             }
         }
+        }
+
+        // A narrow window has no second pane, so the monitor panel comes up from
+        // the bottom over the conversation. It is a sheet rather than a tab of
+        // its own because it is a step out of the conversation and back: closing
+        // it leaves the composer's draft and both reading positions where they
+        // were.
+        if (!wide && monitorOpen) {
+            Sheet(area = CHAT_AREA, onClose = onToggleMonitor) {
+                Box(Modifier.fillMaxWidth().height(MONITOR_SHEET_HEIGHT)) {
+                    ChatMonitorPanel(
+                        state = monitor,
+                        listState = monitorListState,
+                        onOpenLog = onOpenMonitorLog,
+                        onOpenTask = onOpenTaskById,
+                        onRetry = onRetryMonitor,
+                    )
+                }
+            }
+        }
+        // One turn's log, in both layouts: it is a step out of whichever surface
+        // asked for it, and the only read here that reaches the monitor's own
+        // conversation.
+        ChatMonitorLogSheet(
+            state = monitorLog,
+            onClose = onCloseMonitorLog,
+            onRetry = onRetryMonitorLog,
+        )
     }
 }
+
+// The monitor sheet's height in a narrow window. Bounded so the conversation
+// behind it stays visible — the sheet is a glance at the monitor, not a screen
+// the person has left the chat for.
+private val MONITOR_SHEET_HEIGHT = 420.dp
 
 /**
  * A fresh key for one request draft. It is the app's idempotency key on the

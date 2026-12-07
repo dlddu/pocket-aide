@@ -139,6 +139,13 @@ fun ChatTaskDetailPane(
             // says "not recorded" rather than showing a blank.
             Field("무엇을 · 왜", task.description, "chat.tasks.detail.description")
             Field("완료 기준", task.completionCriteria, "chat.tasks.detail.criteria")
+            task.observation?.let { observation ->
+                observation.requestedAt?.let { Field("요청 접수", it, "chat.tasks.detail.round.requested") }
+                Field("관측 시각", observation.observedAt, "chat.tasks.detail.round.observed")
+                Field("관측 당시 담당", observation.owner, "chat.tasks.detail.round.owner")
+                Field("처리 결과 · 대기 이유", observation.evidence, "chat.tasks.detail.round.evidence")
+                Field("다음 확인 조건", observation.next, "chat.tasks.detail.round.next")
+            }
             // The materials for reviewing this task, read once for this task
             // when the pane opens. They are up here because a task in review is
             // opened to decide something, and the exchanges that hold the same
