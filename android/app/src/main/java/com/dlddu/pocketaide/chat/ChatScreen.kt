@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -167,6 +168,19 @@ fun ChatScreen(api: ApiClient) {
     val monitorLog by viewModel.monitorLog.collectAsStateWithLifecycle()
     var monitorOpen by rememberSaveable { mutableStateOf(false) }
 
+    // Which request the stop sheet has named and the words for it. Held here
+    // beside the composer's draft and the task request's, because the three are
+    // three different sentences and writing one must never touch another. The
+    // key beside them is this intent's identity: the same id with the same words
+    // is answered from the first delivery, so a retry after an answer the app
+    // never saw cannot tell the turn twice. A new key is drawn only once an
+    // intent has actually been delivered.
+    val requests by viewModel.requests.collectAsStateWithLifecycle()
+    val stop by viewModel.stop.collectAsStateWithLifecycle()
+    var stopPickedMessageId by rememberSaveable { mutableStateOf(0L) }
+    var stopDraft by rememberSaveable { mutableStateOf("") }
+    var stopKey by rememberSaveable { mutableStateOf(newStopIntentKey()) }
+
     LaunchedEffect(viewModel, lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { viewModel.pollWhileVisible() }
     }
@@ -241,6 +255,50 @@ fun ChatScreen(api: ApiClient) {
         onOpenMonitorLog = viewModel::openMonitorLog,
         onCloseMonitorLog = viewModel::closeMonitorLog,
         onRetryMonitorLog = viewModel::retryMonitorLog,
+        requests = requests,
+        stop = stop,
+        stopPickedMessageId = stopPickedMessageId,
+        // Naming a different request drops the words written for the one
+        // before it: a sentence about one request is not an instruction about
+        // another, and carrying it over would be exactly the mix-up this path
+        // exists to prevent. The key goes with them.
+        onPickRequest = { messageId ->
+            if (messageId != stopPickedMessageId) {
+                stopPickedMessageId = messageId
+                stopDraft = ""
+                stopKey = newStopIntentKey()
+            }
+        },
+        stopDraft = stopDraft,
+        onStopDraftChange = { stopDraft = it },
+        // The words are cleared only once the running turn was handed them, and
+        // the next intent gets a new key then. A refusal leaves them exactly as
+        // written — the request they were for had moved on, and the person may
+        // want to aim the same sentence at one that is actually running.
+        onSendStop = {
+            viewModel.stopRequest(
+                messageId = stopPickedMessageId,
+                intentId = stopKey,
+                text = stopDraft,
+                onDelivered = {
+                    stopDraft = ""
+                    stopKey = newStopIntentKey()
+                    stopPickedMessageId = 0L
+                },
+            )
+        },
+        onOpenRequests = {
+            stopPickedMessageId = 0L
+            stopDraft = ""
+            stopKey = newStopIntentKey()
+            viewModel.openRequests()
+        },
+        onRetryRequests = viewModel::retryRequests,
+        onCloseRequests = {
+            stopPickedMessageId = 0L
+            stopDraft = ""
+            viewModel.closeRequests()
+        },
         // A row's "담당 작업 보기" steps into the task the monitor is working
         // on, which is the panel the app already has for it. A task the panel
         // no longer carries opens nothing rather than an empty detail.
@@ -399,6 +457,20 @@ internal fun ChatPanes(
     onOpenMonitorLog: (String) -> Unit = {},
     onCloseMonitorLog: () -> Unit = {},
     onRetryMonitorLog: () -> Unit = {},
+    // The picker of in-flight requests and the one intent being conveyed
+    // (AC12). The picked request and the words are held by the caller, beside
+    // the composer's own draft, so opening and closing the sheet does not lose
+    // either and the two drafts never touch.
+    requests: ChatRequestsUiState = ChatRequestsUiState(),
+    stop: ChatStopUiState = ChatStopUiState(),
+    stopPickedMessageId: Long = 0,
+    onPickRequest: (Long) -> Unit = {},
+    stopDraft: String = "",
+    onStopDraftChange: (String) -> Unit = {},
+    onSendStop: () -> Unit = {},
+    onOpenRequests: () -> Unit = {},
+    onRetryRequests: () -> Unit = {},
+    onCloseRequests: () -> Unit = {},
     onOpenTaskById: (String) -> Unit = {},
     filter: ChatTaskFilter,
     onFilterChange: (ChatTaskFilter) -> Unit,
@@ -470,6 +542,7 @@ internal fun ChatPanes(
                 // has no second pane to open.
                 panelOpen = if (wide) panelOpen else null,
                 onTogglePanel = onTogglePanel,
+                onOpenRequests = onOpenRequests,
                 modifier = Modifier.weight(DesignTokens.Split.paneWeight),
             )
             if (monitorInPane) {
@@ -573,6 +646,20 @@ internal fun ChatPanes(
             onClose = onCloseMonitorLog,
             onRetry = onRetryMonitorLog,
         )
+        // Which request to wind down, in both layouts: naming one is a step out
+        // of the conversation and back, and closing it leaves the composer's
+        // draft and both reading positions where they were.
+        ChatStopSheet(
+            state = requests,
+            stop = stop,
+            pickedMessageId = stopPickedMessageId,
+            onPick = onPickRequest,
+            draft = stopDraft,
+            onDraftChange = onStopDraftChange,
+            onSend = onSendStop,
+            onRetry = onRetryRequests,
+            onClose = onCloseRequests,
+        )
     }
 }
 
@@ -588,6 +675,14 @@ private val MONITOR_SHEET_HEIGHT = 420.dp
  */
 private fun newTaskRequestKey(): String = "app-" + java.util.UUID.randomUUID().toString().replace("-", "")
 
+/**
+ * A fresh key for one stop intent. It is the idempotency key the backend and
+ * the platform both hold the intent to, so it has to be unique per intent and
+ * stable across a retry — drawn when the sheet opens or the named request
+ * changes, never when the send button is tapped.
+ */
+private fun newStopIntentKey(): String = "stop-" + java.util.UUID.randomUUID().toString().replace("-", "")
+
 /** The conversation pane: the whole chat screen in a narrow window, the left half in a wide one. */
 @Composable
 private fun Conversation(
@@ -602,10 +697,18 @@ private fun Conversation(
     listState: androidx.compose.foundation.lazy.LazyListState,
     panelOpen: Boolean?,
     onTogglePanel: () -> Unit,
+    onOpenRequests: () -> Unit = {},
     modifier: Modifier,
 ) {
     Column(modifier.fillMaxHeight().testTag("chat.messages.pane")) {
-        Header(state, onSync = onSync, onRefresh = onRefresh, panelOpen = panelOpen, onTogglePanel = onTogglePanel)
+        Header(
+            state,
+            onSync = onSync,
+            onRefresh = onRefresh,
+            panelOpen = panelOpen,
+            onTogglePanel = onTogglePanel,
+            onOpenRequests = onOpenRequests,
+        )
         Box(Modifier.fillMaxWidth().height(RULE_WIDTH).background(DesignTokens.Colors.rule(CHAT_AREA)))
         state.notice?.let {
             Banner(it, DesignTokens.Colors.ink(CHAT_AREA), tag = "chat.notice", onDismiss = onDismissNotice)
@@ -625,6 +728,7 @@ private fun Header(
     // so no toggle is drawn there at all.
     panelOpen: Boolean? = null,
     onTogglePanel: () -> Unit = {},
+    onOpenRequests: () -> Unit = {},
 ) {
     val ink = DesignTokens.Colors.ink(CHAT_AREA)
     Row(
@@ -663,6 +767,19 @@ private fun Header(
         // 동기화·스킬 새로고침 두 아이콘 버튼을 간격으로 묶는다
         // (docs/design-system/components.md ScreenHeader action 슬롯).
         Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)) {
+            // Always pressable, unlike the two beside it: what it opens is a
+            // read that answers which of this person's requests are running,
+            // and "none, the session is not awake" is one of its answers. A
+            // button disabled while a reply is in progress would be dark
+            // exactly when somebody wants to stop that reply.
+            HeaderIconButton(
+                enabled = true,
+                isLoading = false,
+                icon = Icons.Outlined.StopCircle,
+                description = "진행 중인 요청 그만두기",
+                tag = "chat.stop.button",
+                onClick = onOpenRequests,
+            )
             HeaderIconButton(
                 enabled = state.canSync,
                 isLoading = state.isSyncing,

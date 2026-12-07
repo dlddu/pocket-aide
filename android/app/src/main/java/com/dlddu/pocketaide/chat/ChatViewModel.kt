@@ -189,9 +189,53 @@ data class ChatTaskRequestUiState(
     val error: ChatTaskRequestError? = null,
 )
 
+/**
+ * The picker of in-flight requests, as a person opened it (AC12).
+ *
+ * [open] is separate from [list] being null because the three are three
+ * different screens: not open, open and reading, open with an answer. Folding
+ * them together would draw an empty list while the read is still out, which
+ * says "nothing of yours is running" before anybody asked.
+ */
+data class ChatRequestsUiState(
+    val open: Boolean = false,
+    val list: ChatRequestList? = null,
+    val error: ChatRequestsError? = null,
+) {
+    val isLoading: Boolean get() = open && list == null && error == null
+}
+
+/**
+ * One intent being conveyed, and what became of it.
+ *
+ * [outcome] holds a refusal too — a refusal is an answer about the request, with
+ * its own state and the platform's reason, and [error] is only for an intent
+ * that could not be answered at all.
+ */
+data class ChatStopUiState(
+    val messageId: Long = 0,
+    val isSending: Boolean = false,
+    val outcome: ChatStopOutcome? = null,
+    val error: ChatStopError? = null,
+) {
+    /** Whether this request is the one being named right now. */
+    fun naming(messageId: Long): Boolean = this.messageId == messageId && messageId != 0L
+}
+
 class ChatViewModel(private val api: ApiClient) : ViewModel() {
     private val _state = MutableStateFlow(ChatUiState())
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
+
+    private val _requests = MutableStateFlow(ChatRequestsUiState())
+    val requests: StateFlow<ChatRequestsUiState> = _requests.asStateFlow()
+
+    private val _stop = MutableStateFlow(ChatStopUiState())
+    val stop: StateFlow<ChatStopUiState> = _stop.asStateFlow()
+
+    // requestsReadSeq orders the picker's reads the way the other read
+    // sequences order theirs: closing and reopening moves it, so an answer for
+    // a picker nobody has open lands nowhere.
+    private var requestsReadSeq = 0L
 
     private val _tasks = MutableStateFlow(ChatTasksUiState())
     val tasks: StateFlow<ChatTasksUiState> = _tasks.asStateFlow()
@@ -330,6 +374,96 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
         } catch (e: Exception) {
             if (_monitorLog.value.receipt != receipt) return
             _monitorLog.update { it.copy(log = null, error = ChatMonitorLogError.from(e)) }
+        }
+    }
+
+    /**
+     * Opens the picker and reads it once.
+     *
+     * Once, not on a timer: the read costs one platform read per candidate, and
+     * the screen that shows it has no reason to refresh while nobody is looking.
+     * Reopening reads again, which is the refresh.
+     */
+    fun openRequests() {
+        beginRequests()
+        viewModelScope.launch { loadRequests() }
+    }
+
+    /** Opens the picker without reading it, so the sheet appears at once. */
+    internal fun beginRequests() {
+        _requests.value = ChatRequestsUiState(open = true)
+        _stop.value = ChatStopUiState()
+    }
+
+    fun closeRequests() {
+        requestsReadSeq++
+        _requests.value = ChatRequestsUiState()
+        _stop.value = ChatStopUiState()
+    }
+
+    /** Reads the picker again, for its retry and for after one intent. */
+    fun retryRequests() {
+        if (!_requests.value.open) return
+        _requests.update { it.copy(list = null, error = null) }
+        viewModelScope.launch { loadRequests() }
+    }
+
+    internal suspend fun loadRequests() {
+        val mine = ++requestsReadSeq
+        try {
+            val list = api.chatRequests()
+            if (mine != requestsReadSeq) return
+            _requests.update { it.copy(list = list, error = null) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (mine != requestsReadSeq) return
+            // The list is dropped on a failure, unlike the monitor's: this one
+            // is the set a person is about to act on, and a stale row offered as
+            // stoppable would name a request that has since ended.
+            _requests.update { it.copy(list = null, error = ChatRequestsError.from(e)) }
+        }
+    }
+
+    /**
+     * Conveys one intent to the single request [messageId] names.
+     *
+     * [intentId] is the app's idempotency key, so a retry after an answer that
+     * never arrived is the same intent rather than a second one. A refusal lands
+     * in [stop].outcome with the request's own state — it is an answer, and it
+     * is **not** queued for whatever runs next.
+     *
+     * The picker is read again afterwards either way: the request that was
+     * named has moved, and a row still drawn as running would offer to stop it
+     * twice.
+     */
+    fun stopRequest(messageId: Long, intentId: String, text: String, onDelivered: () -> Unit = {}) {
+        if (messageId <= 0 || _stop.value.isSending) return
+        viewModelScope.launch { if (conveyStop(messageId, intentId, text)) onDelivered() }
+    }
+
+    internal suspend fun conveyStop(messageId: Long, intentId: String, text: String): Boolean {
+        _stop.value = ChatStopUiState(messageId = messageId, isSending = true)
+        val delivered = performStop(messageId, intentId, text)
+        // Either way the request that was named has moved, and a row still
+        // drawn as running would offer to stop it twice.
+        if (_requests.value.open) loadRequests()
+        return delivered
+    }
+
+    private suspend fun performStop(messageId: Long, intentId: String, text: String): Boolean {
+        try {
+            val outcome = api.stopChatRequest(messageId, intentId, text)
+            _stop.update { it.copy(isSending = false, outcome = outcome, error = null) }
+            // Only a delivery is a sent message; a refusal leaves the words in
+            // the composer so the person can aim them somewhere real.
+            return outcome.delivery == ChatStopDelivery.DELIVERED ||
+                outcome.delivery == ChatStopDelivery.REPLAYED
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _stop.update { it.copy(isSending = false, outcome = null, error = ChatStopError.from(e)) }
+            return false
         }
     }
 
