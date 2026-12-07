@@ -67,6 +67,11 @@ type stopPlatform struct {
 	// readTurnless answers reads without a `turn` field at all, as a pod too old
 	// to resolve receipts on that path does.
 	readTurnless bool
+	// legacySteer mirrors a control plane from before the lane field existed:
+	// its decoder calls DisallowUnknownFields (api.go decodeRequestBody), so a
+	// body carrying `lane` is refused whole with ErrInvalidInput -> 400 and
+	// nothing reaches any lane. This is the rollback case.
+	legacySteer bool
 	// monitorRun is the monitor lane's run; monitorTurns are its turns, keyed by
 	// receipt. They are a second book on purpose: the whole point of the lane is
 	// that the two number their turns independently, so this fake must be able
@@ -206,6 +211,19 @@ func (p *stopPlatform) Do(_ context.Context, method, path string, body []byte) (
 		}
 		if p.steerStatus != 0 {
 			return p.steerStatus, []byte(`{"status":"rejected","reason":"forced"}`), nil
+		}
+		if p.legacySteer {
+			var fields map[string]json.RawMessage
+			_ = json.Unmarshal(body, &fields)
+			for name := range fields {
+				switch name {
+				case "text", "ticket", "seq":
+				default:
+					// The old decoder refuses the whole body rather than
+					// ignoring the field it does not know.
+					return http.StatusBadRequest, []byte(`{"error":"invalid input"}`), nil
+				}
+			}
 		}
 		var req struct {
 			Text   string `json:"text"`
@@ -1150,5 +1168,135 @@ func TestAStaleOrForeignMonitorKeyNamesNothing(t *testing.T) {
 	}
 	if got := platform.deliveries(); len(got) != 0 {
 		t.Fatalf("nothing should have reached a turn, got %+v", got)
+	}
+}
+
+// ROLLBACK REGRESSION. The app may ship before the platform, or the platform may
+// roll back to a build whose steer contract has no `lane`. The danger is a
+// monitor-targeted intent being delivered to the **parent** turn instead — and
+// that danger is real only because both lanes can hold the *same* receipt
+// string, so the parent's own book would resolve it.
+//
+// It cannot happen, and the reason is structural rather than lucky: the control
+// plane decodes the steer body with DisallowUnknownFields
+// (control-plane/internal/api/api.go decodeRequestBody), so a body carrying
+// `lane` is refused whole — 400, nothing sent to any lane.
+func TestOldPlatformRefusesALaneTargetRatherThanDeliveringItToTheParent(t *testing.T) {
+	_, engine, platform := newStopEngine(t)
+	defer holdStopReplies(t, platform)()
+	send(t, engine, 1, "내 요청 A")
+	// The identical receipt string in both books is the whole hazard: if the
+	// lane were dropped, the parent's book would resolve "r1-1" and take it.
+	platform.handOver("m7", "r1-1", 1, "task-b", "running")
+	list, err := engine.Requests(context.Background(), 1)
+	if err != nil {
+		t.Fatalf("requests: %v", err)
+	}
+	var keyB string
+	for _, r := range list.Requests {
+		if r.Lane == chat.RequestLaneMonitor {
+			keyB = r.Key
+		}
+	}
+	if keyB == "" {
+		t.Fatal("the handed-over request should be pickable")
+	}
+
+	platform.mu.Lock()
+	platform.legacySteer = true
+	platform.mu.Unlock()
+
+	_, err = engine.StopRequest(context.Background(), 1, keyB, "intent-b", "B만 그만")
+	if err == nil {
+		t.Fatal("an old platform must not answer a lane target as a delivery")
+	}
+	// The one thing that must be true: nothing reached a turn, in either lane.
+	if got := platform.deliveries(); len(got) != 0 {
+		t.Fatalf("an old platform must deliver nothing, got %+v", got)
+	}
+	// And the parent's own running turn is untouched.
+	after, err := engine.Requests(context.Background(), 1)
+	if err != nil {
+		t.Fatalf("requests: %v", err)
+	}
+	for _, r := range after.Requests {
+		if r.Lane == chat.RequestLaneParent && r.State != chat.RequestRunning {
+			t.Fatalf("the parent's turn must be untouched, got %+v", r)
+		}
+	}
+	// A parent intent still works against the old platform: its body carries no
+	// lane, so the old decoder accepts it unchanged.
+	parentKey := ""
+	for _, r := range after.Requests {
+		if r.Lane == chat.RequestLaneParent && r.Stoppable {
+			parentKey = r.Key
+		}
+	}
+	if parentKey == "" {
+		t.Fatal("the parent request should still be stoppable")
+	}
+	out, err := engine.StopRequest(context.Background(), 1, parentKey, "intent-a", "A만 그만")
+	if err != nil {
+		t.Fatalf("a parent intent must still work on an old platform: %v", err)
+	}
+	if out.Delivery != chat.StopDelivered {
+		t.Fatalf("want the parent delivery to survive the rollback, got %+v", out)
+	}
+}
+
+// NAMED-TARGET REGRESSION. A monitor target must never degrade into the
+// untargeted steer (which reaches whichever parent turn is up) nor into a
+// seq-only message. Every targeted body for a monitor row carries both the
+// receipt and the lane, and seq never travels without a ticket.
+func TestAMonitorTargetIsNeverSentUntargetedOrWithoutItsLane(t *testing.T) {
+	_, engine, platform := newStopEngine(t)
+	defer holdStopReplies(t, platform)()
+	send(t, engine, 1, "내 요청 A")
+	platform.handOver("m7", "m7-9", 9, "task-b", "running")
+	list, err := engine.Requests(context.Background(), 1)
+	if err != nil {
+		t.Fatalf("requests: %v", err)
+	}
+	var keyB string
+	for _, r := range list.Requests {
+		if r.Lane == chat.RequestLaneMonitor {
+			keyB = r.Key
+		}
+	}
+	if _, err := engine.StopRequest(context.Background(), 1, keyB, "intent-b", "B만 그만"); err != nil {
+		t.Fatalf("stop B: %v", err)
+	}
+
+	var sawMonitor bool
+	for _, raw := range platform.bodies() {
+		var decoded map[string]any
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			t.Fatalf("steer body is not json: %s", raw)
+		}
+		lane, named := decoded["lane"]
+		if !named {
+			continue // the parent's own body, which carries no lane by design
+		}
+		sawMonitor = true
+		if lane != chat.RequestLaneMonitor {
+			t.Fatalf("the only lane this app names is the monitor, got %v", lane)
+		}
+		if decoded["ticket"] == nil || decoded["ticket"] == "" {
+			t.Fatalf("a lane target must carry its receipt, got %s", raw)
+		}
+		if _, hasSeq := decoded["seq"]; hasSeq && decoded["ticket"] == nil {
+			t.Fatalf("seq must never travel without a ticket, got %s", raw)
+		}
+	}
+	if !sawMonitor {
+		t.Fatal("the monitor intent should have produced a lane-named body")
+	}
+	// It landed in the monitor's book only.
+	got := platform.deliveries()
+	if len(got) != 1 || got[0].ticket != "m7-9" {
+		t.Fatalf("want exactly the monitor's receipt once, got %+v", got)
+	}
+	if lanes := platform.lanesSteered(); len(lanes) != 1 || lanes[0] != chat.RequestLaneMonitor {
+		t.Fatalf("want one monitor-named delivery, got %q", lanes)
 	}
 }

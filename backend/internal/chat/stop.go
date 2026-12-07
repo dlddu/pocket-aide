@@ -451,6 +451,14 @@ func (e *Engine) StopRequest(
 		return out, err
 	}
 	out.Key, out.Lane, out.MessageID = key, target.lane, target.messageID
+	if target.ticket == "" {
+		// Belt and braces for the one fallback that would be silently wrong: an
+		// untargeted steer reaches whichever turn is up in the **parent** lane,
+		// so a lane target with no receipt must refuse rather than send. The
+		// resolver already only answers a monitor target with a receipt; this
+		// makes it impossible rather than merely true today.
+		return out, ErrRequestUnidentified
+	}
 	// The lane travels with the receipt because the receipt belongs to a lane:
 	// both number their own turns, so a receipt sent without its lane could
 	// reach the other conversation's request (platform AC-J9 2026-12-07).
