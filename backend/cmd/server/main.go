@@ -223,6 +223,13 @@ func main() {
 		// something the panel pulls while it is on screen.
 		p.Get("/api/chat/monitor", handlers.GetChatMonitor(chatEngine))
 		p.Get("/api/chat/monitor/turns/{receipt}", handlers.GetChatMonitorTurn(chatEngine))
+		// Which of this person's own recent requests the session is running, and
+		// an intent to wind down the one of them they name (AC12). The intent is
+		// its own route rather than a send: a send goes on the queue when the
+		// turn will not take it, which for "stop this one" would deliver an
+		// instruction to stop to whatever runs next.
+		p.Get("/api/chat/requests", handlers.GetChatRequests(chatEngine))
+		p.Post("/api/chat/requests/{messageID}/stop", handlers.PostChatStopRequest(chatEngine))
 		p.Post("/api/chat/refresh-plugins", handlers.RefreshChatPlugins(chatEngine))
 		p.Post("/api/chat/diagnostics", handlers.PostChatDiagnostics(chatDiagnostics))
 		p.Delete("/api/chat/diagnostics", handlers.DeleteChatDiagnostics(chatDiagnostics))
