@@ -51,6 +51,18 @@ import (
 // thing it meant to stop is not a saved message — it is a new instruction
 // nobody gave.
 
+// The two conversations of this session a request can belong to (platform
+// AC-N11). They are the picker's two kinds of row and the value the delivery
+// carries, and they are the platform's own words so nothing has to translate.
+const (
+	// RequestLaneParent is a request this conversation sent itself.
+	RequestLaneParent = "parent"
+	// RequestLaneMonitor is a request already handed to the separate monitor,
+	// which runs it in its own lane — concurrently with the parent's own turn,
+	// because the parent does not wait after handing over.
+	RequestLaneMonitor = "monitor"
+)
+
 const (
 	// StopIntentTextMax bounds the words one intent carries. The same bound a
 	// task request keeps: this is a sentence a person types about one request.
@@ -154,11 +166,25 @@ var (
 // what a turn answered belongs to the history, and a second copy could
 // disagree with it.
 type InFlightRequest struct {
-	// MessageID is this request's id in the conversation, and the name the app
-	// uses to pick it. The platform receipt behind it is not in this answer —
-	// it names a run of a conversation inside the session's pod, which is
-	// nothing the app can use or should hold.
-	MessageID int64  `json:"message_id"`
+	// Key is the name the app picks this request by, and it is stable across
+	// lanes: a parent row is `<message id>` and a handed-over turn is
+	// `monitor:<digest>`. Two lanes number their turns independently, so the
+	// same seq — and even the same receipt string — can occur in both; a key
+	// that was only the number would let a pick land in the other lane.
+	//
+	// The digest is of the monitor's run and receipt, so it is stable while
+	// that run lives and stops matching when the monitor restarts. That is the
+	// wanted behaviour: a key from a previous generation resolves to nothing
+	// rather than to whatever turn now holds that number.
+	Key string `json:"key"`
+	// Lane is which conversation of this session runs it — one of the two
+	// constants above. The screen needs it to say "my request" from "handed
+	// over", and the delivery needs it because a receipt belongs to a lane.
+	Lane string `json:"lane"`
+	// MessageID is this request's row in the conversation, for a parent
+	// request. Zero for a handed-over one: the monitor's turn is not a message
+	// of this conversation, and claiming a row for it would invent one.
+	MessageID int64  `json:"message_id,omitempty"`
 	Content   string `json:"content"`
 	CreatedAt int64  `json:"created_at"`
 	// State is one of the constants above.
@@ -170,6 +196,11 @@ type InFlightRequest struct {
 	// EndStatus is the turn's own end status once it is done — ok, error,
 	// timeout or canceled. The only field here that reports an ending.
 	EndStatus string `json:"end_status,omitempty"`
+	// TaskID is the work record a handed-over request belongs to, which is what
+	// names it on screen: the monitor's turn is not a message of this
+	// conversation, so there are no words of the person's to show. Empty for a
+	// parent request, whose own Content is the words.
+	TaskID string `json:"task_id,omitempty"`
 	// Stoppable says an intent can be delivered to this request right now. It
 	// is derived here, once, so every surface agrees: a screen that re-derived
 	// it from State could miss a word the platform adds later and offer to
@@ -186,6 +217,15 @@ type RequestList struct {
 	Requests []InFlightRequest `json:"requests"`
 	Running  int               `json:"running"`
 	Queued   int               `json:"queued"`
+	// HandedOver is how many of the rows are the monitor's. It is counted
+	// rather than left to the reader because "nothing of mine is running" and
+	// "nothing is handed over" are different facts, and a merged list makes
+	// them easy to confuse.
+	HandedOver int `json:"handed_over"`
+	// MonitorObserved says the monitor answered about itself. False with
+	// handed-over rows absent is **not** "nothing is handed over": it is "the
+	// monitor did not say", which must never be drawn as idle.
+	MonitorObserved bool `json:"monitor_observed"`
 	// Examined is how many of the conversation's recent requests were asked
 	// about, and Bound the cap that number was taken under. Truncated says
 	// there were older requests this answer does not cover — said rather than
@@ -201,8 +241,13 @@ type RequestList struct {
 // running turn was handed the words, and `Ended` is only ever true because the
 // target's own state says the turn is over.
 type StopOutcome struct {
-	// MessageID is the request this intent named.
-	MessageID int64 `json:"message_id"`
+	// Key is the request this intent named, in the app's own vocabulary.
+	Key string `json:"key"`
+	// Lane is which conversation of this session held it.
+	Lane string `json:"lane,omitempty"`
+	// MessageID is the row it was, for a parent request. Zero for a
+	// handed-over one, which is not a message of this conversation.
+	MessageID int64 `json:"message_id,omitempty"`
 	// Delivery is StopDelivered, StopReplayed or StopRefused.
 	Delivery string `json:"delivery"`
 	// Reason is the platform's own words for a refusal, relayed unchanged.
@@ -328,7 +373,23 @@ func (e *Engine) Requests(ctx context.Context, userID int64) (RequestList, error
 			// the only one there is.
 			item.Seq = seq
 		}
+		item.Key, item.Lane = parentRequestKey(row.ID), RequestLaneParent
 		out.Requests = append(out.Requests, item)
+	}
+	// The requests that actually run beside the parent's one turn: the ones
+	// already handed to the monitor. Read from the view the panel already
+	// reads, so the merge costs no extra platform call.
+	handed, observed, hErr := e.monitorInFlight(ctx, conv.platformSessionID)
+	out.MonitorObserved = observed
+	if hErr != nil && !errors.Is(hErr, ErrTasksUnsupported) && !errors.Is(hErr, ErrTasksUnavailable) {
+		// A monitor this read could not ask about leaves the parent's rows
+		// standing and says the monitor was not observed — never an empty
+		// handed-over list, which would read as "nothing is handed over".
+		e.logger.Warn("chat: read the handed-over requests", "user", userID, "err", hErr)
+	}
+	out.Requests = append(out.Requests, handed...)
+	out.HandedOver = len(handed)
+	for _, item := range out.Requests {
 		switch item.State {
 		case RequestRunning:
 			out.Running++
@@ -353,7 +414,7 @@ func (e *Engine) Requests(ctx context.Context, userID int64) (RequestList, error
 // putting them behind the running one would deliver an instruction to stop to
 // whatever runs next.
 func (e *Engine) StopRequest(
-	ctx context.Context, userID, messageID int64, intentID, text string,
+	ctx context.Context, userID int64, key, intentID, text string,
 ) (StopOutcome, error) {
 	var out StopOutcome
 	words := strings.TrimSpace(text)
@@ -363,11 +424,8 @@ func (e *Engine) StopRequest(
 	if !workRecordID.MatchString(intentID) {
 		return out, fmt.Errorf("%w: intent id must be 1..128 letters, digits, _ or -", ErrStopInvalid)
 	}
-	if messageID <= 0 {
-		return out, fmt.Errorf("%w: a request is named by its message id", ErrStopInvalid)
-	}
-	key := stopKey{userID: userID, id: intentID}
-	if prior, used, same := e.recallStop(key, words); used {
+	intentKey := stopKey{userID: userID, id: intentID}
+	if prior, used, same := e.recallStop(intentKey, words); used {
 		if !same {
 			return out, ErrStopConflict
 		}
@@ -388,16 +446,16 @@ func (e *Engine) StopRequest(
 	if conv.platformSessionID == "" {
 		return out, ErrNoConversation
 	}
-	row, err := e.store.Request(ctx, userID, conv.ID, messageID)
+	target, err := e.resolveStopTarget(ctx, userID, conv, key)
 	if err != nil {
 		return out, err
 	}
-	ticket, seq, ok := row.Receipt()
-	if row.Role != RoleUser || !ok {
-		return out, ErrRequestUnidentified
-	}
-	out.MessageID = row.ID
-	answer, status, err := e.steerPlatform(ctx, conv.platformSessionID, words, ticket, seq)
+	out.Key, out.Lane, out.MessageID = key, target.lane, target.messageID
+	// The lane travels with the receipt because the receipt belongs to a lane:
+	// both number their own turns, so a receipt sent without its lane could
+	// reach the other conversation's request (platform AC-J9 2026-12-07).
+	answer, status, err := e.steerPlatform(
+		ctx, conv.platformSessionID, words, target.ticket, target.seq, target.lane)
 	if err != nil {
 		return out, fmt.Errorf("convey the intent: %w", err)
 	}
@@ -423,16 +481,13 @@ func (e *Engine) StopRequest(
 		return out, platformError("steer", status, answer.raw)
 	}
 	if answer.Target != nil {
-		target := requestFrom(row, *answer.Target)
-		if target.Seq == 0 {
-			target.Seq = seq
-		}
-		out.Target = &target
+		echoed := requestFromTarget(target, *answer.Target)
+		out.Target = &echoed
 		// An ending is reported by the target and by nothing else. A delivered
 		// intent does not fill these in, which is what keeps "the turn was
 		// told" apart from "the turn stopped".
-		out.Ended = target.State == RequestDone
-		out.EndStatus = target.EndStatus
+		out.Ended = echoed.State == RequestDone
+		out.EndStatus = echoed.EndStatus
 	}
 	switch {
 	case answer.Status == steerApplied && answer.Replayed:
@@ -441,15 +496,21 @@ func (e *Engine) StopRequest(
 		out.Delivery = StopReplayed
 	case answer.Status == steerApplied:
 		out.Delivery = StopDelivered
-		// Delivered means it is part of that turn, so it reads as a message
-		// that went out — the same thing the ordinary mid-turn path does when
-		// the turn takes it. Stored without a receipt of its own: the turn's
+		// Delivered means it is part of that turn, so a parent intent reads as a
+		// message that went out — the same thing the ordinary mid-turn path does
+		// when the turn takes it. Stored without a receipt of its own: the turn's
 		// receipt belongs to the request that started it.
-		sent, aErr := e.store.AppendMessage(context.WithoutCancel(ctx), userID, conv.ID, RoleUser, words)
-		if aErr != nil {
-			e.logger.Error("chat: save a delivered stop intent", "user", userID, "err", aErr)
-		} else {
-			out.Message = &sent
+		//
+		// A handed-over request's turn is the **monitor's** conversation, not
+		// this one, so nothing is stored for it: a bubble in the person's chat
+		// would claim they said something there.
+		if target.lane == RequestLaneParent {
+			sent, aErr := e.store.AppendMessage(context.WithoutCancel(ctx), userID, conv.ID, RoleUser, words)
+			if aErr != nil {
+				e.logger.Error("chat: save a delivered stop intent", "user", userID, "err", aErr)
+			} else {
+				out.Message = &sent
+			}
 		}
 	default:
 		out.Delivery = StopRefused
@@ -465,7 +526,7 @@ func (e *Engine) StopRequest(
 		// asking again is one question, not two instructions. The answer the
 		// second ask gets is also the better one, because the request has
 		// meanwhile moved and the fresh refusal says where it is now.
-		e.rememberStop(key, stopRecord{text: words, outcome: out})
+		e.rememberStop(intentKey, stopRecord{text: words, outcome: out})
 	}
 	return out, nil
 }
@@ -519,11 +580,44 @@ func (e *Engine) readRequestState(
 // assumed.
 func requestFrom(row Message, target steerTarget) InFlightRequest {
 	out := InFlightRequest{
+		Key:       parentRequestKey(row.ID),
+		Lane:      RequestLaneParent,
 		MessageID: row.ID,
 		Content:   row.Content,
 		CreatedAt: row.CreatedAt,
 		Seq:       target.Seq,
 	}
+	return withTargetState(out, target)
+}
+
+// requestFromTarget is the same mapping for a target this server resolved by
+// key, so a handed-over request's echo is built from its own lane rather than
+// from a conversation row it does not have.
+func requestFromTarget(t stopTarget, target steerTarget) InFlightRequest {
+	out := InFlightRequest{
+		Key:       requestKeyOf(t),
+		Lane:      t.lane,
+		MessageID: t.messageID,
+		Content:   t.content,
+		TaskID:    t.taskID,
+		Seq:       target.Seq,
+	}
+	if out.Seq == 0 {
+		out.Seq = t.seq
+	}
+	return withTargetState(out, target)
+}
+
+func requestKeyOf(t stopTarget) string {
+	if t.lane == RequestLaneParent {
+		return parentRequestKey(t.messageID)
+	}
+	return ""
+}
+
+// withTargetState is the one place a platform receipt state becomes one of this
+// package's.
+func withTargetState(out InFlightRequest, target steerTarget) InFlightRequest {
 	switch target.State {
 	case platformTicketRunning:
 		out.State, out.Stoppable = RequestRunning, true

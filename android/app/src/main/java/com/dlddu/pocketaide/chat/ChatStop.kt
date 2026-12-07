@@ -2,6 +2,7 @@ package com.dlddu.pocketaide.chat
 
 import com.dlddu.pocketaide.api.ApiClient
 import com.dlddu.pocketaide.api.ApiException
+import java.net.URLEncoder
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -26,9 +27,30 @@ import kotlinx.serialization.json.Json
 //    conversation inside the session's pod — is not in any answer the app reads;
 //  - it does not read "delivered" as "stopped". Those are two fields on purpose.
 
-/** One request of this conversation and where the session says it stands. */
+/** The two conversations of this session a request can belong to (platform AC-N11). */
+object ChatRequestLane {
+    /** A request this chat sent itself. The parent runs one turn at a time. */
+    const val PARENT = "parent"
+
+    /** A request already handed to the separate monitor, which runs it in its
+     * own lane — concurrently with the parent's turn. */
+    const val MONITOR = "monitor"
+}
+
 @Serializable
 data class ChatInFlightRequest(
+    /**
+     * The name this request is picked by, stable across lanes. A parent row is
+     * its message id; a handed-over turn is `monitor:<digest>`. Both lanes
+     * number their turns independently, so a key that was only the number
+     * could land in the other lane.
+     */
+    val key: String = "",
+    /** Which conversation runs it — one of [ChatRequestLane]. */
+    val lane: String = ChatRequestLane.PARENT,
+    /** The work record a handed-over request belongs to. A handed-over turn is
+     * not a message of this chat, so this is what names it on screen. */
+    @SerialName("task_id") val taskId: String = "",
     @SerialName("message_id") val messageId: Long = 0,
     val content: String = "",
     @SerialName("created_at") val createdAt: Long = 0,
@@ -61,6 +83,14 @@ data class ChatRequestList(
     val examined: Int = 0,
     val bound: Int = 0,
     val truncated: Boolean = false,
+    /** How many rows are the monitor's. Counted rather than derived, because a
+     * merged list makes "nothing of mine is running" and "nothing is handed
+     * over" easy to confuse. */
+    @SerialName("handed_over") val handedOver: Int = 0,
+    /** Whether the monitor answered about itself. False with no handed-over
+     * rows is **not** "nothing is handed over" — it is "the monitor did not
+     * say", which must never be drawn as idle. */
+    @SerialName("monitor_observed") val monitorObserved: Boolean = false,
 )
 
 /**
@@ -73,6 +103,10 @@ data class ChatRequestList(
  */
 @Serializable
 data class ChatStopOutcome(
+    /** The request this intent named, in the app's own vocabulary. */
+    val key: String = "",
+    /** Which conversation held it. */
+    val lane: String = "",
     @SerialName("message_id") val messageId: Long = 0,
     val delivery: String = "",
     // The platform's own words for a refusal, relayed unchanged.
@@ -105,11 +139,21 @@ object ChatStopDelivery {
 }
 
 /**
- * What one request's row says about where it stands.
- *
- * Every case is its own sentence, and in each the reassuring reading is the
- * wrong one: a request whose run never came back has **not** been dealt with,
- * and a receipt the run has dropped is not a request that finished.
+ * What a row is called. A parent row is the person's own words; a handed-over
+ * one has none in this conversation, so it is named by its work record — making
+ * one up would put words in their mouth.
+ */
+fun chatRequestLabel(request: ChatInFlightRequest): String = when {
+    request.lane == ChatRequestLane.MONITOR && request.taskId.isNotBlank() ->
+        "인계된 요청 · 작업 ${request.taskId}"
+    request.lane == ChatRequestLane.MONITOR -> "인계된 요청"
+    request.content.isNotBlank() -> request.content
+    else -> "내가 보낸 요청"
+}
+
+/**
+ * What one request's row says about where it stands. Every case is its own
+ * sentence, and in each the reassuring reading is the wrong one.
  */
 fun chatRequestStateText(request: ChatInFlightRequest): String = when (request.state) {
     ChatRequestState.RUNNING -> "지금 하고 있어요"
@@ -134,9 +178,15 @@ fun chatRequestStateText(request: ChatInFlightRequest): String = when (request.s
  * theirs is running when older requests were never asked about.
  */
 fun chatRequestsNote(list: ChatRequestList): String = when {
+    // The monitor not answering is its own sentence. An empty list drawn for it
+    // would say nothing is handed over, which nobody checked.
+    list.requests.isEmpty() && !list.monitorObserved ->
+        "지금 내가 보낸 요청은 없고, 인계된 요청은 모니터가 알려 주지 않았어요 — 없다는 뜻은 아니에요."
     list.requests.isEmpty() -> "지금 진행 중이거나 접수된 요청이 없어요."
     list.truncated -> "최근 ${list.examined}건만 확인했어요 — 그보다 오래된 요청은 이 목록에 없어요."
-    else -> "최근 ${list.examined}건을 확인했어요 · 진행 중 ${list.running}건 · 대기 ${list.queued}건"
+    else ->
+        "최근 ${list.examined}건을 확인했어요 · 진행 중 ${list.running}건 · 대기 ${list.queued}건" +
+            " · 인계된 요청 ${list.handedOver}건"
 }
 
 /**
@@ -246,17 +296,18 @@ suspend fun ApiClient.chatRequests(): ChatRequestList =
     get("/api/chat/requests", ChatRequestList.serializer())
 
 /**
- * Conveys one intent to the single request [messageId] names.
+ * Conveys one intent to the single request [key] names, in whichever of this
+ * session's two conversations holds it.
  *
  * [intentId] is the idempotency key: the same id with the same words is answered
  * from the first delivery rather than reaching the turn twice. A refusal is
  * returned as an outcome, not thrown — the words did not reach a turn, and the
  * screen has to say which request they were for and where it stands.
  */
-suspend fun ApiClient.stopChatRequest(messageId: Long, intentId: String, text: String): ChatStopOutcome =
+suspend fun ApiClient.stopChatRequest(key: String, intentId: String, text: String): ChatStopOutcome =
     try {
         post(
-            "/api/chat/requests/$messageId/stop",
+            "/api/chat/requests/" + URLEncoder.encode(key, "UTF-8") + "/stop",
             ChatStopPayload(id = intentId, text = text),
             ChatStopPayload.serializer(),
             ChatStopOutcome.serializer(),

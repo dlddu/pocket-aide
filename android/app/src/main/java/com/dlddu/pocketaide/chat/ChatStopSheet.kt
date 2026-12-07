@@ -66,8 +66,8 @@ private const val DRAFT_MAX_LINES = 4
 fun ChatStopSheet(
     state: ChatRequestsUiState,
     stop: ChatStopUiState,
-    pickedMessageId: Long,
-    onPick: (Long) -> Unit,
+    pickedKey: String,
+    onPick: (String) -> Unit,
     draft: String,
     onDraftChange: (String) -> Unit,
     onSend: () -> Unit,
@@ -124,16 +124,16 @@ fun ChatStopSheet(
                     list.requests.forEachIndexed { index, request ->
                         RequestRow(
                             request = request,
-                            picked = request.messageId == pickedMessageId,
+                            picked = request.key == pickedKey,
                             index = index,
-                            onPick = { onPick(request.messageId) },
+                            onPick = { onPick(request.key) },
                         )
                     }
                     // The words are asked for only once a request is named, and
                     // only when that request can actually be told: a composer
                     // under a finished row would collect a sentence with
                     // nowhere to go.
-                    val picked = list.requests.firstOrNull { it.messageId == pickedMessageId }
+                    val picked = list.requests.firstOrNull { it.key == pickedKey }
                     if (picked != null && picked.stoppable) {
                         val fieldShape = RoundedCornerShape(DesignTokens.Radius.cardLarge)
                         Box(
@@ -231,7 +231,7 @@ private fun RequestRow(
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
     ) {
         Text(
-            request.content,
+            chatRequestLabel(request),
             style = DesignTokens.Typography.style(
                 DesignTokens.Typography.body,
                 if (picked) FontWeight.Bold else FontWeight.Normal,
