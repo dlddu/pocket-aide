@@ -50,6 +50,17 @@ data class ChatTask(
     // null from a backend that does not send it yet — the pane then falls back
     // to what it showed before rather than losing the question.
     @SerialName("choice_turn") val choiceTurn: ChatTaskChoiceTurn? = null,
+    @SerialName("monitor_observation") val observation: TaskObservation? = null,
+)
+
+@Serializable
+data class TaskObservation(
+    @SerialName("turn_id") val turnId: Long = 0,
+    @SerialName("requested_at") val requestedAt: String? = null,
+    @SerialName("observed_at") val observedAt: String,
+    val owner: String,
+    val evidence: String,
+    val next: String,
 )
 
 /**
