@@ -217,10 +217,7 @@ data class ChatStopUiState(
     val isSending: Boolean = false,
     val outcome: ChatStopOutcome? = null,
     val error: ChatStopError? = null,
-) {
-    /** Whether this request is the one being named right now. */
-    fun naming(messageId: Long): Boolean = this.messageId == messageId && messageId != 0L
-}
+)
 
 class ChatViewModel(private val api: ApiClient) : ViewModel() {
     private val _state = MutableStateFlow(ChatUiState())

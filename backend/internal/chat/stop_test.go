@@ -671,6 +671,39 @@ func TestStopRequestIsIdempotentPerIntentID(t *testing.T) {
 	}
 }
 
+// A refusal is **not** remembered, so retrying it asks again and gets a refusal
+// — never `replayed`, which the apps read as "the turn was told".
+func TestRetryingARefusedIntentIsStillARefusal(t *testing.T) {
+	_, engine, platform := newStopEngine(t)
+	msg := sendAndSettle(t, engine, 1, "이미 끝난 요청")
+
+	first, err := engine.StopRequest(context.Background(), 1, msg.ID, "intent-1", "그만")
+	if err != nil {
+		t.Fatalf("first stop: %v", err)
+	}
+	if first.Delivery != chat.StopRefused {
+		t.Fatalf("want a refusal, got %+v", first)
+	}
+	again, err := engine.StopRequest(context.Background(), 1, msg.ID, "intent-1", "그만")
+	if err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if again.Delivery != chat.StopRefused {
+		t.Fatalf("a retry of a refusal is a refusal, got %+v", again)
+	}
+	if again.Target == nil || again.Target.State != chat.RequestDone {
+		t.Fatalf("the retry's answer should still say where that request is, got %+v", again.Target)
+	}
+	if len(platform.deliveries()) != 0 {
+		t.Fatalf("nothing reached a turn either time, got %+v", platform.deliveries())
+	}
+	// And the id is not spent: nothing was recorded under it, so the same id
+	// with other words is one question rather than a clash.
+	if _, err := engine.StopRequest(context.Background(), 1, msg.ID, "intent-1", "다른 말"); err != nil {
+		t.Fatalf("a used-but-never-delivered id should not conflict, got %v", err)
+	}
+}
+
 // The ordinary mid-turn path is byte-for-byte what it always was: an untargeted
 // steer names no receipt, so an existing send cannot start refusing because this
 // feature exists.

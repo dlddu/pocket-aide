@@ -371,9 +371,11 @@ func (e *Engine) StopRequest(
 		if !same {
 			return out, ErrStopConflict
 		}
-		// The answer the first attempt reached, without a second hop. The
+		// The delivery the first attempt reached, without a second hop. The
 		// platform would also replay it; this is the same bargain one step
-		// earlier.
+		// earlier. Only a delivery is ever in this table (below), so a replay
+		// can never be a refusal reported as one — which would be the one lie
+		// this whole path exists to avoid.
 		replay := prior
 		replay.Delivery = StopReplayed
 		replay.Message = nil
@@ -453,7 +455,18 @@ func (e *Engine) StopRequest(
 		out.Delivery = StopRefused
 		out.Reason = strings.TrimSpace(answer.Reason)
 	}
-	e.rememberStop(key, stopRecord{text: words, outcome: out})
+	if out.Delivery != StopRefused {
+		// Only a delivery is remembered, and that matters twice over.
+		//
+		// A remembered refusal would come back as `replayed` on the retry, which
+		// reads as "the turn was told" — the exact confusion between a delivery
+		// and an ending that the two fields above exist to prevent. And there is
+		// nothing to be idempotent about: the words never reached a turn, so
+		// asking again is one question, not two instructions. The answer the
+		// second ask gets is also the better one, because the request has
+		// meanwhile moved and the fresh refusal says where it is now.
+		e.rememberStop(key, stopRecord{text: words, outcome: out})
+	}
 	return out, nil
 }
 
