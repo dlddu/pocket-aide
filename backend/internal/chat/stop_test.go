@@ -815,3 +815,47 @@ func TestRequestsSayWhatTheBoundLeftOut(t *testing.T) {
 		t.Fatalf("a full page should examine exactly the bound, got %d of %d", list.Examined, list.Bound)
 	}
 }
+
+// The picker's target set is the parent chat's own requests, and the parent
+// runs one turn at a time (Engine.claim). So at most one row can be `running`,
+// and "pick between two concurrently running requests of mine" is **not**
+// something this path can offer today.
+//
+// This is pinned as a test rather than left to a reading of claim(), because
+// the AC's wording was once stronger than the code: an already-handed-over
+// request runs in the separate monitor lane, concurrently, and the platform's
+// steer contract carries no `lane` — so it can be read but not named. If that
+// contract gains a lane, this test is the one that should fail and be rewritten.
+func TestPickerOffersAtMostOneRunningRequestOfTheParentChat(t *testing.T) {
+	_, engine, platform := newStopEngine(t)
+	sendAndSettle(t, engine, 1, "먼저 보낸 요청")
+	defer holdStopReplies(t, platform)()
+	running := send(t, engine, 1, "지금 돌고 있는 요청")
+
+	// A second send cannot become a second running turn: the parent is busy, so
+	// it is steered into the running turn or queued behind it.
+	msg, queued, err := engine.Queue(context.Background(), 1, "뒤이어 보낸 말")
+	if err != nil {
+		t.Fatalf("follow-up send: %v", err)
+	}
+	if queued == nil && msg.ID == 0 {
+		t.Fatal("the follow-up went nowhere")
+	}
+
+	list, err := engine.Requests(context.Background(), 1)
+	if err != nil {
+		t.Fatalf("requests: %v", err)
+	}
+	if list.Running != 1 {
+		t.Fatalf("the parent runs one turn at a time, so want exactly 1 running, got %d", list.Running)
+	}
+	var stoppable []int64
+	for _, row := range list.Requests {
+		if row.Stoppable {
+			stoppable = append(stoppable, row.MessageID)
+		}
+	}
+	if len(stoppable) != 1 || stoppable[0] != running.ID {
+		t.Fatalf("exactly the one running request should be stoppable, got %v (running=%d)", stoppable, running.ID)
+	}
+}
