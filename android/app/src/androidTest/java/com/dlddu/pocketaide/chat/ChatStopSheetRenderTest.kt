@@ -114,8 +114,12 @@ class ChatStopSheetRenderTest {
             ),
         )
 
-        compose.onNodeWithTag("chat.stop.request.0.state").assertTextContains("끝났어요")
-        compose.onNodeWithTag("chat.stop.request.1.state")
+        // 줄 전체가 눌리는 자리라 그 줄의 semantics 가 자식들을 합친다 — 합친
+        // 트리에는 안쪽 태그가 없으므로 합치기 전 트리에서 찾는다(모니터 패널의
+        // 회차 상태 단언과 같은 이유).
+        compose.onNodeWithTag("chat.stop.request.0.state", useUnmergedTree = true)
+            .assertTextContains("끝났어요")
+        compose.onNodeWithTag("chat.stop.request.1.state", useUnmergedTree = true)
             .assertTextContains("끝났다는 뜻은 아니에요", substring = true)
     }
 

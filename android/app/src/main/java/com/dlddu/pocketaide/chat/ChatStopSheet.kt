@@ -35,7 +35,8 @@ import com.dlddu.pocketaide.designsystem.components.SheetPrimaryButton
 private val STOP_AREA = Area.AiChat
 private val SPINNER_SIZE = 18.dp
 private val SPINNER_STROKE = 2.dp
-private val ROW_RADIUS = 12.dp
+// 1dp 헤어라인은 이 탭의 다른 패널들과 같은 파일 지역 상수다(ChatTaskPanel 의
+// CHIP_BORDER). 모서리는 토큰을 쓴다 — 이 줄들은 사람이 골라 누르는 카드다.
 private val ROW_BORDER = 1.dp
 private const val MUTED_OPACITY = 0.55f
 private const val CONTENT_MAX_LINES = 3
@@ -215,7 +216,7 @@ private fun RequestRow(
     onPick: () -> Unit,
 ) {
     val ink = DesignTokens.Colors.ink(STOP_AREA)
-    val shape = RoundedCornerShape(ROW_RADIUS)
+    val shape = RoundedCornerShape(DesignTokens.Radius.card)
     Column(
         Modifier
             .fillMaxWidth()
