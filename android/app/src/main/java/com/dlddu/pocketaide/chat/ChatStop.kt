@@ -2,7 +2,6 @@ package com.dlddu.pocketaide.chat
 
 import com.dlddu.pocketaide.api.ApiClient
 import com.dlddu.pocketaide.api.ApiException
-import java.net.URLEncoder
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -307,7 +306,11 @@ suspend fun ApiClient.chatRequests(): ChatRequestList =
 suspend fun ApiClient.stopChatRequest(key: String, intentId: String, text: String): ChatStopOutcome =
     try {
         post(
-            "/api/chat/requests/" + URLEncoder.encode(key, "UTF-8") + "/stop",
+            // The key goes in as the server named it. It is one path segment and
+            // `:` is legal in one, so a monitor key needs no escaping — and
+            // escaping it here would be escaped a second time when the segment
+            // is built, arriving as `monitor%253A…`, which names nothing.
+            "/api/chat/requests/$key/stop",
             ChatStopPayload(id = intentId, text = text),
             ChatStopPayload.serializer(),
             ChatStopOutcome.serializer(),
