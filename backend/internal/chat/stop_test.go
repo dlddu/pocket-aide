@@ -233,14 +233,6 @@ func (p *stopPlatform) resolve(ticket string) map[string]any {
 	return out
 }
 
-func (p *stopPlatform) finish(ticket, endStatus string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if turn, ok := p.turns[ticket]; ok {
-		turn.state, turn.endStatus = "done", endStatus
-	}
-}
-
 func (p *stopPlatform) setState(ticket, state string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
