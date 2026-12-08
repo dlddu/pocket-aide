@@ -1,0 +1,76 @@
+{
+  "delivered": {
+    "message_id": 3,
+    "delivery": "delivered",
+    "target": {
+      "message_id": 3,
+      "content": "지금 돌고 있는 요청",
+      "created_at": 1796621553,
+      "state": "running",
+      "seq": 2,
+      "stoppable": true
+    },
+    "ended": false,
+    "message": {
+      "id": 5,
+      "role": "user",
+      "content": "이건 그만해 주세요",
+      "created_at": 1796621553,
+      "interrupted": false
+    }
+  },
+  "not_found": {
+    "code": "request_not_found",
+    "error": "that request is not in this conversation"
+  },
+  "refused": {
+    "message_id": 1,
+    "delivery": "refused",
+    "reason": "the receipt is not the running turn",
+    "target": {
+      "message_id": 1,
+      "content": "먼저 보낸 요청",
+      "created_at": 1796621553,
+      "state": "done",
+      "seq": 1,
+      "end_status": "ok",
+      "stoppable": false
+    },
+    "ended": true,
+    "end_status": "ok"
+  },
+  "requests": {
+    "requests": [
+      {
+        "message_id": 3,
+        "content": "지금 돌고 있는 요청",
+        "created_at": 1796621553,
+        "state": "running",
+        "seq": 2,
+        "stoppable": true
+      },
+      {
+        "message_id": 1,
+        "content": "먼저 보낸 요청",
+        "created_at": 1796621553,
+        "state": "done",
+        "seq": 1,
+        "end_status": "ok",
+        "stoppable": false
+      }
+    ],
+    "running": 1,
+    "queued": 0,
+    "examined": 2,
+    "bound": 6,
+    "truncated": false
+  },
+  "unavailable": {
+    "code": "stop_unavailable",
+    "error": "the chat session is not awake, so it is running nothing to stop"
+  },
+  "unidentified": {
+    "code": "request_unidentified",
+    "error": "this server has no receipt for that request, so it cannot be named"
+  }
+}

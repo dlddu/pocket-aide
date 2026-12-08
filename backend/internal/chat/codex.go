@@ -152,7 +152,14 @@ type Engine struct {
 	// a restart just means the next poll reads.
 	caughtUp     map[int64]time.Time
 	catchUpEvery time.Duration
-	running      sync.WaitGroup
+	// stops is what each stop intent id already did, so a retry of the same
+	// words answers from the first attempt instead of taking a second hop
+	// (stop.go). stopOrder keeps the table bounded oldest-first. In memory
+	// only: the durable guard is the platform's own replay of an identical
+	// intent for the same receipt.
+	stops     map[stopKey]stopRecord
+	stopOrder []stopKey
+	running   sync.WaitGroup
 }
 
 func NewEngine(store *Store, platform Platform, logger *slog.Logger) *Engine {
@@ -309,8 +316,13 @@ func (e *Engine) Send(ctx context.Context, userID int64, content string) (Messag
 		return Message{}, platformError("write", status, body)
 	}
 	// Stored only once the platform took it, so a failed send leaves no
-	// message without a reply; and stored even if the client went away.
-	msg, err := e.store.AppendMessage(context.WithoutCancel(ctx), userID, conv.ID, RoleUser, content)
+	// message without a reply; and stored even if the client went away. The
+	// receipt is stored with it, because the row is what a later intent names
+	// and a receipt kept only in memory would be gone after a restart while
+	// the turn it names is still running.
+	receipt := decodeWriteReceipt(body)
+	msg, err := e.store.AppendRequest(
+		context.WithoutCancel(ctx), userID, conv.ID, content, receipt.Ticket, receipt.Seq)
 	if err != nil {
 		e.logger.Error("chat: save sent message", "user", userID, "err", err)
 	}
@@ -376,27 +388,83 @@ func (e *Engine) finishTurn(ctx context.Context, userID, convID int64, sessionID
 // first, a platform that does not take mid-turn messages — leaves the
 // message for the caller to queue instead, so it is never lost.
 func (e *Engine) steer(ctx context.Context, sessionID, content string) (bool, error) {
-	body, _ := json.Marshal(map[string]string{"text": content})
-	status, raw, err := e.platform.Do(ctx, http.MethodPost, "/sessions/"+url.PathEscape(sessionID)+"/steer", body)
+	answer, status, err := e.steerPlatform(ctx, sessionID, content, "", 0)
 	if err != nil {
 		return false, err
 	}
 	switch status {
 	case http.StatusOK:
-		var out struct {
-			Status string `json:"status"`
-		}
-		if json.Unmarshal(raw, &out) == nil && out.Status == steerApplied {
-			return true, nil
-		}
-		return false, nil
+		return answer.Status == steerApplied, nil
 	case http.StatusConflict, http.StatusUnprocessableEntity, http.StatusNotFound, http.StatusMethodNotAllowed:
 		// 409 the turn would not take it; 422/404/405 the platform has no
 		// mid-turn path for this session at all. Both mean: queue it.
 		return false, nil
 	default:
-		return false, platformError("steer", status, raw)
+		return false, platformError("steer", status, answer.raw)
 	}
+}
+
+// steerAnswer is the platform's answer to one mid-turn message (AC-J9), and it
+// says two different things: Status is what became of the **delivery**, Target
+// is where the **request** it named stands. A turn that was given an intent to
+// stop has not thereby stopped, so nothing but the target's own state and end
+// status reports an ending.
+type steerAnswer struct {
+	Status   string       `json:"status"`
+	Reason   string       `json:"reason"`
+	Ticket   string       `json:"ticket"`
+	Replayed bool         `json:"replayed"`
+	Target   *steerTarget `json:"target"`
+
+	// raw is the body as it arrived, for the error paths that relay it.
+	raw []byte
+}
+
+// steerTarget is the receipt the platform resolved, in its own words. Keep the
+// state vocabulary in step with dlddu/session-platform
+// `data-plane/cmd/agent/turn_ticket.go`.
+type steerTarget struct {
+	Ticket    string `json:"ticket"`
+	Epoch     string `json:"epoch"`
+	Seq       int    `json:"seq"`
+	State     string `json:"state"`
+	EndStatus string `json:"endStatus"`
+}
+
+// steerPlatform is the one hop. ticket empty is AC-J9's original shape — the
+// message goes to whichever turn is running — and is byte-for-byte the body
+// this server has always sent, so the existing caller is unchanged. A ticket
+// makes the platform resolve that receipt before writing anything and refuse,
+// with the receipt's own state, rather than reaching another request's turn.
+func (e *Engine) steerPlatform(
+	ctx context.Context, sessionID, content, ticket string, seq int,
+) (steerAnswer, int, error) {
+	payload := map[string]any{"text": content}
+	if ticket != "" {
+		payload["ticket"] = ticket
+		// Only when the write told us one. A turn number this server never
+		// kept must not be invented: the platform holds a caller to a number
+		// it supplies, and a wrong one is a refusal rather than a guess.
+		if seq > 0 {
+			payload["seq"] = seq
+		}
+	}
+	body, _ := json.Marshal(payload)
+	status, raw, err := e.platform.Do(ctx, http.MethodPost, "/sessions/"+url.PathEscape(sessionID)+"/steer", body)
+	if err != nil {
+		return steerAnswer{}, status, err
+	}
+	answer := steerAnswer{raw: raw}
+	if status == http.StatusOK || status == http.StatusConflict {
+		// Both carry a body; a pod too old to answer in JSON gives a line,
+		// which leaves Status empty and is read as a rejection.
+		var decoded steerAnswer
+		if json.Unmarshal(raw, &decoded) == nil {
+			decoded.raw = raw
+			answer = decoded
+		}
+	}
+	return answer, status, nil
 }
 
 // Queue is what a send does while a reply is in progress. It tries three
@@ -592,7 +660,11 @@ func (e *Engine) drainQueued(ctx context.Context, userID, convID int64) {
 		return
 	}
 	e.forgetRetry(userID)
-	if _, saveErr := e.store.AppendMessage(ctx, userID, convID, RoleUser, queued.Content); saveErr != nil {
+	// A dequeued message is its own turn, so it gets its own receipt and can
+	// be named as its own request — the same as one sent straight away.
+	receipt := decodeWriteReceipt(body)
+	if _, saveErr := e.store.AppendRequest(
+		ctx, userID, convID, queued.Content, receipt.Ticket, receipt.Seq); saveErr != nil {
 		e.logger.Error("chat: save dequeued message", "user", userID, "err", saveErr)
 	}
 	e.finishTurn(ctx, userID, convID, sessionID, offset, 0)
@@ -826,6 +898,26 @@ func (e *Engine) read(ctx context.Context, sessionID string, offset int64) (stri
 func (e *Engine) write(ctx context.Context, sessionID, content string) (int, []byte, error) {
 	body, _ := json.Marshal(map[string]string{"payload": content})
 	return e.platform.Do(ctx, http.MethodPost, "/sessions/"+url.PathEscape(sessionID)+"/write", body)
+}
+
+// writeReceipt is the receipt a write answered with (session-platform AC-N11):
+// the name a later intent can use for *this* request. A platform that does not
+// answer one leaves it empty, and the request is then one this server cannot
+// name — which stop.go says rather than guesses.
+type writeReceipt struct {
+	Ticket string `json:"ticket"`
+	Seq    int    `json:"accepted_seq"`
+}
+
+func decodeWriteReceipt(raw []byte) writeReceipt {
+	var out writeReceipt
+	if json.Unmarshal(raw, &out) != nil {
+		return writeReceipt{}
+	}
+	if out.Seq < 0 {
+		out.Seq = 0
+	}
+	return out
 }
 
 func sessionName(userID int64) string {
