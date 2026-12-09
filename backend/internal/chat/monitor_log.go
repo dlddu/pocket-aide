@@ -117,8 +117,7 @@ const (
 
 // monitorReadResp is the platform's lane read, decoded into what this reads.
 type monitorReadResp struct {
-	Payload string `json:"payload"`
-	Turn    *struct {
+	Turn *struct {
 		Ticket      string `json:"ticket"`
 		Epoch       string `json:"epoch"`
 		Seq         int    `json:"seq"`
@@ -214,15 +213,14 @@ func (e *Engine) MonitorLog(ctx context.Context, userID int64, receipt string) (
 		EndedAt:   turn.EndedAt,
 		Partial:   !ended,
 	}
-	// The turn's own final answer when the platform resolved one; otherwise
-	// what the lane's scrollback carried for it. The receipt's answer is
-	// preferred because it is scoped to this turn, where the payload is the
-	// lane's output from the offset asked for.
-	if answer := strings.TrimSpace(turn.FinalAnswer); answer != "" {
-		out.Answer = answer
-	} else {
-		out.Answer = strings.TrimSpace(stripTurnMarkers(decoded.Payload))
-	}
+	// Only the turn's own final answer. The payload beside it is the lane's
+	// whole scrollback from offset 0 — every turn of this run, each with the
+	// prompt the parent handed over — so falling back to it showed one turn's
+	// log as the monitor's entire run and read as the parent's conversation
+	// having leaked in. A turn with no final answer yet (still running, ended
+	// badly, or an answer past the platform's bound) says so instead; what it
+	// did so far is in Steps.
+	out.Answer = strings.TrimSpace(turn.FinalAnswer)
 	// What the monitor did, step by step. Only the two kinds the platform
 	// publishes are relayed: a step this app does not recognise is dropped
 	// rather than shown as a blank row, because a row a person cannot read
@@ -252,27 +250,4 @@ func (e *Engine) MonitorLog(ctx context.Context, userID int64, receipt string) (
 		}
 	}
 	return out, nil
-}
-
-// stripTurnMarkers drops the transcript's own framing from a payload.
-//
-// The markers are the platform's bookkeeping, not anybody's words. Leaving them
-// in would put internal framing in front of a person as if the monitor had
-// said it, and the markers are also how this app's own chat reader finds turn
-// boundaries — two readers disagreeing about what is content is how one of them
-// starts showing the other's scaffolding.
-func stripTurnMarkers(payload string) string {
-	if payload == "" {
-		return ""
-	}
-	sentinel := string(rune(turnSentinel))
-	var kept []string
-	for _, line := range strings.Split(payload, "\n") {
-		if strings.Contains(line, sentinel) &&
-			strings.HasPrefix(strings.TrimLeft(line, sentinel), turnLead) {
-			continue
-		}
-		kept = append(kept, line)
-	}
-	return strings.Join(kept, "\n")
 }
