@@ -188,9 +188,18 @@ class ChatStopSheetRenderTest {
     }
 
     // 맡긴 요청이 없으면 그렇게 말한다 — 빈 자리로 두지 않는다.
+    //
+    // 「없다」고 말할 수 있는 조건은 모니터가 자기 상태를 답한 것까지다
+    // (monitorObserved). 답하지 않았으면 같은 빈 목록이 「없다는 뜻은 아니에요」로
+    // 나오므로, 이 시험의 전제는 observed 여야 한다 — chatRequestsNote 의 첫 분기.
     @Test
     fun 진행_중인_요청이_없으면_그렇게_말한다() {
-        sheet(state = ChatRequestsUiState(open = true, list = ChatRequestList(bound = 6)))
+        sheet(
+            state = ChatRequestsUiState(
+                open = true,
+                list = ChatRequestList(bound = 6, monitorObserved = true),
+            ),
+        )
 
         compose.onNodeWithTag("chat.stop.note")
             .assertTextContains("진행 중이거나 접수된 요청이 없어요", substring = true)
