@@ -213,7 +213,9 @@ data class ChatRequestsUiState(
  * that could not be answered at all.
  */
 data class ChatStopUiState(
-    val messageId: Long = 0,
+    /** Which request is being named — the server's key, so it is stable across
+     * this session's two conversations. */
+    val key: String = "",
     val isSending: Boolean = false,
     val outcome: ChatStopOutcome? = null,
     val error: ChatStopError? = null,
@@ -434,23 +436,23 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
      * named has moved, and a row still drawn as running would offer to stop it
      * twice.
      */
-    fun stopRequest(messageId: Long, intentId: String, text: String, onDelivered: () -> Unit = {}) {
-        if (messageId <= 0 || _stop.value.isSending) return
-        viewModelScope.launch { if (conveyStop(messageId, intentId, text)) onDelivered() }
+    fun stopRequest(key: String, intentId: String, text: String, onDelivered: () -> Unit = {}) {
+        if (key.isBlank() || _stop.value.isSending) return
+        viewModelScope.launch { if (conveyStop(key, intentId, text)) onDelivered() }
     }
 
-    internal suspend fun conveyStop(messageId: Long, intentId: String, text: String): Boolean {
-        _stop.value = ChatStopUiState(messageId = messageId, isSending = true)
-        val delivered = performStop(messageId, intentId, text)
+    internal suspend fun conveyStop(key: String, intentId: String, text: String): Boolean {
+        _stop.value = ChatStopUiState(key = key, isSending = true)
+        val delivered = performStop(key, intentId, text)
         // Either way the request that was named has moved, and a row still
         // drawn as running would offer to stop it twice.
         if (_requests.value.open) loadRequests()
         return delivered
     }
 
-    private suspend fun performStop(messageId: Long, intentId: String, text: String): Boolean {
+    private suspend fun performStop(key: String, intentId: String, text: String): Boolean {
         try {
-            val outcome = api.stopChatRequest(messageId, intentId, text)
+            val outcome = api.stopChatRequest(key, intentId, text)
             _stop.update { it.copy(isSending = false, outcome = outcome, error = null) }
             // Only a delivery is a sent message; a refusal leaves the words in
             // the composer so the person can aim them somewhere real.

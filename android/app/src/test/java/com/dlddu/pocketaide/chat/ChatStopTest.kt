@@ -43,12 +43,12 @@ class ChatStopTest {
         stoppable: Boolean = state == ChatRequestState.RUNNING,
         endStatus: String = "",
         seq: Int = 0,
-    ) = """{"message_id":$id,"content":"요청 $id","created_at":1,"state":"$state",""" +
-        """"seq":$seq,"end_status":"$endStatus","stoppable":$stoppable}"""
+    ) = """{"key":"$id","lane":"parent","message_id":$id,"content":"요청 $id","created_at":1,""" +
+        """"state":"$state","seq":$seq,"end_status":"$endStatus","stoppable":$stoppable}"""
 
     private fun requestList(vararg rows: String, running: Int = 0, truncated: Boolean = false) =
         """{"requests":[${rows.joinToString(",")}],"running":$running,"queued":0,""" +
-            """"examined":${rows.size},"bound":6,"truncated":$truncated}"""
+            """"examined":${rows.size},"bound":6,"truncated":$truncated,"monitor_observed":true}"""
 
     @Test
     fun openingThePickerReadsItOnce() = runTest {
@@ -113,7 +113,7 @@ class ChatStopTest {
         server.takeRequest()
         server.enqueue(
             MockResponse().setBody(
-                """{"message_id":2,"delivery":"delivered","ended":false,""" +
+                """{"key":"2","lane":"parent","message_id":2,"delivery":"delivered","ended":false,""" +
                     """"target":${request(2, ChatRequestState.RUNNING, seq = 2)},""" +
                     """"message":{"id":9,"role":"user","content":"그만","created_at":2}}""",
             ),
@@ -122,7 +122,7 @@ class ChatStopTest {
         // left drawn as running.
         server.enqueue(MockResponse().setBody(requestList(request(2, ChatRequestState.DONE, endStatus = "canceled"))))
 
-        val delivered = vm.conveyStop(messageId = 2, intentId = "stop-1", text = "그만")
+        val delivered = vm.conveyStop(key = "2", intentId = "stop-1", text = "그만")
 
         val sent = server.takeRequest()
         assertEquals("/api/chat/requests/2/stop", sent.path)
@@ -156,13 +156,14 @@ class ChatStopTest {
         server.takeRequest()
         server.enqueue(
             MockResponse().setResponseCode(409).setBody(
-                """{"message_id":2,"delivery":"refused","reason":"the receipt is not the running turn: done",""" +
+                """{"key":"2","lane":"parent","message_id":2,"delivery":"refused",""" +
+                    """"reason":"the receipt is not the running turn: done",""" +
                     """"ended":true,"end_status":"ok","target":${request(2, ChatRequestState.DONE, endStatus = "ok")}}""",
             ),
         )
         server.enqueue(MockResponse().setBody(requestList(request(2, ChatRequestState.DONE, endStatus = "ok"))))
 
-        val delivered = vm.conveyStop(messageId = 2, intentId = "stop-1", text = "그만")
+        val delivered = vm.conveyStop(key = "2", intentId = "stop-1", text = "그만")
 
         assertFalse("a refusal is not a delivery", delivered)
         val outcome = vm.stop.value.outcome
@@ -185,7 +186,7 @@ class ChatStopTest {
         )
         server.enqueue(MockResponse().setBody(requestList()))
 
-        vm.conveyStop(messageId = 2, intentId = "stop-1", text = "그만")
+        vm.conveyStop(key = "2", intentId = "stop-1", text = "그만")
         server.takeRequest()
 
         assertEquals(ChatStopError.UNIDENTIFIED, vm.stop.value.error)
@@ -204,7 +205,7 @@ class ChatStopTest {
         )
         server.enqueue(MockResponse().setBody(requestList()))
 
-        vm.conveyStop(messageId = 2, intentId = "stop-1", text = "다른 말")
+        vm.conveyStop(key = "2", intentId = "stop-1", text = "다른 말")
         server.takeRequest()
 
         assertEquals(ChatStopError.CONFLICT, vm.stop.value.error)
@@ -269,15 +270,91 @@ class ChatStopTest {
             truncated = true,
         )
         assertTrue(chatRequestsNote(list).contains("오래된 요청은 이 목록에 없어요"))
-        assertTrue(chatRequestsNote(ChatRequestList()).contains("없어요"))
+        assertTrue(chatRequestsNote(ChatRequestList(monitorObserved = true)).contains("없어요"))
+        // The monitor not answering is its own sentence, never an empty list.
+        assertTrue(chatRequestsNote(ChatRequestList()).contains("없다는 뜻은 아니에요"))
+    }
+
+    // A handed-over request is picked and told by the same path a parent request
+    // is — the lane is the server's business, and the key is the only thing the
+    // app holds. The key goes into the path **as the server named it**: it is one
+    // path segment, and `:` is legal in one, so nothing about it is rewritten on
+    // the way out. Escaping it would arrive as a different key and name nothing.
+    @Test
+    fun aHandedOverRequestIsNamedByTheKeyTheServerGaveIt() = runTest {
+        val key = "monitor:3f2a1b0c9d8e7f60"
+        val handedOver = """{"key":"$key","lane":"monitor","message_id":0,"content":"",""" +
+            """"task_id":"T-7","created_at":1,"state":"${ChatRequestState.RUNNING}","seq":1,""" +
+            """"end_status":"","stoppable":true}"""
+        val vm = ChatViewModel(api())
+        server.enqueue(
+            MockResponse().setBody(
+                """{"requests":[$handedOver],"running":1,"queued":0,"examined":1,"bound":6,""" +
+                    """"truncated":false,"handed_over":1,"monitor_observed":true}""",
+            ),
+        )
+        vm.beginRequests()
+        vm.loadRequests()
+        server.takeRequest()
+
+        // Read back as the monitor's, labelled as handed over rather than by a
+        // message body it has none of.
+        val row = vm.requests.value.list!!.requests.single()
+        assertEquals(ChatRequestLane.MONITOR, row.lane)
+        assertEquals(key, row.key)
+        assertTrue(row.stoppable)
+        assertEquals("인계된 요청 · 작업 T-7", chatRequestLabel(row))
+
+        server.enqueue(
+            MockResponse().setBody(
+                """{"key":"$key","lane":"monitor","message_id":0,"delivery":"delivered",""" +
+                    """"ended":false,"target":$handedOver}""",
+            ),
+        )
+        server.enqueue(MockResponse().setBody("""{"requests":[],"examined":0,"bound":6,"monitor_observed":true}"""))
+
+        assertTrue(vm.conveyStop(key = key, intentId = "stop-m1", text = "그만해 주세요"))
+
+        val sent = server.takeRequest()
+        assertEquals("/api/chat/requests/$key/stop", sent.path)
+        // The receipt the key stands for is the server's alone — it cannot be in
+        // what the app sent, in either direction.
+        assertFalse(sent.body.readUtf8().contains("ticket"))
+        val outcome = vm.stop.value.outcome!!
+        assertEquals(ChatRequestLane.MONITOR, outcome.lane)
+        assertFalse(outcome.ended)
+    }
+
+    // A key that names nothing is answered about that key, and the words are not
+    // re-aimed at whatever else is running.
+    @Test
+    fun aKeyThatNamesNothingIsRefusedAboutThatKey() = runTest {
+        val vm = ChatViewModel(api())
+        server.enqueue(MockResponse().setBody("""{"requests":[],"examined":0,"bound":6,"monitor_observed":true}"""))
+        vm.beginRequests()
+        vm.loadRequests()
+        server.takeRequest()
+        server.enqueue(
+            MockResponse().setResponseCode(404).setBody(
+                """{"code":"request_not_found","error":"that request is not one this conversation can name now"}""",
+            ),
+        )
+
+        assertFalse(vm.conveyStop(key = "monitor:ffffffffffffffff", intentId = "stop-m2", text = "그만"))
+
+        assertEquals("/api/chat/requests/monitor:ffffffffffffffff/stop", server.takeRequest().path)
+        // Not decoded as a refusal about a request — there is no request to
+        // report on, so it stays an error the sheet shows as one.
+        assertNull(vm.stop.value.outcome)
+        assertNotNull(vm.stop.value.error)
     }
 
     // Only a refusal is read out of a 409 body; anything else stays an error.
     @Test
     fun onlyARefusalIsDecodedFromARejectedBody() {
-        assertNotNull(chatStopRefusal("""{"message_id":2,"delivery":"refused","reason":"x"}"""))
+        assertNotNull(chatStopRefusal("""{"key":"2","delivery":"refused","reason":"x"}"""))
         assertNull(chatStopRefusal("""{"code":"stop_conflict","error":"x"}"""))
         assertNull(chatStopRefusal("not json at all"))
-        assertNull(chatStopRefusal("""{"message_id":2,"delivery":"delivered"}"""))
+        assertNull(chatStopRefusal("""{"key":"2","delivery":"delivered"}"""))
     }
 }

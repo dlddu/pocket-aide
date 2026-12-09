@@ -25,7 +25,7 @@ class ChatStopSheetRenderTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private val picks = mutableListOf<Long>()
+    private val picks = mutableListOf<String>()
 
     /** 하나는 끝났고 하나는 돌고 있는 피커 — 사람이 실제로 보는 모양. */
     private fun list() = ChatRequestsUiState(
@@ -33,11 +33,11 @@ class ChatStopSheetRenderTest {
         list = ChatRequestList(
             requests = listOf(
                 ChatInFlightRequest(
-                    messageId = 11, content = "먼저 보낸 요청",
+                    key = "11", lane = ChatRequestLane.PARENT, messageId = 11, content = "먼저 보낸 요청",
                     state = ChatRequestState.DONE, endStatus = "ok", seq = 1, stoppable = false,
                 ),
                 ChatInFlightRequest(
-                    messageId = 12, content = "지금 돌고 있는 요청",
+                    key = "12", lane = ChatRequestLane.PARENT, messageId = 12, content = "지금 돌고 있는 요청",
                     state = ChatRequestState.RUNNING, seq = 2, stoppable = true,
                 ),
             ),
@@ -48,7 +48,7 @@ class ChatStopSheetRenderTest {
     private fun sheet(
         state: ChatRequestsUiState = list(),
         stop: ChatStopUiState = ChatStopUiState(),
-        picked: Long = 0,
+        picked: String = "",
     ) {
         compose.setContent {
             var pickedId by remember { mutableStateOf(picked) }
@@ -56,7 +56,7 @@ class ChatStopSheetRenderTest {
             ChatStopSheet(
                 state = state,
                 stop = stop,
-                pickedMessageId = pickedId,
+                pickedKey = pickedId,
                 onPick = {
                     picks += it
                     pickedId = it
@@ -88,10 +88,10 @@ class ChatStopSheetRenderTest {
         sheet()
 
         compose.onNodeWithTag("chat.stop.request.0").performClick()
-        assertEquals(emptyList<Long>(), picks)
+        assertEquals(emptyList<String>(), picks)
 
         compose.onNodeWithTag("chat.stop.request.1").performClick()
-        assertEquals(listOf(12L), picks)
+        assertEquals(listOf("12"), picks)
         // 고른 뒤에야 전할 말 자리가 생긴다.
         compose.onNodeWithTag("chat.stop.input").assertIsDisplayed()
         compose.onNodeWithTag("chat.stop.send").assertIsDisplayed()
@@ -106,8 +106,10 @@ class ChatStopSheetRenderTest {
                 open = true,
                 list = ChatRequestList(
                     requests = listOf(
-                        ChatInFlightRequest(messageId = 11, content = "끝난 요청", state = ChatRequestState.DONE, endStatus = "ok"),
-                        ChatInFlightRequest(messageId = 12, content = "사라진 실행의 요청", state = ChatRequestState.LOST),
+                        ChatInFlightRequest(
+                    key = "11", lane = ChatRequestLane.PARENT, messageId = 11, content = "끝난 요청", state = ChatRequestState.DONE, endStatus = "ok"),
+                        ChatInFlightRequest(
+                    key = "12", lane = ChatRequestLane.PARENT, messageId = 12, content = "사라진 실행의 요청", state = ChatRequestState.LOST),
                     ),
                     examined = 2, bound = 6,
                 ),
@@ -128,12 +130,13 @@ class ChatStopSheetRenderTest {
     fun 전달한_결과는_멈췄다고_말하지_않는다() {
         sheet(
             stop = ChatStopUiState(
-                messageId = 12,
+                key = "12",
                 outcome = ChatStopOutcome(
-                    messageId = 12,
+                    key = "12",
                     delivery = ChatStopDelivery.DELIVERED,
                     ended = false,
-                    target = ChatInFlightRequest(messageId = 12, state = ChatRequestState.RUNNING, stoppable = true),
+                    target = ChatInFlightRequest(
+                    key = "12", lane = ChatRequestLane.PARENT, messageId = 12, state = ChatRequestState.RUNNING, stoppable = true),
                 ),
             ),
         )
@@ -148,14 +151,15 @@ class ChatStopSheetRenderTest {
     fun 거절은_그_요청의_상태와_함께_보인다() {
         sheet(
             stop = ChatStopUiState(
-                messageId = 11,
+                key = "11",
                 outcome = ChatStopOutcome(
-                    messageId = 11,
+                    key = "11",
                     delivery = ChatStopDelivery.REFUSED,
                     reason = "the receipt is not the running turn: done",
                     ended = true,
                     endStatus = "ok",
-                    target = ChatInFlightRequest(messageId = 11, state = ChatRequestState.DONE, endStatus = "ok"),
+                    target = ChatInFlightRequest(
+                    key = "11", lane = ChatRequestLane.PARENT, messageId = 11, state = ChatRequestState.DONE, endStatus = "ok"),
                 ),
             ),
         )
@@ -184,9 +188,18 @@ class ChatStopSheetRenderTest {
     }
 
     // 맡긴 요청이 없으면 그렇게 말한다 — 빈 자리로 두지 않는다.
+    //
+    // 「없다」고 말할 수 있는 조건은 모니터가 자기 상태를 답한 것까지다
+    // (monitorObserved). 답하지 않았으면 같은 빈 목록이 「없다는 뜻은 아니에요」로
+    // 나오므로, 이 시험의 전제는 observed 여야 한다 — chatRequestsNote 의 첫 분기.
     @Test
     fun 진행_중인_요청이_없으면_그렇게_말한다() {
-        sheet(state = ChatRequestsUiState(open = true, list = ChatRequestList(bound = 6)))
+        sheet(
+            state = ChatRequestsUiState(
+                open = true,
+                list = ChatRequestList(bound = 6, monitorObserved = true),
+            ),
+        )
 
         compose.onNodeWithTag("chat.stop.note")
             .assertTextContains("진행 중이거나 접수된 요청이 없어요", substring = true)
@@ -196,7 +209,7 @@ class ChatStopSheetRenderTest {
     // 고른 요청에 전할 말을 적으면 보내기가 열린다.
     @Test
     fun 고른_요청에_전할_말을_적으면_보낼_수_있다() {
-        sheet(picked = 12)
+        sheet(picked = "12")
 
         compose.onNodeWithTag("chat.stop.input").performTextInput("이건 그만해 주세요")
         compose.onNodeWithTag("chat.stop.send").assertIsDisplayed()

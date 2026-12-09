@@ -362,3 +362,101 @@ func TestPostChatStopReportsAnUnsupportedPlatform(t *testing.T) {
 		t.Fatalf("want 501 stop_unsupported, got %d %+v", code, out)
 	}
 }
+
+// pairedMonitor is a session whose separate conversation is running one
+// handed-over turn, in the platform's own wire shape (workMonitorView): the
+// receipt is `ticket`, and a turn is over when it has an `ended_at`.
+func pairedMonitor(run, receipt, taskID string, seq int) string {
+	return fmt.Sprintf(`{"paired":true,
+	  "lane":{"observed":true,"epoch":%q,"working":true},
+	  "queue":{"handovers":[{"turn_id":%d,"task_id":%q,"source_id":"req-1",
+	    "state":"running","outcome":"running","seq":%d,"attempts":1,
+	    "recorded_at":"2026-12-07T08:59:00Z"}],"total":1},
+	  "activity":{"scope":"this_run","observed":true,"kept":1,
+	    "turns":[{"ticket":%q,"state":"running","seq":%d,"status":""}]}}`,
+		run, seq, taskID, seq, receipt, seq)
+}
+
+// The key crosses HTTP as the server named it.
+//
+// A monitor key is `monitor:<digest>`, and the route has always taken one path
+// segment. The two sides can disagree about that segment without either side's
+// own tests noticing: the engine is handed a key by its caller, and the app's
+// tests assert on an outcome rather than on a URL. So this drives the real
+// router with the real key the real list produced, and shows both halves:
+//
+//   - the key the list hands out names its own request over HTTP, and the
+//     intent reaches the **monitor's** receipt — not the parent's running turn;
+//   - a key that arrives escaped names nothing. It must be refused, because the
+//     one thing worse than not reaching the handed-over turn is reaching the
+//     parent's instead.
+func TestAMonitorKeyCrossesHTTPAsItWasNamed(t *testing.T) {
+	router, platform, engine := newChatRouter(t)
+	sendChat(t, router, engine, 1, "부모 대화가 지금 하는 일")
+	// The parent's own turn, which this intent must leave alone.
+	platform.setRunning("r-1")
+	platform.monitor = pairedMonitor("run-9", "m-1", "T-7", 4)
+	platform.setRunning("m-1")
+
+	// The key comes from the server's own list — nothing here constructs it.
+	rec := chatDo(t, router, http.MethodGet, "/api/chat/requests", nil, 1)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("requests: %d %s", rec.Code, rec.Body.String())
+	}
+	var list struct {
+		Requests []struct {
+			Key       string `json:"key"`
+			Lane      string `json:"lane"`
+			TaskID    string `json:"task_id"`
+			Stoppable bool   `json:"stoppable"`
+		} `json:"requests"`
+		HandedOver int `json:"handed_over"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatalf("decode the list: %v", err)
+	}
+	var key string
+	for _, row := range list.Requests {
+		if row.Lane == "monitor" {
+			key = row.Key
+			if !row.Stoppable {
+				t.Fatalf("the handed-over turn is running, so it is stoppable: %+v", row)
+			}
+			// A handed-over turn has no message of this chat, so the work record
+			// is the only thing that names it on screen.
+			if row.TaskID != "T-7" {
+				t.Fatalf("the row should carry its work record, got %q", row.TaskID)
+			}
+		}
+	}
+	if key == "" {
+		t.Fatalf("the list should offer the handed-over turn: %s", rec.Body.String())
+	}
+	if !strings.HasPrefix(key, "monitor:") {
+		t.Fatalf("a monitor key names its lane, got %q", key)
+	}
+	if list.HandedOver != 1 {
+		t.Fatalf("one row is the monitor's, got %d", list.HandedOver)
+	}
+
+	// Sent as the list named it, the intent reaches that turn and no other.
+	stop := chatDo(t, router, http.MethodPost, "/api/chat/requests/"+key+"/stop",
+		map[string]string{"id": "intent-m", "text": "이건 그만해 주세요"}, 1)
+	if stop.Code != http.StatusOK {
+		t.Fatalf("the named handed-over turn should be told: %d %s", stop.Code, stop.Body.String())
+	}
+	if got := platform.steered(); len(got) != 1 || got[0] != "m-1" {
+		t.Fatalf("only the monitor's receipt should have been steered, got %v", got)
+	}
+
+	// Escaped, the same key names nothing — and still nothing was sent.
+	escaped := chatDo(t, router, http.MethodPost,
+		"/api/chat/requests/"+strings.Replace(key, ":", "%3A", 1)+"/stop",
+		map[string]string{"id": "intent-escaped", "text": "이건 그만해 주세요"}, 1)
+	if escaped.Code == http.StatusOK {
+		t.Fatalf("an escaped key names no request, got %d %s", escaped.Code, escaped.Body.String())
+	}
+	if got := platform.steered(); len(got) != 1 {
+		t.Fatalf("a key that names nothing sends nothing, got %v", got)
+	}
+}

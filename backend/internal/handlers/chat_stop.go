@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/dlddu/pocket-aide/backend/internal/auth"
@@ -74,10 +73,15 @@ func PostChatStopRequest(engine *chat.Engine) http.HandlerFunc {
 			http.Error(w, "no user in context", http.StatusInternalServerError)
 			return
 		}
-		messageID, err := strconv.ParseInt(strings.TrimSpace(chi.URLParam(r, "messageID")), 10, 64)
-		if err != nil || messageID <= 0 {
+		// The key names a request of either conversation of this session: a bare
+		// message id for one this chat sent, or `monitor:<digest>` for one
+		// already handed over (AC12). It stays in the same path segment the
+		// route always had, so a client that only knows message ids is
+		// unchanged.
+		key := strings.TrimSpace(chi.URLParam(r, "messageID"))
+		if key == "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{
-				"error": "a request is named by its message id", "code": "stop_invalid",
+				"error": "a request is named by its key", "code": "stop_invalid",
 			})
 			return
 		}
@@ -88,7 +92,7 @@ func PostChatStopRequest(engine *chat.Engine) http.HandlerFunc {
 			})
 			return
 		}
-		outcome, err := engine.StopRequest(r.Context(), u.ID, messageID, body.ID, body.Text)
+		outcome, err := engine.StopRequest(r.Context(), u.ID, key, body.ID, body.Text)
 		if err != nil {
 			switch {
 			case errors.Is(err, chat.ErrStopInvalid):
@@ -98,6 +102,13 @@ func PostChatStopRequest(engine *chat.Engine) http.HandlerFunc {
 			case errors.Is(err, chat.ErrRequestUnidentified):
 				writeJSON(w, http.StatusUnprocessableEntity, map[string]string{
 					"error": err.Error(), "code": "request_unidentified",
+				})
+			case errors.Is(err, chat.ErrRequestNotNamed):
+				// A key that names nothing this user owns right now — a stale
+				// monitor generation, or a key that was never theirs. The same
+				// answer for both, so a guessed digest learns nothing.
+				writeJSON(w, http.StatusNotFound, map[string]string{
+					"error": chat.ErrRequestNotNamed.Error(), "code": "request_not_found",
 				})
 			case errors.Is(err, chat.ErrNotFound):
 				// The id is not a request of the signed-in user's own

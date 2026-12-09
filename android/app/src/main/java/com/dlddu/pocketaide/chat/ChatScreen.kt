@@ -180,7 +180,7 @@ fun ChatScreen(api: ApiClient) {
     // words one intent rather than two.
     val requests by viewModel.requests.collectAsStateWithLifecycle()
     val stop by viewModel.stop.collectAsStateWithLifecycle()
-    var stopPickedMessageId by rememberSaveable { mutableStateOf(0L) }
+    var stopPickedKey by rememberSaveable { mutableStateOf("") }
     var stopDraft by rememberSaveable { mutableStateOf("") }
     var stopKey by rememberSaveable { mutableStateOf(newStopIntentKey()) }
 
@@ -260,14 +260,14 @@ fun ChatScreen(api: ApiClient) {
         onRetryMonitorLog = viewModel::retryMonitorLog,
         requests = requests,
         stop = stop,
-        stopPickedMessageId = stopPickedMessageId,
+        stopPickedKey = stopPickedKey,
         // Naming a different request drops the words written for the one
         // before it: a sentence about one request is not an instruction about
         // another, and carrying it over would be exactly the mix-up this path
         // exists to prevent. The key goes with them.
-        onPickRequest = { messageId ->
-            if (messageId != stopPickedMessageId) {
-                stopPickedMessageId = messageId
+        onPickRequest = { picked ->
+            if (picked != stopPickedKey) {
+                stopPickedKey = picked
                 stopDraft = ""
                 stopKey = newStopIntentKey()
             }
@@ -280,25 +280,25 @@ fun ChatScreen(api: ApiClient) {
         // want to aim the same sentence at one that is actually running.
         onSendStop = {
             viewModel.stopRequest(
-                messageId = stopPickedMessageId,
+                key = stopPickedKey,
                 intentId = stopKey,
                 text = stopDraft,
                 onDelivered = {
                     stopDraft = ""
                     stopKey = newStopIntentKey()
-                    stopPickedMessageId = 0L
+                    stopPickedKey = ""
                 },
             )
         },
         onOpenRequests = {
-            stopPickedMessageId = 0L
+            stopPickedKey = ""
             stopDraft = ""
             stopKey = newStopIntentKey()
             viewModel.openRequests()
         },
         onRetryRequests = viewModel::retryRequests,
         onCloseRequests = {
-            stopPickedMessageId = 0L
+            stopPickedKey = ""
             stopDraft = ""
             viewModel.closeRequests()
         },
@@ -466,8 +466,8 @@ internal fun ChatPanes(
     // either and the two drafts never touch.
     requests: ChatRequestsUiState = ChatRequestsUiState(),
     stop: ChatStopUiState = ChatStopUiState(),
-    stopPickedMessageId: Long = 0,
-    onPickRequest: (Long) -> Unit = {},
+    stopPickedKey: String = "",
+    onPickRequest: (String) -> Unit = {},
     stopDraft: String = "",
     onStopDraftChange: (String) -> Unit = {},
     onSendStop: () -> Unit = {},
@@ -655,7 +655,7 @@ internal fun ChatPanes(
         ChatStopSheet(
             state = requests,
             stop = stop,
-            pickedMessageId = stopPickedMessageId,
+            pickedKey = stopPickedKey,
             onPick = onPickRequest,
             draft = stopDraft,
             onDraftChange = onStopDraftChange,

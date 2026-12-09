@@ -62,6 +62,8 @@ class ChatStopContractTest {
         val running = list.requests.first { it.state == ChatRequestState.RUNNING }
         assertTrue("the content is what the picker shows", running.content.isNotBlank())
         assertTrue(running.messageId > 0)
+        assertTrue("the key must arrive or nothing can be picked", running.key.isNotBlank())
+        assertEquals(ChatRequestLane.PARENT, running.lane)
         assertTrue("stoppable is the server's and has to arrive", running.stoppable)
         val done = list.requests.first { it.state == ChatRequestState.DONE }
         assertEquals("ok", done.endStatus)
@@ -84,6 +86,8 @@ class ChatStopContractTest {
         assertEquals(ChatRequestState.RUNNING, outcome.target?.state)
         assertNotNull("a delivered intent reads as a message that went out", outcome.message)
         assertEquals(ChatMessage.ROLE_USER, outcome.message?.role)
+        assertEquals(ChatRequestLane.PARENT, outcome.lane)
+        assertTrue(outcome.key.isNotBlank())
         assertTrue(chatStopOutcomeText(outcome).contains("실제로 멈추는지는 그 요청이 정해요"))
     }
 

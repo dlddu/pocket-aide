@@ -1,11 +1,15 @@
 {
   "delivered": {
+    "key": "3",
+    "lane": "parent",
     "message_id": 3,
     "delivery": "delivered",
     "target": {
+      "key": "3",
+      "lane": "parent",
       "message_id": 3,
       "content": "지금 돌고 있는 요청",
-      "created_at": 1796621553,
+      "created_at": 0,
       "state": "running",
       "seq": 2,
       "stoppable": true
@@ -15,7 +19,7 @@
       "id": 5,
       "role": "user",
       "content": "이건 그만해 주세요",
-      "created_at": 1796621553,
+      "created_at": 1796637393,
       "interrupted": false
     }
   },
@@ -24,13 +28,17 @@
     "error": "that request is not in this conversation"
   },
   "refused": {
+    "key": "1",
+    "lane": "parent",
     "message_id": 1,
     "delivery": "refused",
     "reason": "the receipt is not the running turn",
     "target": {
+      "key": "1",
+      "lane": "parent",
       "message_id": 1,
       "content": "먼저 보낸 요청",
-      "created_at": 1796621553,
+      "created_at": 0,
       "state": "done",
       "seq": 1,
       "end_status": "ok",
@@ -42,17 +50,21 @@
   "requests": {
     "requests": [
       {
+        "key": "3",
+        "lane": "parent",
         "message_id": 3,
         "content": "지금 돌고 있는 요청",
-        "created_at": 1796621553,
+        "created_at": 1796637393,
         "state": "running",
         "seq": 2,
         "stoppable": true
       },
       {
+        "key": "1",
+        "lane": "parent",
         "message_id": 1,
         "content": "먼저 보낸 요청",
-        "created_at": 1796621553,
+        "created_at": 1796637393,
         "state": "done",
         "seq": 1,
         "end_status": "ok",
@@ -61,6 +73,8 @@
     ],
     "running": 1,
     "queued": 0,
+    "handed_over": 0,
+    "monitor_observed": false,
     "examined": 2,
     "bound": 6,
     "truncated": false

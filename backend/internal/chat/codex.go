@@ -388,7 +388,7 @@ func (e *Engine) finishTurn(ctx context.Context, userID, convID int64, sessionID
 // first, a platform that does not take mid-turn messages — leaves the
 // message for the caller to queue instead, so it is never lost.
 func (e *Engine) steer(ctx context.Context, sessionID, content string) (bool, error) {
-	answer, status, err := e.steerPlatform(ctx, sessionID, content, "", 0)
+	answer, status, err := e.steerPlatform(ctx, sessionID, content, "", 0, "")
 	if err != nil {
 		return false, err
 	}
@@ -437,11 +437,18 @@ type steerTarget struct {
 // makes the platform resolve that receipt before writing anything and refuse,
 // with the receipt's own state, rather than reaching another request's turn.
 func (e *Engine) steerPlatform(
-	ctx context.Context, sessionID, content, ticket string, seq int,
+	ctx context.Context, sessionID, content, ticket string, seq int, lane string,
 ) (steerAnswer, int, error) {
 	payload := map[string]any{"text": content}
 	if ticket != "" {
 		payload["ticket"] = ticket
+		// The lane the receipt belongs to (platform AC-J9 2026-12-07). Only the
+		// monitor's is named: the parent is the platform's default, so a parent
+		// intent keeps the body it has always sent and a platform that predates
+		// lanes still takes it.
+		if lane == RequestLaneMonitor {
+			payload["lane"] = lane
+		}
 		// Only when the write told us one. A turn number this server never
 		// kept must not be invented: the platform holds a caller to a number
 		// it supplies, and a wrong one is a refusal rather than a guess.
