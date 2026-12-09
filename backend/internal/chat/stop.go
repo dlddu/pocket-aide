@@ -1,0 +1,544 @@
+package chat
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+)
+
+// Conveying an intent to wind down **one** request of this conversation
+// (session-platform AC-J9's targeted mid-turn message, dlddu/session-platform#301).
+//
+// The chat already had a mid-turn path: a message sent while a reply is being
+// written is offered to the turn in progress (codex.go, Queue). What it could
+// not do is say *which* request it was for. It named the session and nothing
+// else, so it landed in whichever turn happened to be up — and said `applied`.
+// For an ordinary follow-up that is close enough, because the person is
+// talking to the conversation. For "stop this one" it is wrong in the way that
+// matters: by the time the tap arrives the request the person was looking at
+// may have ended and the next one started, and the intent to stop then reaches
+// a request nobody asked to stop.
+//
+// Sending it as an ordinary message is worse still. It goes on the same queue,
+// so it is not read until the running turn finishes — which is precisely when
+// an intent to stop has lost its meaning.
+//
+// So this path names the request. Three things make that honest:
+//
+//   - **The name is this server's, and the row is the person's.** The app names
+//     a request by the id of its own chat message; this server maps that row to
+//     the platform receipt the write returned for it (store.go). The lookup is
+//     scoped to the signed-in user's own conversation, so there is no argument
+//     in which another person's request could be named — the same boundary the
+//     task requests keep (task_requests.go).
+//   - **The platform decides, not this server.** A receipt is resolved against
+//     the session's own run before anything is written, and a receipt that is
+//     not the running turn is refused by name: queued, done, expired, absent,
+//     or lost with the run that took it. This server relays those; it never
+//     reports a delivery it did not get.
+//   - **Delivery is not an ending.** Delivered says the running turn was given
+//     the words. Whether it then stops is that turn's own business, and only
+//     the target's state and end status say so. Nothing here cancels a turn,
+//     kills a session or drops a queued request.
+//
+// And one thing it deliberately does not do: a refused intent is **not**
+// queued. The ordinary send falls back to the queue so a message is never
+// lost, which is right for a message. An intent to stop that arrives after the
+// thing it meant to stop is not a saved message — it is a new instruction
+// nobody gave.
+
+const (
+	// StopIntentTextMax bounds the words one intent carries. The same bound a
+	// task request keeps: this is a sentence a person types about one request.
+	StopIntentTextMax = 4000
+	// stopCandidates bounds how many of the conversation's most recent
+	// requests Requests asks the platform about. A receipt is only meaningful
+	// for the run that issued it and the chat runs one turn at a time, so the
+	// requests that can still be running are the last few; asking about turns
+	// that ended days ago would be a platform read per row of history. What
+	// the bound left out is reported rather than silently trimmed.
+	stopCandidates = 6
+	// stopOutcomesKept bounds the replay table below.
+	stopOutcomesKept = 256
+)
+
+// The state one request is in, as this conversation's session reports it.
+// These are the platform's own six answers plus the two this server can be in
+// about a row of its own, and they are kept apart because the person's next
+// move differs for each one.
+const (
+	// RequestRunning is the turn that is up. It is the only state an intent
+	// can be delivered to.
+	RequestRunning = "running"
+	// RequestQueued is accepted and waiting behind the running turn. There is
+	// no execution to steer yet, and stopping it is not what this path does.
+	RequestQueued = "queued"
+	// RequestDone is a turn that ended; EndStatus says how.
+	RequestDone = "done"
+	// RequestLost is a receipt from a previous run of the session's
+	// conversation — the pod restarted, and the run that took this request
+	// never came back. It is its own answer because it is the one case where
+	// asking again is a decision the person can make.
+	RequestLost = "lost"
+	// RequestExpired is a receipt this run issued and has since dropped from
+	// its bounded book.
+	RequestExpired = "expired"
+	// RequestAbsent is a receipt this run never issued.
+	RequestAbsent = "absent"
+	// RequestUnidentified is a request of this conversation that carries no
+	// receipt at all: a message stored before this server kept them, one that
+	// joined a turn already running, or a write the platform took without
+	// answering a receipt. It cannot be named, which is a different answer
+	// from a receipt whose run is gone.
+	RequestUnidentified = "unidentified"
+	// RequestUnknown is a receipt this server could not ask about — the
+	// platform answered something it has no word for. Not idle, not finished.
+	RequestUnknown = "unknown"
+)
+
+// The platform's own receipt states. Keep in step with dlddu/session-platform
+// `data-plane/cmd/agent/turn_ticket.go`.
+const (
+	platformTicketRunning    = "running"
+	platformTicketQueued     = "queued"
+	platformTicketDone       = "done"
+	platformTicketAbsent     = "absent"
+	platformTicketExpired    = "expired"
+	platformTicketUnknownRun = "unknown_run"
+)
+
+// How a delivery went. Separate from the states above on purpose: these say
+// what became of the **words**, those say where the **request** stands.
+const (
+	// StopDelivered is the running turn having been given the words. It is not
+	// a statement that the turn ended.
+	StopDelivered = "delivered"
+	// StopReplayed is an identical intent for the same request answered from
+	// the first delivery instead of reaching the turn a second time.
+	StopReplayed = "replayed"
+	// StopRefused is the words never having reached a turn. Reason and the
+	// target's state say why.
+	StopRefused = "refused"
+)
+
+var (
+	// ErrRequestUnidentified is a request of this conversation that carries no
+	// platform receipt, so there is no way to name it to the session. Its own
+	// error because the answer is "this one cannot be named", not "it is not
+	// yours" and not "it has finished".
+	ErrRequestUnidentified = errors.New("this server has no receipt for that request, so it cannot be named")
+	// ErrStopUnsupported is a session whose platform takes no mid-turn message
+	// at all — a workload type that is not one of the Codex ones, or a control
+	// plane without the route. Not the user's mistake and not a refusal.
+	ErrStopUnsupported = errors.New("this chat session takes no mid-turn message")
+	// ErrStopUnavailable is a session that is not awake: it holds no pod, so it
+	// has no running turn and reading it would have to restore it first.
+	ErrStopUnavailable = errors.New("the chat session is not awake, so it is running nothing to stop")
+	// ErrStopConflict is the intent id already used for different words. A
+	// retry of the same words is safe and replays; different words under a used
+	// id would silently replace what the person said.
+	ErrStopConflict = errors.New("that intent id is already used for different words")
+	// ErrStopInvalid is a malformed id, empty words or words that are too long.
+	ErrStopInvalid = errors.New("the intent id or its words are not usable")
+)
+
+// InFlightRequest is one request of this conversation and where the session
+// says it stands.
+//
+// Content is the person's own words as this conversation stored them, so the
+// picker shows what they are choosing between. There is no reply text here:
+// what a turn answered belongs to the history, and a second copy could
+// disagree with it.
+type InFlightRequest struct {
+	// MessageID is this request's id in the conversation, and the name the app
+	// uses to pick it. The platform receipt behind it is not in this answer —
+	// it names a run of a conversation inside the session's pod, which is
+	// nothing the app can use or should hold.
+	MessageID int64  `json:"message_id"`
+	Content   string `json:"content"`
+	CreatedAt int64  `json:"created_at"`
+	// State is one of the constants above.
+	State string `json:"state"`
+	// Seq is the turn number this request became in the session's
+	// conversation, 0 before it started. It lets a reader line this row up
+	// with the transcript.
+	Seq int `json:"seq,omitempty"`
+	// EndStatus is the turn's own end status once it is done — ok, error,
+	// timeout or canceled. The only field here that reports an ending.
+	EndStatus string `json:"end_status,omitempty"`
+	// Stoppable says an intent can be delivered to this request right now. It
+	// is derived here, once, so every surface agrees: a screen that re-derived
+	// it from State could miss a word the platform adds later and offer to
+	// stop something that is not running.
+	Stoppable bool `json:"stoppable"`
+}
+
+// RequestList is what this conversation has in flight.
+//
+// Running and Queued are counted rather than left to the reader, because a
+// list that is empty for want of a receipt and one that is empty because
+// nothing is running are the same list and a different fact.
+type RequestList struct {
+	Requests []InFlightRequest `json:"requests"`
+	Running  int               `json:"running"`
+	Queued   int               `json:"queued"`
+	// Examined is how many of the conversation's recent requests were asked
+	// about, and Bound the cap that number was taken under. Truncated says
+	// there were older requests this answer does not cover — said rather than
+	// trimmed in silence, so a bounded page cannot read as "this is
+	// everything this conversation has in flight".
+	Examined  int  `json:"examined"`
+	Bound     int  `json:"bound"`
+	Truncated bool `json:"truncated"`
+}
+
+// StopOutcome is what one intent did. Delivery and ending are two fields, and
+// that is the whole point of this type: `Delivery == StopDelivered` means the
+// running turn was handed the words, and `Ended` is only ever true because the
+// target's own state says the turn is over.
+type StopOutcome struct {
+	// MessageID is the request this intent named.
+	MessageID int64 `json:"message_id"`
+	// Delivery is StopDelivered, StopReplayed or StopRefused.
+	Delivery string `json:"delivery"`
+	// Reason is the platform's own words for a refusal, relayed unchanged.
+	Reason string `json:"reason,omitempty"`
+	// Target is where that request stands now, as the session's run resolved
+	// it. Absent only when the platform answered no target at all.
+	Target *InFlightRequest `json:"target,omitempty"`
+	// Ended and EndStatus report the **turn**, never the delivery. A delivered
+	// intent leaves Ended false: the turn was told, and whether it winds down
+	// is its own business.
+	Ended     bool   `json:"ended"`
+	EndStatus string `json:"end_status,omitempty"`
+	// Message is the intent stored in the conversation, present exactly when
+	// it was delivered — it is then part of that turn and the person said it,
+	// so it reads as a message that went out. A refused intent stores nothing:
+	// it never reached the turn.
+	Message *Message `json:"message,omitempty"`
+}
+
+// stopKey is one intent of one user. The id is the app's, so it is scoped by
+// the user it came from rather than trusted to be unique on its own.
+type stopKey struct {
+	userID int64
+	id     string
+}
+
+// stopRecord is what that id already did, so a retry of the same words gets
+// the same answer instead of a second hop.
+type stopRecord struct {
+	text    string
+	outcome StopOutcome
+}
+
+// rememberStop files an outcome under its id and keeps the table bounded.
+//
+// This table is in memory, which is the right strength for what it is: the
+// durable layer is the platform's own, where an identical intent for the same
+// receipt replays the first delivery rather than reaching the turn twice. This
+// one saves the hop and keeps the answer stable across a retry; an entry lost
+// to a restart or to the bound falls through to that, and the turn is still
+// not told twice.
+func (e *Engine) rememberStop(key stopKey, rec stopRecord) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.stops == nil {
+		e.stops = map[stopKey]stopRecord{}
+		e.stopOrder = nil
+	}
+	if _, seen := e.stops[key]; !seen {
+		e.stopOrder = append(e.stopOrder, key)
+	}
+	e.stops[key] = rec
+	for len(e.stopOrder) > stopOutcomesKept {
+		delete(e.stops, e.stopOrder[0])
+		e.stopOrder = e.stopOrder[1:]
+	}
+}
+
+// recallStop reports what this id did, and whether the words match. Different
+// words under a used id is a conflict rather than a second intent.
+func (e *Engine) recallStop(key stopKey, text string) (StopOutcome, bool, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	rec, ok := e.stops[key]
+	if !ok {
+		return StopOutcome{}, false, false
+	}
+	return rec.outcome, true, rec.text == text
+}
+
+// Requests is which of this conversation's recent requests the session is
+// running, queued behind it, or finished with.
+//
+// It is a read the person takes — the picker they open before naming one — not
+// something a poll does: it costs one platform read per candidate, and the
+// screen that shows it has no reason to refresh while nobody is looking. It
+// does not wake a sleeping session to find out: a session holding no pod is
+// running nothing, and restoring it to learn that would be the read changing
+// what it reports on.
+func (e *Engine) Requests(ctx context.Context, userID int64) (RequestList, error) {
+	out := RequestList{Requests: []InFlightRequest{}, Bound: stopCandidates}
+	conv, err := e.store.Conversation(ctx, userID)
+	if err != nil {
+		return out, err
+	}
+	if conv.platformSessionID == "" {
+		return out, ErrNoConversation
+	}
+	if !e.readable(ctx, conv.platformSessionID) {
+		return out, ErrStopUnavailable
+	}
+	// One more than the bound, so "there are older ones" is a fact rather than
+	// an inference from a full page.
+	rows, err := e.store.RequestsWithReceipt(ctx, userID, conv.ID, stopCandidates+1)
+	if err != nil {
+		return out, err
+	}
+	if len(rows) > stopCandidates {
+		out.Truncated, rows = true, rows[:stopCandidates]
+	}
+	for _, row := range rows {
+		ticket, seq, ok := row.Receipt()
+		if !ok {
+			// RequestsWithReceipt only answers rows that have one; a row
+			// without is not asked about and not shown as in flight.
+			continue
+		}
+		state, err := e.readRequestState(ctx, conv.platformSessionID, ticket, conv.transcriptOffset)
+		if errors.Is(err, ErrStopUnsupported) || errors.Is(err, ErrStopUnavailable) {
+			// The session cannot be asked about receipts at all. Reporting
+			// this row as unknown would say "this request's state is unclear"
+			// when the truth is that no request's state can be read here.
+			return RequestList{Requests: []InFlightRequest{}, Bound: stopCandidates}, err
+		}
+		if err != nil {
+			e.logger.Warn("chat: resolve a request's receipt", "user", userID, "err", err)
+			state = steerTarget{State: ""}
+		}
+		item := requestFrom(row, state)
+		if item.Seq == 0 {
+			// The platform is the source for the turn number, but before the
+			// turn starts it has none; the write's own accepted number is then
+			// the only one there is.
+			item.Seq = seq
+		}
+		out.Requests = append(out.Requests, item)
+		switch item.State {
+		case RequestRunning:
+			out.Running++
+		case RequestQueued:
+			out.Queued++
+		}
+	}
+	out.Examined = len(out.Requests)
+	return out, nil
+}
+
+// StopRequest conveys one intent to the single request messageID names.
+//
+// The session is taken from the signed-in user's own conversation and the
+// receipt from that conversation's own row, so nothing in the request body can
+// name another person's request or another session. intentID is the app's
+// idempotency key: the same id with the same words is answered from the first
+// delivery, and the same id with different words is a conflict rather than a
+// second intent.
+//
+// A refusal is reported, never queued. The words did not reach a turn, and
+// putting them behind the running one would deliver an instruction to stop to
+// whatever runs next.
+func (e *Engine) StopRequest(
+	ctx context.Context, userID, messageID int64, intentID, text string,
+) (StopOutcome, error) {
+	var out StopOutcome
+	words := strings.TrimSpace(text)
+	if words == "" || len(words) > StopIntentTextMax {
+		return out, fmt.Errorf("%w: words must be 1..%d characters", ErrStopInvalid, StopIntentTextMax)
+	}
+	if !workRecordID.MatchString(intentID) {
+		return out, fmt.Errorf("%w: intent id must be 1..128 letters, digits, _ or -", ErrStopInvalid)
+	}
+	if messageID <= 0 {
+		return out, fmt.Errorf("%w: a request is named by its message id", ErrStopInvalid)
+	}
+	key := stopKey{userID: userID, id: intentID}
+	if prior, used, same := e.recallStop(key, words); used {
+		if !same {
+			return out, ErrStopConflict
+		}
+		// The delivery the first attempt reached, without a second hop. The
+		// platform would also replay it; this is the same bargain one step
+		// earlier. Only a delivery is ever in this table (below), so a replay
+		// can never be a refusal reported as one — which would be the one lie
+		// this whole path exists to avoid.
+		replay := prior
+		replay.Delivery = StopReplayed
+		replay.Message = nil
+		return replay, nil
+	}
+	conv, err := e.store.Conversation(ctx, userID)
+	if err != nil {
+		return out, err
+	}
+	if conv.platformSessionID == "" {
+		return out, ErrNoConversation
+	}
+	row, err := e.store.Request(ctx, userID, conv.ID, messageID)
+	if err != nil {
+		return out, err
+	}
+	ticket, seq, ok := row.Receipt()
+	if row.Role != RoleUser || !ok {
+		return out, ErrRequestUnidentified
+	}
+	out.MessageID = row.ID
+	answer, status, err := e.steerPlatform(ctx, conv.platformSessionID, words, ticket, seq)
+	if err != nil {
+		return out, fmt.Errorf("convey the intent: %w", err)
+	}
+	switch status {
+	case http.StatusOK, http.StatusConflict:
+		// Both are answers about this request. 200 is a delivery, 409 a named
+		// refusal — and the refusal carries the receipt's own state, which is
+		// the thing a person acts on.
+	case http.StatusNotFound:
+		// The platform no longer has this session, so the run that took the
+		// request is gone with it.
+		return out, ErrStopUnavailable
+	case http.StatusUnprocessableEntity, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		// A workload type that takes no mid-turn message, or a control plane
+		// without the route. The session is fine; this path does not exist for
+		// it.
+		return out, ErrStopUnsupported
+	case http.StatusBadRequest:
+		// The platform could not read the receipt. That is this server's
+		// doing, not the person's, so it is not reported as their refusal.
+		return out, fmt.Errorf("%w: the platform could not read that request's receipt", ErrRequestUnidentified)
+	default:
+		return out, platformError("steer", status, answer.raw)
+	}
+	if answer.Target != nil {
+		target := requestFrom(row, *answer.Target)
+		if target.Seq == 0 {
+			target.Seq = seq
+		}
+		out.Target = &target
+		// An ending is reported by the target and by nothing else. A delivered
+		// intent does not fill these in, which is what keeps "the turn was
+		// told" apart from "the turn stopped".
+		out.Ended = target.State == RequestDone
+		out.EndStatus = target.EndStatus
+	}
+	switch {
+	case answer.Status == steerApplied && answer.Replayed:
+		// The run had already taken these words for this receipt. It reached
+		// the turn once and must not be stored a second time.
+		out.Delivery = StopReplayed
+	case answer.Status == steerApplied:
+		out.Delivery = StopDelivered
+		// Delivered means it is part of that turn, so it reads as a message
+		// that went out — the same thing the ordinary mid-turn path does when
+		// the turn takes it. Stored without a receipt of its own: the turn's
+		// receipt belongs to the request that started it.
+		sent, aErr := e.store.AppendMessage(context.WithoutCancel(ctx), userID, conv.ID, RoleUser, words)
+		if aErr != nil {
+			e.logger.Error("chat: save a delivered stop intent", "user", userID, "err", aErr)
+		} else {
+			out.Message = &sent
+		}
+	default:
+		out.Delivery = StopRefused
+		out.Reason = strings.TrimSpace(answer.Reason)
+	}
+	if out.Delivery != StopRefused {
+		// Only a delivery is remembered, and that matters twice over.
+		//
+		// A remembered refusal would come back as `replayed` on the retry, which
+		// reads as "the turn was told" — the exact confusion between a delivery
+		// and an ending that the two fields above exist to prevent. And there is
+		// nothing to be idempotent about: the words never reached a turn, so
+		// asking again is one question, not two instructions. The answer the
+		// second ask gets is also the better one, because the request has
+		// meanwhile moved and the fresh refusal says where it is now.
+		e.rememberStop(key, stopRecord{text: words, outcome: out})
+	}
+	return out, nil
+}
+
+// readRequestState asks the session's own run where one receipt stands.
+//
+// It reads with the conversation's current cursor rather than from the start:
+// the answer wanted is the receipt's, and the output beside it is a page this
+// caller throws away. Nothing here stores a cursor — the catch-up owns that,
+// and moving it from a read taken to answer a picker would skip turns the
+// history has not stored yet.
+func (e *Engine) readRequestState(
+	ctx context.Context, sessionID, ticket string, offset int64,
+) (steerTarget, error) {
+	body, _ := json.Marshal(map[string]any{"ticket": ticket, "offset": offset})
+	status, raw, err := e.platform.Do(ctx, http.MethodPost, "/sessions/"+url.PathEscape(sessionID)+"/read", body)
+	if err != nil {
+		return steerTarget{}, fmt.Errorf("read a request's receipt: %w", err)
+	}
+	switch status {
+	case http.StatusOK:
+	case http.StatusNotImplemented, http.StatusBadRequest:
+		// A session whose pod does not resolve receipts on this path. Answering
+		// about the page it did return would be answering about the whole
+		// conversation when one request was asked about.
+		return steerTarget{}, ErrStopUnsupported
+	case http.StatusConflict, http.StatusNotFound:
+		return steerTarget{}, ErrStopUnavailable
+	default:
+		return steerTarget{}, platformError("read", status, raw)
+	}
+	var decoded struct {
+		Turn *steerTarget `json:"turn"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return steerTarget{}, fmt.Errorf("decode a request's receipt: %w", err)
+	}
+	if decoded.Turn == nil {
+		// The pod answered its page and said nothing about the receipt. That is
+		// a platform that does not resolve receipts here, not a request in an
+		// unclear state.
+		return steerTarget{}, ErrStopUnsupported
+	}
+	return *decoded.Turn, nil
+}
+
+// requestFrom is the one place a platform receipt state becomes one of this
+// package's. Keeping it in one function is what makes Stoppable and State
+// agree everywhere: a word the platform adds later maps to RequestUnknown and
+// is not stoppable, rather than falling through to whatever the last reader
+// assumed.
+func requestFrom(row Message, target steerTarget) InFlightRequest {
+	out := InFlightRequest{
+		MessageID: row.ID,
+		Content:   row.Content,
+		CreatedAt: row.CreatedAt,
+		Seq:       target.Seq,
+	}
+	switch target.State {
+	case platformTicketRunning:
+		out.State, out.Stoppable = RequestRunning, true
+	case platformTicketQueued:
+		out.State = RequestQueued
+	case platformTicketDone:
+		out.State, out.EndStatus = RequestDone, target.EndStatus
+	case platformTicketUnknownRun:
+		out.State = RequestLost
+	case platformTicketExpired:
+		out.State = RequestExpired
+	case platformTicketAbsent:
+		out.State = RequestAbsent
+	default:
+		out.State = RequestUnknown
+	}
+	return out
+}

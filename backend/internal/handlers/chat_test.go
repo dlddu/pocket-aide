@@ -35,6 +35,56 @@ type chatPlatform struct {
 	// workQueries is every query string the work routes were asked with, so a
 	// test can show what the app's page request became on the way out.
 	workQueries []string
+	// running is the platform's own receipt book as the targeted mid-turn path
+	// reads it (session-platform AC-N11·AC-J9): which receipts this run reports
+	// as the turn that is up. It is set by a test rather than derived from the
+	// transcript above, because this fake finishes every turn as it is written —
+	// the book and the transcript are two surfaces of the same platform here,
+	// and the routes under test read only the book.
+	running map[string]bool
+	// steerStatus, when set, is answered for every targeted steer instead of
+	// resolving the receipt.
+	steerStatus int
+	// steeredTickets is every receipt a steer named, so a test can show the one
+	// the route sent and that a refusal sent nothing.
+	steeredTickets []string
+}
+
+// seq of a receipt this fake issued, or 0 when it issued no such receipt.
+func (p *chatPlatform) ticketSeq(ticket string) int {
+	var run string
+	var seq int
+	if n, err := fmt.Sscanf(ticket, "%1s-%d", &run, &seq); n != 2 || err != nil {
+		return 0
+	}
+	return seq
+}
+
+// turnOf is the run's answer about one receipt, in the platform's own words.
+func (p *chatPlatform) turnOf(ticket string) map[string]any {
+	out := map[string]any{"ticket": ticket, "epoch": "r", "seq": p.ticketSeq(ticket)}
+	if p.running[ticket] {
+		out["state"] = "running"
+		return out
+	}
+	if p.ticketSeq(ticket) == 0 {
+		out["state"] = "absent"
+		return out
+	}
+	out["state"], out["endStatus"] = "done", "ok"
+	return out
+}
+
+func (p *chatPlatform) setRunning(ticket string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.running[ticket] = true
+}
+
+func (p *chatPlatform) steered() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.steeredTickets...)
 }
 
 func (p *chatPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -67,12 +117,42 @@ func (p *chatPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		seq := strings.Count(p.transcript[id], "input seq=") + 1
 		p.transcript[id] += fmt.Sprintf("\x1esession-platform input seq=%d\n%s\n\x1esession-platform output seq=%d\nre: %s\n\x1esession-platform end seq=%d status=ok\n",
 			seq, body["payload"], seq, body["payload"], seq)
-		_, _ = w.Write([]byte(`{}`))
+		// The receipt that names *this* request, which the app's later intent
+		// is resolved against.
+		_ = json.NewEncoder(w).Encode(map[string]any{"ticket": fmt.Sprintf("r-%d", seq), "accepted_seq": seq})
 	case strings.HasSuffix(path, "/read"):
 		id := strings.Split(path, "/")[2]
 		t := p.transcript[id]
 		offset := int(body["offset"].(float64))
-		_ = json.NewEncoder(w).Encode(map[string]any{"payload": t[min(offset, len(t)):], "nextOffset": len(t)})
+		page := map[string]any{"payload": t[min(offset, len(t)):], "nextOffset": len(t)}
+		if ticket, named := body["ticket"].(string); named && ticket != "" {
+			page["turn"] = p.turnOf(ticket)
+		}
+		_ = json.NewEncoder(w).Encode(page)
+	case strings.HasSuffix(path, "/steer"):
+		if p.steerStatus != 0 {
+			w.WriteHeader(p.steerStatus)
+			_, _ = w.Write([]byte(`{"status":"rejected","reason":"forced"}`))
+			return
+		}
+		ticket, _ := body["ticket"].(string)
+		if ticket == "" {
+			// The untargeted path an ordinary send uses; these tests never
+			// assert on it, and it must stay refusable without affecting them.
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"status":"rejected","reason":"no turn"}`))
+			return
+		}
+		answer := map[string]any{"ticket": ticket, "target": p.turnOf(ticket)}
+		if !p.running[ticket] {
+			answer["status"], answer["reason"] = "rejected", "the receipt is not the running turn"
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(answer)
+			return
+		}
+		p.steeredTickets = append(p.steeredTickets, ticket)
+		answer["status"] = "applied"
+		_ = json.NewEncoder(w).Encode(answer)
 	case strings.Contains(path, "/work/tasks"):
 		p.workQueries = append(p.workQueries, r.URL.RawQuery)
 		if p.workStatus != 0 {
@@ -102,7 +182,10 @@ func newChatRouter(t *testing.T) (http.Handler, *chatPlatform, *chat.Engine) {
 	if _, err := conn.Exec(`INSERT INTO users (id, oidc_sub) VALUES (1, 'u1'), (2, 'u2')`); err != nil {
 		t.Fatalf("seed users: %v", err)
 	}
-	platform := &chatPlatform{transcript: map[string]string{}, work: `{"tasks":[],"next_cursor":""}`}
+	platform := &chatPlatform{
+		transcript: map[string]string{}, work: `{"tasks":[],"next_cursor":""}`,
+		running: map[string]bool{},
+	}
 	srv := httptest.NewServer(platform)
 	t.Cleanup(srv.Close)
 	store := chat.New(conn)
@@ -115,6 +198,8 @@ func newChatRouter(t *testing.T) (http.Handler, *chatPlatform, *chat.Engine) {
 	r.Post("/api/chat/messages", handlers.SendChatMessage(engine))
 	r.Delete("/api/chat/queue", handlers.CancelQueuedChatMessage(engine))
 	r.Post("/api/chat/refresh-plugins", handlers.RefreshChatPlugins(engine))
+	r.Get("/api/chat/requests", handlers.GetChatRequests(engine))
+	r.Post("/api/chat/requests/{messageID}/stop", handlers.PostChatStopRequest(engine))
 	return r, platform, engine
 }
 
