@@ -47,9 +47,10 @@ class ChatMonitorTest {
            {"turn_id":42,"task_id":"t-a","request_id":"req-2","outcome":"waiting","attempts":1},
            {"turn_id":43,"task_id":"t-b","request_id":"req-3","outcome":"unobserved",
             "unobserved":true,"attempts":1},
-           {"turn_id":44,"task_id":"t-b","request_id":"req-4","outcome":"running","turn":9,"attempts":1}
+           {"turn_id":44,"task_id":"t-b","request_id":"req-4","outcome":"running","turn":9,"attempts":1},
+           {"turn_id":45,"task_id":"t-c","request_id":"req-5","outcome":"done","turn":4,"attempts":1}
          ],
-         "counts":{"waiting":1,"running":1,"lost":1,"unknown":1,"total":4},
+         "counts":{"waiting":1,"running":2,"lost":1,"unknown":1,"total":5},
          "activity":{"this_run_only":true,"observed":true,"kept":4,
            "turns":[
              {"receipt":"e7-9","state":"running","turn":9},
@@ -100,12 +101,41 @@ class ChatMonitorTest {
 
         val summary = view.summary()
         assertEquals(
-            ChatMonitorSummary.Standing(working = true, running = 1, waiting = 1, attention = 2),
+            ChatMonitorSummary.Standing(working = true, running = 1, waiting = 1, attention = 2, ended = 1),
             summary,
         )
         val said = monitorSummaryText(summary, null)
         assertTrue(said, said.contains("모니터 실행 중"))
         assertTrue(said, said.contains("확인 필요 2건"))
+    }
+
+    // The platform keeps a request whose turn already ended on its queue, and
+    // counts it as in flight, until the next request's sweep removes it. That
+    // row must say its turn is over — not that the monitor is still on it — and
+    // must not be counted as being carried.
+    @Test
+    fun `a request whose turn ended does not read as still being handled`() = runTest {
+        reply(pairedBody)
+        val view = api().chatMonitor()
+
+        val ended = view.requests.single { it.requestId == "req-5" }
+        assertTrue(ended.turnEnded)
+        val said = monitorRequestText(ended)
+        assertTrue(said, said.contains("4번째 회차에서 받아 갔고 그 회차는 끝났어요"))
+        assertTrue(said, said.contains("다음 요청을 보낼 때 정리돼요"))
+        assertFalse(said, said.contains("처리하고 있어요"))
+
+        val summary = monitorSummaryText(view.summary(), null)
+        assertTrue(summary, summary.contains("처리 중 1건"))
+        assertTrue(summary, summary.contains("회차 끝남 1건"))
+
+        // A turn still queued or running stays "처리하고 있어요".
+        assertFalse(view.requests.single { it.requestId == "req-4" }.turnEnded)
+        // A lost row is never an ended turn, whatever word it carries.
+        assertFalse(ChatMonitorRequest(outcome = "done", lost = true, turn = 3).turnEnded)
+        // Without a turn number the row still says the turn is over.
+        val noSeq = monitorRequestText(ChatMonitorRequest(taskId = "t-d", outcome = "absent"))
+        assertTrue(noSeq, noSeq.contains("한 회차에서 받아 갔고 그 회차는 끝났어요"))
     }
 
     // A failed read marks the reading as stale. It does not blank it: the
