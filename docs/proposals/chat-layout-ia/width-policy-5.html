@@ -975,7 +975,7 @@ function taskDetail(opts) {
     <div class="detail-hd">
       ${o.back ? `<button class="back-btn" data-act="${o.back.act}">${IC.chevL}<span>${esc(o.back.label)}</span></button>` : ""}
       <div class="detail-hd-main">
-        <div class="detail-title">${esc(t.title)}</div>
+        <div class="detail-title" id="detail-focus" tabindex="-1">${esc(t.title)}</div>
         <div class="detail-id">작업 ID ${esc(t.id)}</div>
       </div>
       ${o.extra || ""}
@@ -1031,12 +1031,17 @@ function bodyFor() {
     </div>`;
   }
 
-  if (p === "W2") {   // 넓은 화면: 목록 상주 + 오른쪽이 대화↔상세
-    const right = (step === "read" || S.right === "detail")
-      ? taskDetail({ extra:`<button class="ghost-btn" data-act="right-chat">대화 보기</button>` })
-      : chatScreen({ sub:"왼쪽 목록은 그대로 남아 있어요" });
+  if (p === "W2") {   // 넓은 화면: 목록 상주 + 오른쪽이 대화↔상세 (같은 자리에서 토글)
+    const onDetail = (step === "read" || S.right === "detail");
+    const openT = S.openId ? task(S.openId) : null;
+    const right = onDetail
+      ? taskDetail({ extra:`<button class="ghost-btn" data-act="right-chat">대화로</button>` })
+      : chatScreen({
+          sub: openT ? "쓰던 초안은 그대로예요 — 오른쪽만 바뀌고 왼쪽 목록은 남아 있어요"
+                     : "왼쪽 목록에서 작업을 고르면 이 자리에 상세가 열려요",
+          action: openT ? { act:"right-detail", label:`작업으로 · ${openT.title.slice(0, 12)}` } : null });
     return `<div class="cols">
-      <div class="col narrowcol">${listPlain(p === "W5" ? "넓은 화면에서는 목록이 홈이에요" : "목록은 왼쪽에 상주해요")}</div>
+      <div class="col narrowcol">${listPlain("목록은 왼쪽에 상주해요 — 여기서 다음 작업을 골라요")}</div>
       <div class="colrule" aria-hidden="true"></div>
       <div class="col">${right}</div>
     </div>`;
@@ -1142,7 +1147,8 @@ document.addEventListener("click", (e) => {
                           if (S.pol === "W3") { S.w3chat = true; }   // W3 은 단계가 아니라 전환이다
                           else { S.step = "open"; S.right = "chat"; }
                           S.focusAfter = '[data-act="draft"]'; render(); return; }
-  if (act === "right-chat"){ S.right = "chat"; S.step = "pick"; render(); return; }
+  if (act === "right-chat"){ S.right = "chat"; S.step = "pick"; S.focusAfter = '[data-act="draft"]'; render(); return; }
+  if (act === "right-detail"){ S.right = "detail"; S.step = "read"; S.focusAfter = '#detail-focus'; render(); return; }
   if (act === "go-chat-full") { saveScroll(); S.w5chat = true; S.focusAfter = '[data-act="draft"]'; render(); return; }
   if (act === "w5-back") { S.w5chat = false; render(); return; }
   if (act === "w3-back") { S.w3chat = false; S.focusAfter = '[data-act="open-picker"]'; render(); return; }
@@ -1150,7 +1156,7 @@ document.addEventListener("click", (e) => {
   if (act === "close-picker"){ S.overlay = null; S.step = S.openId ? "read" : "open"; S.focusAfter = '[data-act="open-picker"]'; render(); return; }
   if (act === "open") {
     saveScroll(); S.openId = v; resetTaskScoped(); S.overlay = null; S.step = "read"; S.right = "detail";
-    S.focusAfter = '.detail-title'; render(); return;
+    S.focusAfter = '#detail-focus'; render(); return;
   }
   if (act === "pick")  { const t = cur(); S.picked = Number(v); S.request = t.choices[Number(v)].split(" — ")[0]; S.stored = false; render(); return; }
   if (act === "store") { if (S.request.trim()) S.stored = true; render(); return; }
