@@ -401,36 +401,51 @@ func TestMonitorLog_AReceiptFromAGoneRunIsItsOwnAnswer(t *testing.T) {
 	}
 }
 
-// A turn still running has no final answer yet, and what the lane's scrollback
-// carried is shown without the transcript's own framing — the markers are the
-// platform's bookkeeping, not anybody's words.
-func TestMonitorLog_ARunningTurnIsMarkedAndCarriesNoFraming(t *testing.T) {
+// A turn with no final answer — still running, or ended badly — shows no
+// answer at all rather than the lane's scrollback. The payload the platform
+// sends beside a receipt is every turn of the run from offset 0, prompts
+// included, so showing it would put the monitor's whole run (and the parent's
+// handed-over words) in one turn's log.
+func TestMonitorLog_ATurnWithNoFinalAnswerShowsNoScrollback(t *testing.T) {
 	store, engine, platform := monitorEngine(t)
 	bindSession(t, store, 1, "s-pair")
-	framed, err := json.Marshal("\x1esession-platform agent: output seq=9\n작업을 훑고 있어요\n")
+	scrollback, err := json.Marshal("\x1esession-platform agent: input seq=1\n부모가 넘긴 첫 요청\n" +
+		"\x1esession-platform agent: output seq=1\n앞 회차의 답\n" +
+		"\x1esession-platform agent: output seq=9\n작업을 훑고 있어요\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 	platform.laneRead["e7-9"] = `{
-	  "payload": ` + string(framed) + `,
+	  "payload": ` + string(scrollback) + `,
 	  "turn": {"ticket": "e7-9", "epoch": "e7", "seq": 9, "state": "running"}
 	}`
+	platform.laneRead["e7-8"] = `{
+	  "payload": ` + string(scrollback) + `,
+	  "turn": {"ticket": "e7-8", "epoch": "e7", "seq": 8, "state": "done",
+	    "status": "error", "ended_at": "2026-12-09T00:00:00Z"}
+	}`
 
-	log, err := engine.MonitorLog(context.Background(), 1, "e7-9")
+	running, err := engine.MonitorLog(context.Background(), 1, "e7-9")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if log.Ended || !log.Partial {
-		t.Errorf("a running turn = %+v, want not ended and marked as still changing", log)
+	if running.Ended || !running.Partial {
+		t.Errorf("a running turn = %+v, want not ended and marked as still changing", running)
 	}
-	if log.Failed {
+	if running.Failed {
 		t.Error("a turn that has not ended was shown as failed")
 	}
-	if strings.Contains(log.Answer, "session-platform") || strings.Contains(log.Answer, "\x1e") {
-		t.Errorf("the answer carried the transcript's own framing: %q", log.Answer)
+	failed, err := engine.MonitorLog(context.Background(), 1, "e7-8")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(log.Answer, "작업을 훑고 있어요") {
-		t.Errorf("the answer = %q, want what the monitor had written so far", log.Answer)
+	if !failed.Ended || !failed.Failed {
+		t.Errorf("a turn that ended badly = %+v, want ended and failed", failed)
+	}
+	for _, log := range []chat.MonitorLog{running, failed} {
+		if log.Answer != "" {
+			t.Errorf("turn %d answered with the lane's scrollback: %q", log.Turn, log.Answer)
+		}
 	}
 }
 
