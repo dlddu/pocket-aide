@@ -73,7 +73,17 @@ data class ChatMonitorRequest(
     val turn: Int = 0,
     val attempts: Long = 0,
     @SerialName("handed_at") val handedAt: String = "",
-)
+) {
+    /**
+     * The monitor took this prompt and the turn it became is no longer live:
+     * the lane answered `done`, or no longer holds the receipt (`absent`,
+     * `expired`) in a run that is still the current one. The row stays on the
+     * platform's queue only until the next request's sweep removes it, so it
+     * must not read as work in progress.
+     */
+    val turnEnded: Boolean
+        get() = !lost && !unobserved && outcome in ChatMonitorOutcome.TURN_ENDED
+}
 
 @Serializable
 data class ChatMonitorCounts(
@@ -216,13 +226,17 @@ sealed interface ChatMonitorSummary {
     /**
      * The monitor answered. [running] is what it is carrying, [waiting] what is
      * still owed to it, and [attention] is what needs somebody to look —
-     * prompts lost with a restart plus rows nobody could ask about.
+     * prompts lost with a restart plus rows nobody could ask about. [ended] is
+     * a request whose turn the monitor already took and finished but whose row
+     * is still on the platform's queue: it is not being carried any more, so it
+     * is kept out of [running].
      */
     data class Standing(
         val working: Boolean,
         val running: Int,
         val waiting: Int,
         val attention: Int,
+        val ended: Int = 0,
     ) : ChatMonitorSummary
 }
 
@@ -237,9 +251,14 @@ fun ChatMonitor.summary(): ChatMonitorSummary {
     val answered = lane
     if (!paired) return ChatMonitorSummary.NotPaired
     if (answered == null || !answered.observed) return ChatMonitorSummary.Unobserved
+    // The platform counts a request whose turn has ended as in flight until its
+    // row is swept, and the sweep only runs when the next request is sent. Left
+    // as it is, a turn finished hours ago reads as work still under way.
+    val ended = requests.count { it.turnEnded }
     return ChatMonitorSummary.Standing(
         working = answered.working,
-        running = counts?.running ?: 0,
+        running = ((counts?.running ?: 0) - ended).coerceAtLeast(0),
+        ended = ended,
         waiting = counts?.waiting ?: 0,
         attention = (counts?.lost ?: 0) + (counts?.unknown ?: 0),
     )

@@ -115,6 +115,7 @@ fun monitorSummaryText(summary: ChatMonitorSummary?, error: ChatMonitorError?): 
             if (summary.running > 0) parts += "처리 중 ${summary.running}건"
             if (summary.waiting > 0) parts += "대기 ${summary.waiting}건"
             if (summary.attention > 0) parts += "확인 필요 ${summary.attention}건"
+            if (summary.ended > 0) parts += "회차 끝남 ${summary.ended}건"
             if (parts.size == 1) parts += "맡긴 요청 없음"
             parts.joinToString(" · ") + stale
         }
@@ -351,6 +352,12 @@ fun monitorRequestText(request: ChatMonitorRequest): String {
             "$task · 모니터에 물어보지 못해 지금 어떤 상태인지 알 수 없어요$retry"
         request.outcome == ChatMonitorOutcome.WAITING ->
             "$task · 아직 모니터가 가져가지 않았어요$retry"
+        // Checked before the turn number: a turn that has ended still carries
+        // its number, and "처리하고 있어요" for it was the wrong sentence.
+        request.turnEnded -> {
+            val which = if (request.turn > 0) "${request.turn}번째 회차에서" else "한 회차에서"
+            "$task · 모니터가 $which 받아 갔고 그 회차는 끝났어요 — 이 줄은 다음 요청을 보낼 때 정리돼요$retry"
+        }
         request.turn > 0 ->
             "$task · 모니터가 ${request.turn}번째 회차로 처리하고 있어요$retry"
         else ->
@@ -423,4 +430,12 @@ private fun Centre(content: @Composable () -> Unit) {
 /** The outcome words the platform sends. Keep in step with `ChatMonitor`'s backend. */
 object ChatMonitorOutcome {
     const val WAITING = "waiting"
+
+    /**
+     * The lane's own words for a receipt whose turn is no longer live in the
+     * current run. Kept in step with dlddu/session-platform
+     * `data-plane/cmd/agent/turn_ticket.go` (done, absent, expired); any other
+     * word still reads as the monitor holding the prompt.
+     */
+    val TURN_ENDED = setOf("done", "absent", "expired")
 }
