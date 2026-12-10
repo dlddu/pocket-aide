@@ -347,7 +347,7 @@ class ChatTaskPanelInteractionTest {
         compose.onNodeWithText("도는 작업").performClick()
         compose.waitForIdle()
 
-        compose.onNodeWithTag("chat.tasks.detail.question").assertTextContains("원장에 적혀 있지 않아요.")
+        compose.onNodeWithTag("chat.tasks.detail.question").assertTextContains("기록에 적혀 있지 않아요.")
     }
 
     // ── 보낼 문장 ───────────────────────────────────────────────────────────
@@ -755,7 +755,7 @@ class ChatTaskPanelInteractionTest {
         compose.onAllNodesWithTag("chat.tasks.detail.choiceTurn").assertCountEquals(0)
         compose.onAllNodesWithText("CI 가 왜 빨간지 봐 줘").assertCountEquals(0)
         compose.onNodeWithTag("chat.tasks.detail.question")
-            .assertTextContains("원장에 적혀 있지 않아요.", substring = true)
+            .assertTextContains("기록에 적혀 있지 않아요.", substring = true)
         compose.onNodeWithTag("chat.tasks.detail.noChoices").assertIsDisplayed()
     }
 

@@ -273,7 +273,7 @@ private fun Field(label: String, value: String, tag: String) {
             color = ink.copy(alpha = MUTED_OPACITY),
         )
         Text(
-            if (recorded) value else "원장에 적혀 있지 않아요.",
+            if (recorded) value else "기록에 적혀 있지 않아요.",
             style = DesignTokens.Typography.style(DesignTokens.Typography.body),
             color = ink,
             modifier = Modifier
