@@ -1,6 +1,6 @@
 ---
 type: mockup-copy-map
-last_updated: 2026-11-09
+last_updated: 2026-12-10
 ---
 
 # 카피 ↔ 구현 대응표
@@ -40,8 +40,8 @@ last_updated: 2026-11-09
 
 | 표 | 판정 | 행 수 |
 |---|---|---|
-| A | 일치 | 211 |
-| A | 데이터 | 14 |
+| A | 일치 | 212 |
+| A | 데이터 | 13 |
 | A | 비표시 | 44 |
 | A | 기준 4 | 5 |
 | A | 구현 대기 | 5 |
@@ -354,8 +354,8 @@ last_updated: 2026-11-09
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | `회사` | 일치 | `screen-scratchpad` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | `루틴` | 일치 | `screen-routines` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | `알림 기록` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
-| `android/app/src/main/java/com/dlddu/pocketaide/ui/RootScreen.kt` | `$approvalBadge` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
-| `android/app/src/main/java/com/dlddu/pocketaide/ui/RootScreen.kt` | `$scratchpadBadge` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | `커밋 상태` | 일치 | `screen-scratchpad` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/ui/RootScreen.kt` | `$badge` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/RootScreen.kt` | `알림 권한이 꺼져 있어 PR 푸시가 도착하지 않습니다. 설정에서 켜기` | 일치 | `screen-pr-monitor-history` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/widget/PocketAideWidget.kt` | `${UpcomingEvents.startLabel(event, entry.date)} ${event.title}` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/widget/WidgetHeaderLayout.kt` | `${UpcomingEvents.startLabel(event, now)} ${event.title}` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
