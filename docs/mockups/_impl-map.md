@@ -79,6 +79,7 @@ last_updated: 2026-11-16
 | `android/app/src/main/java/com/dlddu/pocketaide/designsystem/components/SwipeToDelete.kt` | 컴포넌트 | — | `SwipeToDelete` — 스와이프 삭제 행 |
 | `android/app/src/main/java/com/dlddu/pocketaide/keyboard/KeyboardStyle.kt` | 토큰 | — | `tokens.md` §1.8 키보드 보조 토큰 — 입력기 표면·키·잉크·강조 값(라이트/다크) |
 | `android/app/src/main/java/com/dlddu/pocketaide/keyboard/PocketAideKeyboardService.kt` | 미구현 | `screen-keyboard-extension` | 키보드 확장 골격(삽입 버튼·다음 키보드 버튼)뿐 |
+| `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationActionReceiver.kt` | 비렌더링 | — | 시스템 알림 액션 수신기 — 「읽음」 액션(외부 알림 읽음 처리·알림 취소·위젯 새로고침)을 건다. Compose 화면을 그리지 않는다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationDetailSheet.kt` | 부분 | `screen-external-notifications` | 알림 상세 시트 — `ExternalNotificationDetailSheet`·`Rule`·`MetaRow`(발신자·요청자·배달 상태·시각) |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotifications.kt` | 비렌더링 | — | 알림 도메인 — 읽음 처리·호출자·요청자·배달 상태·시각 표기 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationsScreen.kt` | 화면 | `screen-external-notifications` | 알림 기록 화면 전체 — `ExternalNotificationsScreen`·`Header`·`EmptyState`·`NotificationRowCard`(목록 헤더·미확인 배지·행·빈 상태·오류). 상세는 `notifications/ExternalNotificationDetailSheet.kt` 행 |
