@@ -296,12 +296,12 @@
   3. `timeoutSeconds`=5인 요청 R3의 푸시를 6초 뒤에 열어 「거절」을 고른다.
   4. 비행기 모드를 켜고 요청 R4의 푸시(비행기 모드 전에 도착한 것)에서 「거절」을 고른다.
 - **기대 결과**:
-  - 1단계: 잠금 해제 없이 처리되고 R1은 `REJECTED`. 결과가 알림으로 안내된다.
+  - 1단계: 잠금 해제 없이 처리되고 R1은 `REJECTED`. 결과가 알림으로 안내된다 — Android 는 결정이 서버에 기록되면 알림을 지운다(2026-11-09 #399)·이미 처리됨·만료(409)·네트워크 실패처럼 결정이 반영되지 않은 경우는 결과 알림이 남는다.
   - 2단계: 먼저 잠금 해제(Face ID/암호)를 요구하고, 해제한 뒤에 R2가 `APPROVED`. 해제를 취소하면 `PENDING` 그대로다.
   - 3단계: R3은 결정되지 않고(`EXPIRED`) 「만료됨」이 안내된다.
   - 4단계: R4는 `PENDING` 그대로이고 실패가 안내된다. 네트워크가 돌아와도 자동으로 결정되지 않는다.
 - **검증 AC**: AC11
-- **구현 상태**: 구현됨 — 승인 요청 푸시는 `aps.category` `APPROVAL_REQUEST`로 오고, 앱은 실행될 때 그 카테고리에 「승인」·「거절」 알림 액션을 등록한다. 「승인」은 잠금 해제를 요구하는 액션(`authenticationRequired`)이라 해제를 취소하면 앱에 전달되지 않고 요청은 `PENDING` 그대로다(2단계). 「거절」은 잠금 상태에서 바로 실행된다(1단계). 액션을 고르면 앱은 화면을 열지 않고 결정 API(`POST /api/approvals/{id}/approve`·`reject`)를 부르고, 같은 알림을 결과로 교체한다: 성공이면 「승인됨 — <요청 내용 첫 줄>」·「거절됨 — …」, 409면 「만료된 요청이라 결정되지 않았습니다」(3단계)·「이미 처리된 요청입니다 — <상태>」, 네트워크 오류면 「결정되지 않았습니다. 연결을 확인한 뒤 다시 시도하세요」다(4단계 — 다시 보내지 않아 네트워크가 돌아와도 결정되지 않는다). 잠금 해제 요구와 잠금화면의 액션 표시는 실기기에서 확인한다(서두 전제).
+- **구현 상태**: 구현됨 — 승인 요청 푸시는 `aps.category` `APPROVAL_REQUEST`로 오고, 앱은 실행될 때 그 카테고리에 「승인」·「거절」 알림 액션을 등록한다. 「승인」은 잠금 해제를 요구하는 액션(`authenticationRequired`)이라 해제를 취소하면 앱에 전달되지 않고 요청은 `PENDING` 그대로다(2단계). 「거절」은 잠금 상태에서 바로 실행된다(1단계). 액션을 고르면 앱은 화면을 열지 않고 결정 API(`POST /api/approvals/{id}/approve`·`reject`)를 부르고, 결정 결과를 알린다: **안드로이드는 결정이 서버에 기록되면 알림을 지운다**(2026-11-09 #399 — `approvals/ApprovalActionReceiver.kt` 가 `Decided` 면 알림을 cancel 한다), 409면 「만료된 요청이라 결정되지 않았습니다」(3단계)·「이미 처리된 요청입니다 — <상태>」, 네트워크 오류면 「결정되지 않았습니다. 연결을 확인한 뒤 다시 시도하세요」다(4단계 — 다시 보내지 않아 네트워크가 돌아와도 결정되지 않는다). iOS 는 성공 시 같은 알림을 「승인됨 — <요청 내용 첫 줄>」·「거절됨 — …」로 교체한다. 잠금 해제 요구와 잠금화면의 액션 표시는 실기기에서 확인한다(서두 전제).
 - **관련 코드 테스트**: `ios/PocketAideUnitTests/ApprovalPushPayloadTests.swift` — `testLockScreenActionsMapToDecisionsAndReportTheResult`, `backend/internal/approvalpush/notifier_test.go` — `TestSendGoesToEveryDeviceOfTheOwner`, `backend/internal/apns/payload_test.go` — `TestSendWithDataReportsRejections`
 
 
