@@ -331,8 +331,8 @@ class ChatTaskTurnsRenderTest {
     @Test
     fun aFieldTheRecordsNeverHadSaysSoRatherThanShowingABlank() {
         start(ChatTaskTurnsUiState(), task = task.copy(description = "", completionCriteria = ""), open = false)
-        compose.onNodeWithTag("chat.tasks.detail.description").assertTextEquals("원장에 적혀 있지 않아요.")
-        compose.onNodeWithTag("chat.tasks.detail.criteria").assertTextEquals("원장에 적혀 있지 않아요.")
+        compose.onNodeWithTag("chat.tasks.detail.description").assertTextEquals("기록에 적혀 있지 않아요.")
+        compose.onNodeWithTag("chat.tasks.detail.criteria").assertTextEquals("기록에 적혀 있지 않아요.")
     }
 
     // (4) 옛 원장 이력은 턴과 **다른 영역**으로 남고, 옮겨온 작업에서는 제목이
