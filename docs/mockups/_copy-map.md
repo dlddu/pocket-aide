@@ -1,6 +1,6 @@
 ---
 type: mockup-copy-map
-last_updated: 2026-11-09
+last_updated: 2026-12-11
 ---
 
 # 카피 ↔ 구현 대응표
@@ -40,13 +40,13 @@ last_updated: 2026-11-09
 
 | 표 | 판정 | 행 수 |
 |---|---|---|
-| A | 일치 | 211 |
+| A | 일치 | 212 |
 | A | 데이터 | 14 |
 | A | 비표시 | 44 |
 | A | 기준 4 | 5 |
 | A | 구현 대기 | 5 |
 | A | 목업 대기 | 22 |
-| B | 일치 | 279 |
+| B | 일치 | 280 |
 | B | 외부 | 129 |
 | B | 예시 데이터 | 202 |
 | B | 목업 전용 | 170 |
@@ -54,7 +54,7 @@ last_updated: 2026-11-09
 | B | 기준 4 | 4 |
 | B | 구현 대기 | 23 |
 
-## 표 A — 정방향 (구현 리터럴 → 목업) · 301행
+## 표 A — 정방향 (구현 리터럴 → 목업) · 302행
 
 | 구현 파일 | 리터럴 | 판정 | 근거 |
 |---|---|---|---|
@@ -187,6 +187,7 @@ last_updated: 2026-11-09
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationsScreen.kt` | `새 알림` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationsScreen.kt` | `받은 알림이 없어요.` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationsScreen.kt` | `등록한 호출자가 보낸 알림이 여기에 남습니다.` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationsScreen.kt` | `전체 읽음` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/prmonitor/PrMonitorGroupCard.kt` | `방금 진입` | 일치 | `screen-pr-monitor-history` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/prmonitor/PrMonitorGroupCard.kt` | `PR 없음 · ${group.headBranch} 직접 푸시` | 일치 | `screen-pr-monitor-history` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/prmonitor/PrMonitorGroupCard.kt` | `PR` | 기준 4 | 링크 칩 라벨 — 낱말 「PR」 은 목업 「↗ PR」 과 같고 `↗` 글리프 ↔ 벡터 아이콘 차이는 구조 대조의 몫 |
@@ -360,7 +361,7 @@ last_updated: 2026-11-09
 | `android/app/src/main/java/com/dlddu/pocketaide/widget/PocketAideWidget.kt` | `${UpcomingEvents.startLabel(event, entry.date)} ${event.title}` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/widget/WidgetHeaderLayout.kt` | `${UpcomingEvents.startLabel(event, now)} ${event.title}` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
 
-## 표 B — 역방향 (목업 텍스트 → 구현) · 819행
+## 표 B — 역방향 (목업 텍스트 → 구현) · 820행
 
 | 목업 | 텍스트 | 판정 | 근거 |
 |---|---|---|---|
@@ -627,6 +628,7 @@ last_updated: 2026-11-09
 | `screen-external-notifications` | `자동화가 보낸 알림 · 보낸 호출자와 요청 주체` | 일치 | `ExternalNotificationsScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-external-notifications` | `2` | 예시 데이터 | 미확인 수(헤더 배지) |
 | `screen-external-notifications` | `새 알림` | 일치 | `ExternalNotificationsScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
+| `screen-external-notifications` | `전체 읽음` | 일치 | `ExternalNotificationsScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-external-notifications` | `최근 알림` | 일치 | `ExternalNotificationsScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-external-notifications` | `homelab-k3s-mcp · SA` | 예시 데이터 | 호출자 칩 — 구현은 `ExternalNotificationFormatting.callerLabel`(「<등록 이름> · 키/SA」) |
 | `screen-external-notifications` | `09:41` | 예시 데이터 | 받은 시각 — `ExternalNotificationFormatting.time`(오늘 「HH:mm」) |
