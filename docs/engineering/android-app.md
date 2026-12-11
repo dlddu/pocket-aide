@@ -22,6 +22,7 @@
 
 - 백엔드 `/api/auth/config`가 주는 issuer·client_id·redirect_uri(Authelia 등록값 `pocketaide://oidc/callback`)로 OIDC Authorization Code + PKCE를 수행한다. 브라우저는 Custom Tabs, 콜백은 `MainActivity`의 intent-filter가 받아, 스킴(`pocketaide`, 디버그는 `pocketaide-dev`도)만 맞으면 `OidcRedirectBus`로 넘긴다 — host·path는 보지 않고 `state`로 검증한다. iOS와 달리 콜백의 `state`를 검증한다.
 - 토큰 번들은 Android Keystore AES-GCM 키로 암호화해 SharedPreferences에 저장한다(`KeystoreTokenStore`). 갱신 규칙은 iOS와 같다 — 만료 30초 전 선제 갱신, 401이면 1회 갱신 후 재시도, 갱신 4xx면 저장소 비움.
+- 인증 알림: 인증 요청이 401 이거나 세션이 끝나면 앱 전역(`ui/RootScreen.kt` 최상단)에 `ui/AuthNoticeDialog.kt` 의 알림이 뜬다 — 제목 「요청이 거절됐어요 (401)」/「로그인 화면으로 돌아왔어요」, 본문은 발생 시각 한 줄 + 사유(토큰 갱신 거절·실패·API 응답 401·토큰 읽기 실패·토큰 없음). 사유는 `auth/SignOutReason.kt` 가 만들고 `auth/AuthNotices.kt`(`SignOutReasonStore` — SharedPreferences `pocketaide.auth`) 가 세션을 기억한다. 시작할 때 `/api/me` 401 이어도 일시적 갱신 실패면 로그인 유지하고 알림만 띄운다. 목업 `screen-auth-notice`, PRD-11 AC13 · 2026-11-16 PR #407.
 
 ## 3. 푸시 (FCM)
 

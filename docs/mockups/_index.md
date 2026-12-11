@@ -1,6 +1,6 @@
 ---
 type: mockup-index
-last_updated: 2026-11-06
+last_updated: 2026-12-11
 ---
 
 # Mockup 인덱스
@@ -14,7 +14,7 @@ last_updated: 2026-11-06
 ## 메타 도구 (mockup이 아닌 갤러리 페이지)
 
 - `index.html` — 라이트 갤러리. 각 `screen-*.html`로 링크.
-- `mockups-dark.html` — **다크 변형 통합 갤러리**. 17개 `screen-*.html`의 다크 버전을 `tokens.md §1.9`(PR 모니터는 §1.11) 다크 토큰 표에 따라 일괄 변환한 결과를 단일 자족 HTML 파일에 인라인으로 통합한다. 카드 클릭 시 풀 화면이 모달로 표시. 별도 `screen-*-dark.html` 파일은 두지 않으며, 다크 변형의 시각적 검증을 단일 페이지에서 수행하기 위한 도구다. 라이트 mockup이 추가/수정되면 동일한 변환 규칙으로 본 파일도 재생성되어야 한다. PR 모니터 2화면은 `tokens.md §1.11` 다크 변형으로 변환(2026-09-30 추가). 승인 화면(`screen-approval`)도 같은 §1.11 다크 변형으로 변환(2026-10-05 추가). 세션 화면(`screen-sessions`)도 같은 규칙(승인 라이트↔다크 차분에서 뽑은 치환)으로 변환(2026-10-23 추가). 알림 기록 화면(`screen-external-notifications`)도 같은 치환으로 변환(2026-10-27 추가). 기기 이름 시트(`screen-device-name`)도 시트는 §1.11 다크, 배경은 §1.9 다짐 다크로 변환(2026-11-06 추가). 보조 텍스트·흐린 요소의 인디고 톤 중립값(`#A7A1BE`·`#8A84A3`·`#5E5779`)은 다른 영역처럼 토큰 표 밖에서 도출한 값이다.
+- `mockups-dark.html` — **다크 변형 통합 갤러리**. 18개 `screen-*.html`의 다크 버전을 `tokens.md §1.9`(PR 모니터는 §1.11) 다크 토큰 표에 따라 일괄 변환한 결과를 단일 자족 HTML 파일에 인라인으로 통합한다. 카드 클릭 시 풀 화면이 모달로 표시. 별도 `screen-*-dark.html` 파일은 두지 않으며, 다크 변형의 시각적 검증을 단일 페이지에서 수행하기 위한 도구다. 라이트 mockup이 추가/수정되면 동일한 변환 규칙으로 본 파일도 재생성되어야 한다. PR 모니터 2화면은 `tokens.md §1.11` 다크 변형으로 변환(2026-09-30 추가). 승인 화면(`screen-approval`)도 같은 §1.11 다크 변형으로 변환(2026-10-05 추가). 세션 화면(`screen-sessions`)도 같은 규칙(승인 라이트↔다크 차분에서 뽑은 치환)으로 변환(2026-10-23 추가). 알림 기록 화면(`screen-external-notifications`)도 같은 치환으로 변환(2026-10-27 추가). 기기 이름 시트(`screen-device-name`)도 시트는 §1.11 다크, 배경은 §1.9 다짐 다크로 변환(2026-11-06 추가). 보조 텍스트·흐린 요소의 인디고 톤 중립값(`#A7A1BE`·`#8A84A3`·`#5E5779`)은 다른 영역처럼 토큰 표 밖에서 도출한 값이다.
 
 ## 현재 미정의 영역
 
@@ -346,6 +346,18 @@ last_updated: 2026-11-06
 
 ---
 
+## screen-auth-notice.html
+- **시각화 대상**:
+  - 여정: (미정의)
+  - 가치: V9 (개발 워크플로우 인지 부하 감소 — 인증이 걸리면 사용자가 맡긴 세션의 상태를 볼 수 없으므로, 그 원인을 앱 전역에서 즉시 보여 준다)
+  - PRD/AC (보조): PRD-11 / AC13 앱 인증 알림(401 거절·로그인 화면 복귀 사유)
+  - 두 프레임: **401 거절 — 앱 사용 중 API 가 401**(제목 「요청이 거절됐어요 (401)」 · 본문 = 발생 시각 한 줄 + 사유), **로그인 화면 복귀 — 세션이 끝나 로그인 화면으로**(제목 「로그인 화면으로 돌아왔어요」 · 본문 = 발생 시각 한 줄 + 사유). 배경 면은 대조 범위 밖이다 — 「로그인 화면으로 돌아왔어요」 알림은 로그인 화면 위에 뜨지만 로그인 화면 자체는 대응 목업이 없다. 2026-12-11 추가 — 구현(PR #407)이 먼저 있고 문서를 뒤따라 세웠다.
+- **사용 디자인 시스템**:
+  - 패턴: 전역 확인 대화상자 — `patterns.md` 에는 등재된 패턴이 없고 구현은 Material3 `AlertDialog` 에 영역 토큰을 입힌 것이다
+  - 컴포넌트: `AlertDialog`(제목·본문·확인 버튼) · 본문 텍스트 선택(`SelectionContainer`) · 배경 면은 범위 밖
+  - 토큰: AI 채팅 영역(tokens.md §1.3 — surface #FAFAF7 · ink #1C2624 · accent sage #5E8B73). 본문 잉크 70%(`ink.copy(alpha = 0.7f)`)
+
+---
 ## 가치별 mockup 커버리지 (역인덱스)
 
 | 가치 | 시각화하는 mockup |
@@ -358,7 +370,7 @@ last_updated: 2026-11-06
 | V6 일상 정보 통합 시야 | screen-widget |
 | V7 시스템 전역 글쓰기 보조 | screen-keyboard-extension |
 | V8 일상 루틴 구조화 | screen-routines |
-| V9 개발 워크플로우 인지 부하 감소 | screen-pr-monitor-push, screen-pr-monitor-history, screen-approval, screen-sessions, screen-external-notifications, screen-device-name |
+| V9 개발 워크플로우 인지 부하 감소 | screen-pr-monitor-push, screen-pr-monitor-history, screen-approval, screen-sessions, screen-external-notifications, screen-device-name, screen-auth-notice |
 
 모든 V1~V9에 1개 이상의 mockup이 매핑됨 — 시각화 없는 가치 위험은 없음. ✅
 
@@ -376,7 +388,7 @@ last_updated: 2026-11-06
 | PRD-8 위젯 | screen-widget | AC9 임시 공간 미분류 수 영역 포함 |
 | PRD-9 키보드 확장 | screen-keyboard-extension | |
 | PRD-10 GitHub PR·CI 모니터 | screen-pr-monitor-push, screen-pr-monitor-history, screen-device-name | push=AC6·AC7 진입점, history=AC7 도착지·AC11·AC12·AC13(PR/커밋 단위 그룹핑). device-name=푸시 기기 등록 시 이름 시트(AC 미등재). AC1·AC2·AC3·AC4·AC5·AC8·AC9·AC10은 별도 mockup 필요 (열린 PR 목록·필터·인증 오류 배너·빈/로딩 상태 등) — follow-up. |
-| PRD-11 세션 플랫폼 | screen-sessions | AC3~AC12 앱 화면. AC1·AC2(인증 경계·소유권)는 백엔드 |
+| PRD-11 세션 플랫폼 | screen-sessions, screen-auth-notice | AC3~AC13 앱 화면. AC1·AC2(인증 경계·소유권)는 백엔드. auth-notice=AC13 앱 전역 인증 알림 |
 | PRD-12 승인 게이트 | screen-approval, screen-external-notifications | AC5~AC9·AC12~AC14 화면. AC10·AC11(푸시·잠금화면 액션)은 여정 mockup `JRN-approval-push-to-decision`. AC17(알림 기록)은 screen-external-notifications. 구현 전 |
 
 ## 패턴별 mockup 커버리지 (역인덱스)

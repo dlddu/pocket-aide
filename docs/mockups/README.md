@@ -16,7 +16,7 @@ open docs/mockups/index.html
 
 ## 파일 구성
 
-### 메인 탭 (앱 내부 탭 + 채팅 음성 모드 + 편집 시트)
+### 메인 탭 (앱 내부 탭 + 채팅 음성 모드 + 편집 시트 + 인증 알림)
 
 | 파일 | 화면 | PRD | 핵심 AC |
 |---|---|---|---|
@@ -33,6 +33,7 @@ open docs/mockups/index.html
 | `screen-sessions.html` | 에이전트 세션 (목록·빈 상태·오류·새 세션·타입 목록 실패·상세(에이전트·쉘)·아카이브됨·세션 동작·삭제 확인·아카이브 꺼짐) | PRD-11 | AC3 타입 카탈로그, AC4 생성, AC5 목록·상태, AC6~AC7 프롬프트·출력, AC8 아카이브, AC9 복원, AC10 삭제, AC11·AC12 오류·빈 상태 |
 | `screen-external-notifications.html` | 알림 기록 (목록·빈 상태·오류·「더 보기」 진입) | PRD-12 | AC17 알림 기록 · AC16 푸시 탭 도착지 (+PRD-8 AC6·AC8 위젯 알림 영역의 진입 대상) |
 | `screen-device-name.html` | 기기 이름 시트 (첫 등록 기본값·비어 있음) | PRD-10 | 푸시 기기 등록 — 기기 이름(AC 미등재) |
+| `screen-auth-notice.html` | 인증 알림 (401 거절·로그인 화면 복귀) | PRD-11 | AC13 앱 인증 알림 — 발생 시각과 사유를 보여 주는 전역 다이얼로그 |
 
 ### 시스템 통합
 
@@ -46,7 +47,7 @@ open docs/mockups/index.html
 ### 기타
 
 - `index.html` — 라이트 갤러리 진입 페이지
-- `mockups-dark.html` — 다크 변형 통합 갤러리 (15화면)
+- `mockups-dark.html` — 다크 변형 통합 갤러리 (16화면)
 - `_index.md` — mockup 인덱스 (SSOT)
 - `_impl-map.md` — 구현 파일(`android/`) ↔ 화면 목업 ID 매핑 (기계 판독용 — 2026-11-03 안드로이드 기준 재작성)
 - `_token-map.md` — `tokens.md` ↔ 구현 토큰(`GeneratedPalettes.kt`·`DesignTokens.kt`·`colors.xml`) 값 대응표 (기계 판독용, 검산 포함)

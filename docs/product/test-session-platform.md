@@ -13,6 +13,7 @@
 - AC10: 세션 삭제 (PRD-11)
 - AC11: 오류·한계 상황 가시화 (PRD-11)
 - AC12: 빈 상태와 로딩 상태 (PRD-11)
+- AC13: 앱 인증 알림(401 거절·로그인 화면 복귀 사유) (PRD-11)
 
 ## 달성 가치
 - V9: 개발 워크플로우 인지 부하 감소 (범위의 「지시·파악·마무리」) — 검증 대상 AC 모두 V9를 달성한다.
@@ -253,3 +254,18 @@
 - **검증 AC**: AC7, AC6
 - **구현 상태**: 구현됨 — `AgentSessionTranscript.parse`가 커서로 모은 출력을 turn으로 가르고 `SessionTranscriptView`가 turn 구획을 그린다. 응답 단계는 마커가 있으면 마커로 판정한다. 터미널 타입과 마커 없는 출력은 기존 한 덩어리 표시 그대로다.
 - **관련 코드 테스트**: `ios/PocketAideUnitTests/SessionTranscriptTests.swift` — `testSplitsEachWriteIntoInputAndOutput`·`testPromptThatLooksLikeAMarkerStaysInput`·`testFailureStatusesAndTextBetweenTurns`·`testTurnWhoseInputWasTrimmedAway`·`testIgnoresAMarkerStillArriving`·`testTrimmedOutputStartsAtAWholeTurn`·`testPhaseFollowsTurnMarkers`·`testTurnTimingShowsClockAndDuration`·`testPlainOutputStaysOneTextSegment`
+
+
+### 시나리오 15: 인증이 걸리면 그 시각과 원인을 알림으로 보여 준다
+- **사전 조건**: 사용자 A로 로그인된 상태. 저장된 로그인 토큰이 있고 「세션이 있었음」 표시가 켜져 있다.
+- **실행 단계**:
+  1. 앱을 사용하다가 인증 요청이 401 로 답한다(갱신 재시도로도 회복되지 않음).
+  2. 앱을 껐다 다시 켠다(세션이 끝나 로그인 화면으로 내려간 상태).
+  3. 「요청이 거절됐어요 (401)」 알림에서 「확인」을 누른다.
+- **기대 결과**:
+  - 1단계: 화면 위에 「요청이 거절됐어요 (401)」 알림이 뜬다. 본문 첫 줄은 발생 시각(예: 「11월 16일 오전 9:12」)이고 그 다음 줄은 사유다 — 「토큰 갱신 실패 — HTTP 503」·「API 응답 — GET /api/sessions → HTTP 401: invalid token: oidc: token is expired …」처럼 **원인이 그대로** 보인다. 앱은 로그인 상태를 유지한다(로그아웃으로 넘어가지 않는다). 본문은 길게 눌러 복사할 수 있다.
+  - 2단계: 「로그인 화면으로 돌아왔어요」 알림이 로그인 화면 위에 뜬다. 본문 첫 줄은 발생 시각이고 그 다음 줄은 사유다 — 「토큰 갱신 거절 — HTTP 400: invalid_grant: Token is not active」·「저장된 로그인 토큰을 읽지 못해 지웠어요 — AEADBadTagException: …」·「앱을 시작할 때 저장된 로그인 토큰이 없었어요. 지워진 이유는 기록되지 않았어요.」 중 하나.
+  - 3단계: 알림이 사라진다. 「로그인 화면으로 돌아왔어요」 알림을 확인하면 사유 기록까지 지워져 **같은 알림이 다시 뜨지 않는다**(401 알림은 갱신 실패 기록을 남긴다).
+- **검증 AC**: AC13
+- **구현 상태**: 구현됨 — 2026-11-16 PR #407. 알림 기계는 `android/app/src/main/java/com/dlddu/pocketaide/auth/AuthNotices.kt`, 사유 모델은 `auth/SignOutReason.kt`, 표시는 `ui/AuthNoticeDialog.kt`(`ui/RootScreen.kt` 최상단 전역 오버레이). 사유는 SharedPreferences `pocketaide.auth` 에 남는다. 시작 때 `/api/me` 401 이어도 일시적 갱신 실패면 로그인 유지(PR #407 「로그인 유지 (동작 변경)」). 사용자가 직접 로그아웃하면 사유를 지우고 알림을 띄우지 않는다. 목업 `screen-auth-notice`.
+- **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/auth/AuthNoticesTest.kt`, `android/app/src/test/java/com/dlddu/pocketaide/auth/SignOutReasonTest.kt`, `android/app/src/test/java/com/dlddu/pocketaide/api/ApiClientTest.kt`, `android/app/src/test/java/com/dlddu/pocketaide/auth/OidcClientTest.kt`
