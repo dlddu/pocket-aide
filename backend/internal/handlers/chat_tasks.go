@@ -116,6 +116,12 @@ func PostChatTaskRequest(engine *chat.Engine) http.HandlerFunc {
 				writeJSON(w, http.StatusConflict, map[string]string{
 					"error": err.Error(), "code": "task_request_stale_choice",
 				})
+			case errors.Is(err, chat.ErrTaskRequestClosed):
+				// Its own code so the app can say the task is finished and point
+				// to the chat, instead of offering to store the words again.
+				writeJSON(w, http.StatusConflict, map[string]string{
+					"error": err.Error(), "code": "task_request_closed",
+				})
 			case errors.Is(err, chat.ErrTaskRequestConflict):
 				writeJSON(w, http.StatusConflict, map[string]string{
 					"error": err.Error(), "code": "task_request_conflict",

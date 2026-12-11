@@ -31,7 +31,10 @@ type chatPlatform struct {
 	// workStatus forces the read-only work task route's status; work is the
 	// page it answers otherwise.
 	workStatus int
-	work       string
+	// workError is the body of that forced status, when a test needs the
+	// platform's own sentence rather than a placeholder.
+	workError string
+	work      string
 	// workQueries is every query string the work routes were asked with, so a
 	// test can show what the app's page request became on the way out.
 	workQueries []string
@@ -157,7 +160,11 @@ func (p *chatPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.workQueries = append(p.workQueries, r.URL.RawQuery)
 		if p.workStatus != 0 {
 			w.WriteHeader(p.workStatus)
-			_, _ = w.Write([]byte(`{"code":"x","error":"no"}`))
+			refusal := `{"code":"x","error":"no"}`
+			if p.workError != "" {
+				refusal = p.workError
+			}
+			_, _ = w.Write([]byte(refusal))
 			return
 		}
 		_, _ = w.Write([]byte(p.work))
@@ -195,6 +202,7 @@ func newChatRouter(t *testing.T) (http.Handler, *chatPlatform, *chat.Engine) {
 	r.Get("/api/chat", handlers.GetChat(store, engine, chat.NewPresence()))
 	r.Get("/api/chat/tasks", handlers.GetChatTasks(engine))
 	r.Get("/api/chat/tasks/{taskID}/turns", handlers.GetChatTaskTurns(engine))
+	r.Post("/api/chat/tasks/{taskID}/requests", handlers.PostChatTaskRequest(engine))
 	r.Post("/api/chat/messages", handlers.SendChatMessage(engine))
 	r.Delete("/api/chat/queue", handlers.CancelQueuedChatMessage(engine))
 	r.Post("/api/chat/refresh-plugins", handlers.RefreshChatPlugins(engine))

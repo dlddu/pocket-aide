@@ -428,6 +428,41 @@ class ChatTaskRequestTest {
         )
     }
 
+    // 끝난(완료·취소) 작업은 요청을 받지 않는다(세션 플랫폼 AC-N7 보완). 앱은
+    // 요청 번호 충돌이라고 말하지 않고, 채팅에서 새 작업으로 맡기라고 말한다.
+    // 저장은 돌지 않아 초안은 남고, 작업을 다시 읽어 끝난 상태를 보인다.
+    @Test
+    fun aFinishedTaskIsItsOwnRefusalAndReReadsTheTask() = runTest {
+        val vm = ChatViewModel(api())
+        server.enqueue(
+            MockResponse().setResponseCode(409)
+                .setBody("""{"error":"that task is finished and takes no more requests","code":"task_request_closed"}"""),
+        )
+        server.enqueue(
+            MockResponse().setBody(tasksJson(tasks = """{"id":"t-42","title":"작업","status":"completed"}""")),
+        )
+        var storedRan = false
+        var staleRan = false
+
+        vm.runTaskRequest(
+            task = task(id = "t-42"),
+            requestID = "app-1",
+            request = "결과를 고쳐 줘.",
+            choiceTurnId = 0L,
+            onStored = { storedRan = true },
+            onChoiceStale = { staleRan = true },
+        )
+
+        assertFalse("저장되지 않았으므로 초안을 지우는 콜백은 돌지 않는다", storedRan)
+        assertFalse("낡은 선택지가 아니다", staleRan)
+        assertEquals(ChatTaskRequestError.CLOSED, vm.taskRequest.value.error)
+        assertEquals(CHAT_TASK_CLOSED_NOTE, ChatTaskRequestError.CLOSED.message)
+        assertTrue(ChatTaskRequestError.CLOSED.message != ChatTaskRequestError.CONFLICT.message)
+        assertEquals("/api/chat/tasks/t-42/requests", server.takeRequest().path)
+        assertEquals("거부 뒤에는 작업을 다시 읽는다", "/api/chat/tasks", server.takeRequest().path)
+        assertEquals(ChatTaskStatus.COMPLETED, vm.tasks.value.tasks.single().status)
+    }
+
     // 화면이 저장 버튼에 매단 그 경로 그대로: 낡은 선택지로 거부되면 저장
     // 콜백은 돌지 않고(초안을 지우는 쪽이 그쪽이다) 출처만 떨어뜨리는 콜백이
     // 돌고, 작업을 **다시 읽어** 지금 유효한 선택지를 가져온다.

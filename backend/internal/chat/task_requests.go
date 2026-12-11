@@ -70,6 +70,11 @@ var (
 	// person typed are still good, so the app keeps the draft, re-reads the
 	// task, and says the choices changed.
 	ErrTaskRequestStaleChoice = errors.New("that offered choice is no longer current; the task moved")
+	// ErrTaskRequestClosed is a request on a task that is finished — completed
+	// or cancelled. The platform keeps finished work as it is (session platform
+	// AC-N7·N13 보완): a correction or a follow-up is new work, started from the
+	// chat, so the answer is neither a retry nor a re-read.
+	ErrTaskRequestClosed = errors.New("that task is finished and takes no more requests")
 	// ErrTaskRequestInvalid is a malformed id or text.
 	ErrTaskRequestInvalid = errors.New("the request id or text is not usable")
 )
@@ -217,13 +222,19 @@ func (e *Engine) CreateTaskRequest(
 		// mean the panel is looking at something the slot no longer has.
 		return out, ErrTaskNotFound
 	case http.StatusConflict:
-		// A used id with different words, a deleted task, or a session with no
-		// live pod — the platform's own message distinguishes them.
+		// A used id with different words, a deleted task, a finished task, or a
+		// session with no live pod — the platform's own message distinguishes them.
 		if strings.Contains(strings.ToLower(string(raw)), "no live pod") {
 			return out, ErrTaskRequestUnavailable
 		}
 		if strings.Contains(strings.ToLower(string(raw)), "deleted") {
 			return out, ErrTaskNotFound
+		}
+		// A finished task: its own class, because the next move is a new task
+		// in the chat, not the same words again.
+		if lower := strings.ToLower(string(raw)); strings.Contains(lower, "takes no more requests") ||
+			strings.Contains(lower, "task_closed") {
+			return out, ErrTaskRequestClosed
 		}
 		// A pick from a turn the task has moved past: the screen is out of
 		// date, not the words. Its own class, because the answer is to re-read

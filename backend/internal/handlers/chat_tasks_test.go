@@ -310,3 +310,25 @@ func TestGetChatTaskTurns_APageFromTheWrongEndIsItsOwnAnswer(t *testing.T) {
 		t.Fatalf("a refused page still carried turns: %+v", body.Turns)
 	}
 }
+
+// A finished task takes no request (session platform AC-N7 보완). The refusal
+// has its own code: the app's answer is a new task in the chat, not "store the
+// same words again", which is what a used-id conflict would have said.
+func TestPostChatTaskRequest_AFinishedTaskIsItsOwnRefusal(t *testing.T) {
+	router, platform, _ := newChatRouter(t)
+	openSession(t, router, 1)
+	platform.mu.Lock()
+	platform.workStatus = http.StatusConflict
+	platform.workError = `{"error":"session state changed concurrently: this task is completed and takes no more requests — a correction or a follow-up is new work; ask the manager in chat to start it"}`
+	platform.mu.Unlock()
+
+	rec := chatDo(t, router, http.MethodPost, "/api/chat/tasks/t1/requests",
+		map[string]string{"id": "req-1", "text": "결과를 고쳐 줘"}, 1)
+	var body struct {
+		Code string `json:"code"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if rec.Code != http.StatusConflict || body.Code != "task_request_closed" {
+		t.Fatalf("finished task = %d %s", rec.Code, rec.Body)
+	}
+}

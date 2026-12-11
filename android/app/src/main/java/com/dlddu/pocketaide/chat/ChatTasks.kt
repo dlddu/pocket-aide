@@ -425,6 +425,14 @@ data class ChatTaskRequestRelay(
 }
 
 /**
+ * What the pane says in place of the request box on a finished task. Completed
+ * and cancelled work is kept as it is (session platform AC-N7·N13 보완): it takes
+ * no request, and a correction or a follow-up is new work started from the chat.
+ * The same sentence answers a store that raced the task finishing.
+ */
+const val CHAT_TASK_CLOSED_NOTE = "끝난 작업이라 요청을 받지 않아요. 고치거나 더 할 일이 있으면 채팅에서 새 작업으로 맡겨요."
+
+/**
  * Why a request could not be stored. Each is a different sentence because the
  * person's next move differs: wait, retry, or nothing to do here. None of them
  * says the request was stored.
@@ -435,6 +443,7 @@ enum class ChatTaskRequestError(val message: String) {
     UNSUPPORTED("이 대화의 세션은 작업 요청을 받지 않아요."),
     CONFLICT("같은 요청 번호로 다른 내용이 이미 저장돼 있어요. 다시 쓰면 새 번호로 저장해요."),
     STALE_CHOICE("작업이 한 번 더 진행돼 고른 선택지가 지금 묻는 것이 아니에요. 쓴 내용은 그대로 두었으니, 새 선택지를 보거나 그대로 다시 저장해요."),
+    CLOSED(CHAT_TASK_CLOSED_NOTE),
     INVALID("요청을 저장할 수 없는 형식이에요."),
     UNREACHABLE("요청을 저장하지 못했어요. 잠시 뒤 다시 시도해요."),
     ;
@@ -448,6 +457,9 @@ enum class ChatTaskRequestError(val message: String) {
                 // The screen is out of date, not the words: its own sentence,
                 // and the draft is kept.
                 e.status == 409 && e.body.contains("task_request_stale_choice") -> STALE_CHOICE
+                // A finished task takes no request at all: the next move is a
+                // new task in the chat, not the same words again.
+                e.status == 409 && e.body.contains("task_request_closed") -> CLOSED
                 e.status == 409 -> CONFLICT
                 e.status == 400 -> INVALID
                 else -> UNREACHABLE
