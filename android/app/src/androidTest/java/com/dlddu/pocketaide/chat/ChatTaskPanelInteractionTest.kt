@@ -350,6 +350,25 @@ class ChatTaskPanelInteractionTest {
         compose.onNodeWithTag("chat.tasks.detail.question").assertTextContains("기록에 적혀 있지 않아요.")
     }
 
+    // 끝난 작업은 요청을 받지 않는다(세션 플랫폼 AC-N7 보완) — 완료든 취소든 선택지도
+    // 입력 칸도 저장 버튼도 없고, 다음 걸음이 채팅의 새 작업이라는 한 줄만 있다.
+    @Test
+    fun aFinishedTaskOffersNoRequestBox() {
+        start()
+        for (title in listOf("끝난 작업 1", "그만둔 작업")) {
+            compose.onNodeWithText(title).performClick()
+            compose.waitForIdle()
+
+            compose.onNodeWithTag("chat.tasks.detail.closed").assertTextContains(CHAT_TASK_CLOSED_NOTE)
+            compose.onAllNodesWithTag("chat.tasks.detail.field").assertCountEquals(0)
+            compose.onAllNodesWithTag("chat.tasks.detail.store").assertCountEquals(0)
+            compose.onAllNodesWithTag("chat.tasks.detail.noChoices").assertCountEquals(0)
+
+            compose.onNodeWithTag("chat.tasks.detail.back").performClick()
+            compose.waitForIdle()
+        }
+    }
+
     // ── 보낼 문장 ───────────────────────────────────────────────────────────
 
     // 세션이 올려 둔 선택지를 누르면 저장하지 않고 요청 칸을 채운다. 앱에는

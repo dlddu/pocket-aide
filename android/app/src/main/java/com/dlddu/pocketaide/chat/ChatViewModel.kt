@@ -543,6 +543,11 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
             onChoiceStale()
             loadTasks()
         }
+        // The task finished under the open pane: re-read it so the pane shows
+        // it finished and stops offering a box that cannot be stored.
+        if (_taskRequest.value.error == ChatTaskRequestError.CLOSED) {
+            loadTasks()
+        }
     }
 
     /**

@@ -177,15 +177,25 @@ fun ChatTaskDetailPane(
             }
             task.waiting?.let { Waiting(it) }
             Box(Modifier.fillMaxWidth().height(RULE).background(DesignTokens.Colors.rule(DETAIL_AREA)))
-            offering?.let { ChoiceTurn(it) }
-            Choices(task.choices, onChoicePicked)
-            RequestField(
-                draft = draft,
-                onDraftChange = onDraftChange,
-                request = if (mine) request else ChatTaskRequestUiState(),
-                status = task.status,
-                onStore = onStore,
-            )
+            if (ChatTaskStatus.isFinished(task.status)) {
+                // Finished work takes no request, so there is nothing to pick
+                // and no box to type in — only where the next step lives.
+                Note(
+                    CHAT_TASK_CLOSED_NOTE,
+                    DesignTokens.Colors.ink(DETAIL_AREA).copy(alpha = MUTED_OPACITY),
+                    "chat.tasks.detail.closed",
+                )
+            } else {
+                offering?.let { ChoiceTurn(it) }
+                Choices(task.choices, onChoicePicked)
+                RequestField(
+                    draft = draft,
+                    onDraftChange = onDraftChange,
+                    request = if (mine) request else ChatTaskRequestUiState(),
+                    status = task.status,
+                    onStore = onStore,
+                )
+            }
             Box(Modifier.fillMaxWidth().height(RULE).background(DesignTokens.Colors.rule(DETAIL_AREA)))
             // Last, and closed until asked for: a long exchange must not push
             // what is being asked off the screen, and a closed one is read
