@@ -6,7 +6,7 @@
 >
 > **적용 범위**: 이 문서의 상태도·상태표·범례·화면 도표·필터·fixture·시나리오와 기대값 전부. 이 문서는 그 목표
 > 모델을 기준으로 쓴다. **앱이 읽고 보이는 쪽은 이 모델이다** — 백엔드가 읽기 한 자리에서 기록의 `blocked` 를
-> `review` 로 접고 앱이 정식 여섯 값을 그린다(pocket-aide#441, **열려 있다**). 플랫폼 작업 기록이 정식이 아닌 `blocked` 를 **보낼 수 있다는
+> `review` 로 접고 앱이 정식 여섯 값을 그린다(pocket-aide#441 — 2026-11-28 에 main 에 머지). 플랫폼 작업 기록이 정식이 아닌 `blocked` 를 **보낼 수 있다는
 > 호환**은 그것과 별개이고, 둘의 범위는 아래 「[현행 구현과 상위 계약 호환](#현행-구현과-상위-계약-호환)」 한 절에만
 > 적는다. 상위 플랫폼·writer 쪽 변경이나 머지·배포·마이그레이션이 됐다고 이 문서가 쓰지 않는다.
 
@@ -86,7 +86,7 @@ stateDiagram-v2
 작업 목록·`counts`·작업 턴 라우트가 모두 `planned`·`running`·`review`·`completed`·`cancelled`·`unknown` 으로만 답하고
 (`backend/internal/chat/tasks.go`·`task_turns.go`), 안드로이드가 같은 규칙으로 서버 응답과 **기기에 저장된 필터**를
 접는다(`ChatTasks.kt`). 그래서 **별도 「차단」 칩·배지·개수가 없고** 같은 판단이 두 칩으로 갈리지 않는다. 이 구현은
-pocket-aide#441 이고 **아직 열려 있다** — 머지·배포·마이그레이션이 됐다고 이 문서가 쓰지 않는다.
+pocket-aide#441 이고 **2026-11-28 에 main 에 머지됐다**(커밋 `4e6da61`) — 배포 반영은 이 저장소에서 관측하지 않는다.
 
 **플랫폼 작업 기록의 상태 도메인은 그대로 여섯이다.** `dlddu/session-platform` `docs/manager-work-system-contract.md` 는 도메인을
 `planned`·`running`·`blocked`·`review`·`completed`·`unknown` 으로 두고(「the ledger's own domain unchanged」) 도메인

@@ -503,8 +503,7 @@ private fun Tradeoffs(tradeoffs: List<ChatTaskTradeoff>) {
         )
         if (tradeoffs.isEmpty()) {
             Text(
-                "기록에 대안별 장점·단점이 적혀 있지 않아요. " +
-                    "선택지 문구나 설명을 장단점으로 보여 주지는 않아요.",
+                "기록 없음",
                 style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
                 color = ink.copy(alpha = MUTED_OPACITY),
                 modifier = Modifier.alpha(MUTED_OPACITY)
