@@ -1,6 +1,6 @@
 ---
 type: mockup-deviations
-last_updated: 2026-11-06
+last_updated: 2026-12-12
 ---
 
 # 허용목록 (문서화된 목업 이탈)
@@ -216,4 +216,11 @@ last_updated: 2026-11-06
 - **사유**: 목업이 그린 뒤에 그 자리를 쓰는 동작이 둘 더 생겼다 — 자동 주기를 기다리지 않고 이력을 바로 받아오는 동기화(PRD-1 AC1 2026-11-09 추가)와, 진행 중인 요청 한 건을 골라 그만두라고 전하는 피커(PRD-1 AC12 · 플랫폼 AC-J9). 둘 다 **대화 하나에 대한 헤더 동작**이어서 대화 위에 뜨는 다른 자리를 만들지 않았다. 동기화 버튼은 2026-11-09 추가 당시 이 허용목록에 적히지 않았는데, 이 항목이 그 누락까지 함께 닫는다.
 - **렌더 영향**: 있음(버튼 개수·아이콘).
 - **해제 조건**: 목업이 헤더 동작 묶음을 세 개로 다시 그리면 S10 과 함께 지운다. 동작 하나가 없어지면 그 동작만 이 항목에서 지운다.
+
+### S15 — 넓은 레이아웃의 작업 상세는 목업이 그리지 않는다
+
+- **대상**: `chat/ChatTaskDetail.kt` 가 그리는 넓은 레이아웃의 오른쪽 창의 작업 상세(`ChatTaskDetailPane` — 뒤로 헤더·상세 필드·검토 자료·산출물·절충안·결정·미결 항목·선택지·요청 입력·이력 턴). `docs/mockups/screen-chat-text.html` 은 393×852 좁은 프레임만 그리고 넓은 레이아웃의 작업 상세 창을 그리지 않는다.
+- **사유**: `docs/design-system/tokens.md` §6.1·§6.2(2026-11-18 추가)가 넓은 레이아웃의 분기점(`breakpoint.wide` 600dp)과 좌우 분할(`split.ratio` 1:1·`split.rule` 1dp·영역 `rule` 색)을 정했고 「첫 사용처: AI 채팅 — 왼쪽 대화, 오른쪽 작업 패널(2026-11-18)」 이라고 적었지만, 그 표면을 그린 화면 목업은 없다. 구현도 같은 결정을 따른다 — `chat/ChatTaskDetail.kt` 머리 주석 「No mockup exists for this pane (the panel it belongs to has none either, user decision 2026-11-18), so every value is a token.」. 분기점·분할 값은 `DesignTokens.Breakpoints.wide` 600dp·`DesignTokens.Split.paneWeight` 1f·`DesignTokens.Split.rule` 1dp 로 토큰과 1:1 이고 나머지 값도 토큰에서 가져온다 — 값은 정해져 있고 비교할 목업이 없는 상태이므로, 목업을 새로 그리는 대신 이 차이를 사유와 함께 남긴다.
+- **렌더 영향**: 있음(창의 가용 폭이 600dp 이상일 때만 — 오른쪽 창의 작업 상세. 좁은 레이아웃에서는 그리지 않는다).
+- **해제 조건**: 목업이 넓은 레이아웃의 작업 상세 창을 그리면 이 항목을 지우고 `chat/ChatTaskDetail.kt` 행을 `화면`·`부분`으로 바꾸고, 그 화면의 카피·구조·수치 대조표를 `_copy-map.md`·`_structure-map.md` 에 세운다.
 
