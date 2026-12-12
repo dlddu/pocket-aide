@@ -1,6 +1,6 @@
 ---
 type: mockup-copy-map
-last_updated: 2026-12-10
+last_updated: 2026-12-21
 ---
 
 # 카피 ↔ 구현 대응표
@@ -38,19 +38,19 @@ last_updated: 2026-12-10
 
 > **2026-12-17 탭 개정 drift**: `tokens.md` §7 하단 노출이 채팅 · 승인 · 세션 · 알림 기록 · 더 보기로 바뀌면서 탭바가 있는 12장의 탭 라벨 텍스트 노드가 함께 바뀌었다(`다짐`·`PR 모니터` 가 빠지고 `채팅`·`알림 기록` 이 들어왔다). 표 A 의 `PR 모니터` 근거만 이 PR 에서 고쳤고, 표 B 의 탭 라벨 행과 행 수는 이 표를 기계로 다시 세우는 reconciler 패스의 몫으로 남겼다 — 이 단락이 지워질 때까지 표 B 탭 라벨 행은 낡은 것으로 읽는다.
 
-남은 카피 drift: 표 A `구현 대기` 5행 · `목업 대기` 22행, 표 B `구현 대기` 23행. (같은 차이가 양쪽 표에 한 행씩 나올 수 있다.)
+남은 카피 drift: 표 A `구현 대기` 5행 · `목업 대기` 20행, 표 B `구현 대기` 23행. (같은 차이가 양쪽 표에 한 행씩 나올 수 있다.)
 
 | 표 | 판정 | 행 수 |
 |---|---|---|
-| A | 일치 | 212 |
+| A | 일치 | 214 |
 | A | 데이터 | 13 |
 | A | 비표시 | 44 |
 | A | 기준 4 | 5 |
 | A | 구현 대기 | 5 |
-| A | 목업 대기 | 22 |
-| B | 일치 | 279 |
+| A | 목업 대기 | 20 |
+| B | 일치 | 281 |
 | B | 외부 | 131 |
-| B | 예시 데이터 | 202 |
+| B | 예시 데이터 | 203 |
 | B | 목업 전용 | 172 |
 | B | 미구현 영역 | 12 |
 | B | 기준 4 | 4 |
@@ -166,10 +166,10 @@ last_updated: 2026-12-10
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `메시지를 입력하세요` | 목업 대기 | 음성 모드가 없어 목업의 「메시지를 입력하거나…」 대신 쓴다(`_deviations.md` S11) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `보내기` | 비표시 | 보내기 버튼의 `contentDescription` |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `chat.message.copy` | 비표시 | `Chip` 의 기본 태그 인자 — 테스트 식별자 |
-| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `취소` | 목업 대기 | 대기 중인 메시지를 무르는 버튼 — 목업이 그리지 않는 상태 |
-| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `대기 중` | 목업 대기 | 대기 중인 메시지 말풍선의 상태 꼬리표 — 목업이 그리지 않는 상태 |
-| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `대기 중인 메시지가 있어요 — 답이 끝나면 보낼게요` | 목업 대기 | 대기 중인 메시지가 있을 때의 안내 줄 — 목업이 그리지 않는 상태 |
-| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `답을 쓰는 중이에요 — 보내면 끝난 뒤 바로 전달돼요` | 목업 대기 | 답을 기다리는 동안의 안내 줄 — 목업이 그리지 않는 상태 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `취소` | 일치 | `screen-chat-text` 에 같은 텍스트 — 대기 말풍선의 「취소」 칩 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `대기 중` | 일치 | `screen-chat-text` 에 같은 텍스트 — 대기 말풍선의 「대기 중」 꼬리표 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `대기 중인 메시지가 있어요 — 답이 끝나면 보낼게요` | 목업 대기 | 구현의 임시 컴포저(보내기 버튼) 안내 줄 — 목업의 음성 안내 자리(`_deviations.md` S25) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `답을 쓰는 중이에요 — 보내면 끝난 뒤 바로 전달돼요` | 목업 대기 | 구현의 임시 컴포저(보내기 버튼) 안내 줄 — 목업의 음성 안내 자리(`_deviations.md` S25) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `ChatGPT 계정의 Codex가 답해요` | 목업 대기 | 입력창 아래 안내 줄 — 목업의 음성 안내 자리(`_deviations.md` S11) |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationDetailSheet.kt` | `닫기` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationDetailSheet.kt` | `보낸 호출자` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
@@ -362,7 +362,7 @@ last_updated: 2026-12-10
 | `android/app/src/main/java/com/dlddu/pocketaide/widget/PocketAideWidget.kt` | `${UpcomingEvents.startLabel(event, entry.date)} ${event.title}` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/widget/WidgetHeaderLayout.kt` | `${UpcomingEvents.startLabel(event, now)} ${event.title}` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
 
-## 표 B — 역방향 (목업 텍스트 → 구현) · 819행
+## 표 B — 역방향 (목업 텍스트 → 구현) · 826행
 
 | 목업 | 텍스트 | 판정 | 근거 |
 |---|---|---|---|
@@ -589,6 +589,9 @@ last_updated: 2026-12-10
 | `screen-chat-text` | `복사` | 일치 | `ChatScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-chat-text` | `좋아. KPI는 retention하고 ARR 두 개로 좁혀줘` | 예시 데이터 | 대화 내용 |
 | `screen-chat-text` | `입력 중` | 일치 | `ChatScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
+| `screen-chat-text` | `회의 자료 초안도 준비해줘` | 예시 데이터 | 대화 내용 |
+| `screen-chat-text` | `대기 중` | 일치 | `ChatScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
+| `screen-chat-text` | `취소` | 일치 | `ChatScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-chat-text` | `메시지를 입력하거나…` | 미구현 영역 | 「…거나」 는 음성 입력을 함께 가리킨다 — 음성 모드(AC2)가 아직 없다(`_deviations.md` S11) |
 | `screen-chat-text` | `음성 모드로 전환` | 미구현 영역 | 음성 모드(AC2)가 아직 없다 — 그 자리는 보내기 버튼(`_deviations.md` S11) |
 | `screen-chat-text` | `음성 버튼을 눌러 핸즈프리 대화 모드로 전환` | 미구현 영역 | 음성 모드(AC2)가 아직 없다(`_deviations.md` S11) |
