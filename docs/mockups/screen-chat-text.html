@@ -107,6 +107,19 @@
         </div>
       </div>
 
+      <!-- 대기 메시지 — 답이 진행 중일 때 보낸 메시지가 기다리는 동안의 모습(PRD-1 AC1, 2026-11-09 개정).
+           구현 `chat/ChatScreen.kt` 의 `QueuedBubble` 과 1:1 — 55% ink 배경 · 라운드 20px(우하 꼬리 6px) · 안쪽 여백 16/10 · 최대 폭 80% ·
+           「대기 중」 꼬리표(12px) · 「취소」 칩(12px · ink 75%). -->
+      <div class="flex flex-col items-end gap-1">
+        <div class="max-w-[80%] rounded-[20px] rounded-br-md bg-[var(--ink)]/55 px-4 py-2.5 text-[15px] leading-snug text-white">
+          회의 자료 초안도 준비해줘
+        </div>
+        <div class="flex items-center gap-1">
+          <span class="text-[12px] text-[var(--ink)]/55">대기 중</span>
+          <button class="chip text-[12px] px-3 py-1.5 rounded-full text-[var(--ink)]/75">취소</button>
+        </div>
+      </div>
+
     </main>
 
     <!-- 맨 아래로 (IconCircleButton.floating) — 목록이 끝에서 떨어졌을 때만 뜬다 (PRD-AI채팅 AC13).
