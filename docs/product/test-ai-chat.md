@@ -107,6 +107,7 @@ pocket-aide#441 이고 **아직 열려 있다** — 머지·배포·마이그레
 
 ## 검증 대상 AC
 - AC12: 진행 중인 요청 **한 건**을 골라 그만두라고 전한다 (PRD-1: `prd-ai-chat.md`) — 아래 시나리오 11.
+- AC14: 답이 끝나기 전에 끊기면 그 사실을 답에 남긴다 (PRD-1: `prd-ai-chat.md`) — 아래 시나리오 13.
 - AC10: 작업 패널 — 보는 방식과, 기록에 남기는 요청 (PRD-1: `prd-ai-chat.md`)
   — 이 문서는 AC10 중 **작업 기록의 상태와 그 표시**만 다룬다. 같은 AC의 선택지(기록이 쓴 문장)·작업 이력(턴)·요청
   저장의 세부는 아직 시나리오가 없다(기존 공백 — 아래 「이 문서가 다루지 않는 것」).
@@ -755,3 +756,19 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskPanelInteractionTest.kt`
   (`aFinishedTaskOffersNoRequestBox`)
 
+
+### 시나리오 13: 답이 끊기면 그 사실이 답에 남고, 끝난 빈 답과 다르다
+- **사전 조건**: 플랫폼이 한 턴을 `status=ok` 가 아닌 값(`timeout`·`canceled`·`error`)으로 끝내거나, 서버가 끝 표식을 받기 전에 따라가기를 포기한 턴이 하나 있다. 그 못에는 말을 한 글자도 못 주고 끝난 턴 하나와, 끝났지만 말이 없는 턴 하나가 더 있다. 첫 턴이 받은 말 자체가 「중단됨」으로 끝나도록 적힌 경우도 하나 있다.
+- **실행 단계**:
+  1. 사용자가 그 세션의 이력을 연다(첫 읽기).
+  2. 같은 이력을 다시 읽는다(자동 다시 읽기 또는 헤더의 동기화 버튼).
+- **기대 결과**:
+  - 1단계: `status=ok` 가 아닌 턴의 답은 받은 부분 뒤에 **자기 단락 하나**의 「중단됨」 이 붙어 이력에 남고, 그 메시지의 `interrupted` 는 **참**이다. 말을 한 글자도 못 받은 턴의 답은 「응답을 끝까지 받지 못했습니다. 잠시 뒤 다시 시도해 주세요.」 이고 `interrupted` 는 **참**이다. 끝났지만 말이 없는 턴의 답은 「(응답이 비어 있습니다)」 이고 `interrupted` 는 **거짓**이다. 받은 말 자체가 「중단됨」으로 끝난 답에도 「중단됨」 단락은 하나뿐이다 — 두 개 붙지 않는다.
+  - 2단계: 같은 답이 같은 모습으로 다시 온다 — 「중단됨」 단락이 두 개로 늘지 않고, 대체 문구도 바뀌지 않는다. `interrupted` 도 그대로다.
+- **검증 AC**: AC14
+- **구현 상태**: 구현됨 (백엔드) — `backend/internal/chat/codex.go` `turnReply`·`noteInterrupted` · `backend/internal/chat/store.go` `Message.Interrupted`(JSON `interrupted`) · `chat_messages.interrupted` 컬럼(마이그레이션 0025).
+- **관련 코드 테스트**: `backend/internal/chat/codex_test.go`
+  (`TestEngine_InterruptedTurnKeepsItsPartialAnswerAndSaysSo`,
+  `TestEngine_InterruptedNoteIsItsOwnLastParagraph`,
+  `TestEngine_EmptyFailedTurnIsNotPresentedAsAnAnswer`,
+  `TestEngine_EmptyFinishedTurnStaysAnEmptyAnswer`)
