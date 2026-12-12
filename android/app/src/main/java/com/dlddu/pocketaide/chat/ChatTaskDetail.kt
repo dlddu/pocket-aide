@@ -99,7 +99,7 @@ fun ChatTaskDetailPane(
     draft: String,
     onDraftChange: (String) -> Unit,
     onChoicePicked: (ChatTaskChoice) -> Unit,
-    request: ChatTaskRequestUiState,
+    request: ChatTaskReviewAnswerUiState,
     onStore: () -> Unit,
     turns: ChatTaskTurnsUiState,
     turnsOpen: Boolean,
@@ -178,12 +178,21 @@ fun ChatTaskDetailPane(
             task.waiting?.let { Waiting(it) }
             Box(Modifier.fillMaxWidth().height(RULE).background(DesignTokens.Colors.rule(DETAIL_AREA)))
             if (ChatTaskStatus.isFinished(task.status)) {
-                // Finished work takes no request, so there is nothing to pick
+                // Finished work takes no answer, so there is nothing to pick
                 // and no box to type in — only where the next step lives.
                 Note(
                     CHAT_TASK_CLOSED_NOTE,
                     DesignTokens.Colors.ink(DETAIL_AREA).copy(alpha = MUTED_OPACITY),
                     "chat.tasks.detail.closed",
+                )
+            } else if (!chatTaskTakesReviewAnswer(task.status)) {
+                // Live work nobody asked anything of: there is no question to
+                // answer here, and what the person wants to add belongs in the
+                // chat, where the manager can act on it.
+                Note(
+                    CHAT_TASK_NOT_IN_REVIEW_NOTE,
+                    DesignTokens.Colors.ink(DETAIL_AREA).copy(alpha = MUTED_OPACITY),
+                    "chat.tasks.detail.notInReview",
                 )
             } else {
                 offering?.let { ChoiceTurn(it) }
@@ -191,8 +200,7 @@ fun ChatTaskDetailPane(
                 RequestField(
                     draft = draft,
                     onDraftChange = onDraftChange,
-                    request = if (mine) request else ChatTaskRequestUiState(),
-                    status = task.status,
+                    request = if (mine) request else ChatTaskReviewAnswerUiState(),
                     onStore = onStore,
                 )
             }
@@ -741,7 +749,7 @@ private fun Choices(choices: List<ChatTaskChoice>, onPicked: (ChatTaskChoice) ->
     val ink = DesignTokens.Colors.ink(DETAIL_AREA)
     Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)) {
         Text(
-            "이 작업에 보낼 요청",
+            "이 검토에 보낼 답변",
             style = DesignTokens.Typography.style(DesignTokens.Typography.caption2xs),
             color = ink.copy(alpha = MUTED_OPACITY),
         )
@@ -822,8 +830,7 @@ private fun Waiting(waiting: ChatTaskWaiting) {
 private fun RequestField(
     draft: String,
     onDraftChange: (String) -> Unit,
-    request: ChatTaskRequestUiState,
-    status: String,
+    request: ChatTaskReviewAnswerUiState,
     onStore: () -> Unit,
 ) {
     val ink = DesignTokens.Colors.ink(DETAIL_AREA)
@@ -867,7 +874,7 @@ private fun RequestField(
                 Text(
                     // Says what the tap does, including that a failed one is a
                     // retry rather than a second request.
-                    if (request.error != null) "다시 저장하기" else "요청 등록",
+                    if (request.error != null) "다시 보내기" else "답변 보내기",
                     style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm, FontWeight.Bold),
                     color = DesignTokens.Colors.card(DETAIL_AREA),
                 )
@@ -887,12 +894,12 @@ private fun RequestField(
         when {
             request.error != null -> Note(request.error.message, DesignTokens.StatusColors.failure(), "chat.tasks.detail.error")
             request.stored != null -> Note(
-                chatTaskRequestNote(request.replayed, request.relay),
+                chatTaskReviewAnswerNote(request.replayed, request.relay),
                 ink.copy(alpha = MUTED_OPACITY),
                 "chat.tasks.detail.stored",
             )
             else -> Note(
-                chatTaskRequestHint(status),
+                chatTaskReviewAnswerHint(),
                 ink.copy(alpha = MUTED_OPACITY),
                 "chat.tasks.detail.hint",
             )

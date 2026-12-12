@@ -70,7 +70,7 @@ func (p *requestPlatform) Do(_ context.Context, method, path string, body []byte
 	rest := strings.TrimPrefix(path, "/sessions/")
 	session, rest, _ := strings.Cut(rest, "/work/tasks/")
 	session, _ = url.PathUnescape(session)
-	taskID, _, _ := strings.Cut(rest, "/requests")
+	taskID, _, _ := strings.Cut(rest, "/review-answers")
 	taskID, _ = url.PathUnescape(taskID)
 
 	var in struct {
@@ -138,14 +138,14 @@ func requestEngine(t *testing.T) (*chat.Store, *chat.Engine, *requestPlatform) {
 // the author the server derived, and nothing goes through the chat's own
 // routes. The turn is the whole answer: there is no stored-request row with a
 // lifecycle to poll any more.
-func TestCreateTaskRequest_BecomesATurnOnTheCallersOwnSession(t *testing.T) {
+func TestCreateTaskReviewAnswer_BecomesATurnOnTheCallersOwnSession(t *testing.T) {
 	store, engine, platform := requestEngine(t)
 	bindSession(t, store, 1, "sess-1")
 	bindSession(t, store, 2, "sess-2")
 	platform.tasks["sess-1"] = map[string]bool{"t1": true}
 	platform.tasks["sess-2"] = map[string]bool{"t1": true}
 
-	stored, err := engine.CreateTaskRequest(context.Background(), 1, "t1", "req-1", "이거 해 줘", 0)
+	stored, err := engine.CreateTaskReviewAnswer(context.Background(), 1, "t1", "req-1", "이거 해 줘", 0)
 	if err != nil {
 		t.Fatalf("store: %v", err)
 	}
@@ -181,16 +181,16 @@ func TestCreateTaskRequest_BecomesATurnOnTheCallersOwnSession(t *testing.T) {
 // The idempotency contract the app's retry depends on: the same id with the
 // same words is the same turn, and different words under a used id is a
 // conflict rather than a silent replacement of what the person asked.
-func TestCreateTaskRequest_IsIdempotentOnTheRequestID(t *testing.T) {
+func TestCreateTaskReviewAnswer_IsIdempotentOnTheRequestID(t *testing.T) {
 	store, engine, platform := requestEngine(t)
 	bindSession(t, store, 1, "sess-1")
 	platform.tasks["sess-1"] = map[string]bool{"t1": true}
 
-	first, err := engine.CreateTaskRequest(context.Background(), 1, "t1", "req-1", "같은 말", 0)
+	first, err := engine.CreateTaskReviewAnswer(context.Background(), 1, "t1", "req-1", "같은 말", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := engine.CreateTaskRequest(context.Background(), 1, "t1", "req-1", "같은 말", 0)
+	again, err := engine.CreateTaskReviewAnswer(context.Background(), 1, "t1", "req-1", "같은 말", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,8 +200,8 @@ func TestCreateTaskRequest_IsIdempotentOnTheRequestID(t *testing.T) {
 	if len(platform.order) != 1 {
 		t.Fatalf("stored %d times, want one", len(platform.order))
 	}
-	_, err = engine.CreateTaskRequest(context.Background(), 1, "t1", "req-1", "다른 말", 0)
-	if !errors.Is(err, chat.ErrTaskRequestConflict) {
+	_, err = engine.CreateTaskReviewAnswer(context.Background(), 1, "t1", "req-1", "다른 말", 0)
+	if !errors.Is(err, chat.ErrTaskReviewAnswerConflict) {
 		t.Fatalf("err = %v, want a conflict", err)
 	}
 }
@@ -210,25 +210,25 @@ func TestCreateTaskRequest_IsIdempotentOnTheRequestID(t *testing.T) {
 // moved past is its own refusal — the screen is out of date, not the words, so
 // the app keeps the draft and re-reads the task. Free text never carries a turn
 // and is never refused for staleness.
-func TestCreateTaskRequest_CarriesThePickAndRefusesAStaleOne(t *testing.T) {
+func TestCreateTaskReviewAnswer_CarriesThePickAndRefusesAStaleOne(t *testing.T) {
 	store, engine, platform := requestEngine(t)
 	bindSession(t, store, 1, "sess-1")
 	platform.tasks["sess-1"] = map[string]bool{"t1": true}
 	platform.latestTurn["t1"] = 7
 
-	if _, err := engine.CreateTaskRequest(context.Background(), 1, "t1", "pick-1", "전부 해 줘", 7); err != nil {
+	if _, err := engine.CreateTaskReviewAnswer(context.Background(), 1, "t1", "pick-1", "전부 해 줘", 7); err != nil {
 		t.Fatalf("a pick from the latest turn: %v", err)
 	}
 	if platform.picked["pick-1"] != 7 {
 		t.Fatalf("the turn the pick named did not reach the slot: %v", platform.picked)
 	}
 	// That store appended a turn, so the screen holding turn 7 is now behind.
-	_, err := engine.CreateTaskRequest(context.Background(), 1, "t1", "pick-2", "전부 해 줘", 7)
-	if !errors.Is(err, chat.ErrTaskRequestStaleChoice) {
+	_, err := engine.CreateTaskReviewAnswer(context.Background(), 1, "t1", "pick-2", "전부 해 줘", 7)
+	if !errors.Is(err, chat.ErrTaskReviewAnswerStaleChoice) {
 		t.Fatalf("err = %v, want the stale-pick class so the draft is kept", err)
 	}
 	// Free text goes through on the same task at the same moment.
-	if _, err := engine.CreateTaskRequest(context.Background(), 1, "t1", "free-1", "제 말로 쓸게요", 0); err != nil {
+	if _, err := engine.CreateTaskReviewAnswer(context.Background(), 1, "t1", "free-1", "제 말로 쓸게요", 0); err != nil {
 		t.Fatalf("free text was refused for staleness: %v", err)
 	}
 	if platform.picked["free-1"] != 0 {
@@ -238,7 +238,7 @@ func TestCreateTaskRequest_CarriesThePickAndRefusesAStaleOne(t *testing.T) {
 
 // Every refusal the platform can give, each as its own class — the app's next
 // action differs for each, so a single "it failed" would be useless.
-func TestCreateTaskRequest_DistinguishesRefusals(t *testing.T) {
+func TestCreateTaskReviewAnswer_DistinguishesRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		status int
@@ -247,27 +247,27 @@ func TestCreateTaskRequest_DistinguishesRefusals(t *testing.T) {
 	}{
 		{"a task the slot does not have", http.StatusNotFound, `{"code":"not_found","error":"no"}`, chat.ErrTaskNotFound},
 		{"a session with no live pod", http.StatusConflict,
-			`{"error":"the session has no live pod to read its work records through"}`, chat.ErrTaskRequestUnavailable},
+			`{"error":"the session has no live pod to read its work records through"}`, chat.ErrTaskReviewAnswerUnavailable},
 		{"a task deleted under the panel", http.StatusConflict, `{"error":"that task was deleted"}`, chat.ErrTaskNotFound},
 		{"a pick the task moved past", http.StatusConflict,
-			`{"code":"stale_choice","error":"that choice is no longer current"}`, chat.ErrTaskRequestStaleChoice},
+			`{"code":"stale_choice","error":"that choice is no longer current"}`, chat.ErrTaskReviewAnswerStaleChoice},
 		{"a finished task", http.StatusConflict,
 			`{"error":"session state changed concurrently: this task is completed and takes no more requests — a correction or a follow-up is new work; ask the manager in chat to start it"}`,
-			chat.ErrTaskRequestClosed},
+			chat.ErrTaskReviewAnswerClosed},
 		{"a finished task named by its code", http.StatusConflict,
-			`{"code":"task_closed","error":"this task is cancelled"}`, chat.ErrTaskRequestClosed},
+			`{"code":"task_closed","error":"this task is cancelled"}`, chat.ErrTaskReviewAnswerClosed},
 		{"a used id with different words", http.StatusConflict,
-			`{"code":"conflict","error":"request id already used"}`, chat.ErrTaskRequestConflict},
-		{"a session type with no work records", http.StatusNotImplemented, `{"error":"no"}`, chat.ErrTaskRequestUnsupported},
-		{"a control plane without the write route", http.StatusMethodNotAllowed, `{"error":"no"}`, chat.ErrTaskRequestUnsupported},
-		{"fields the platform refused", http.StatusBadRequest, `{"error":"no"}`, chat.ErrTaskRequestInvalid},
+			`{"code":"conflict","error":"request id already used"}`, chat.ErrTaskReviewAnswerConflict},
+		{"a session type with no work records", http.StatusNotImplemented, `{"error":"no"}`, chat.ErrTaskReviewAnswerUnsupported},
+		{"a control plane without the write route", http.StatusMethodNotAllowed, `{"error":"no"}`, chat.ErrTaskReviewAnswerUnsupported},
+		{"fields the platform refused", http.StatusBadRequest, `{"error":"no"}`, chat.ErrTaskReviewAnswerInvalid},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store, engine, platform := requestEngine(t)
 			bindSession(t, store, 1, "sess-1")
 			platform.tasks["sess-1"] = map[string]bool{"t1": true}
 			platform.status, platform.body = tc.status, tc.body
-			_, err := engine.CreateTaskRequest(context.Background(), 1, "t1", "req-1", "말", 0)
+			_, err := engine.CreateTaskReviewAnswer(context.Background(), 1, "t1", "req-1", "말", 0)
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("err = %v, want %v", err, tc.want)
 			}
@@ -278,7 +278,7 @@ func TestCreateTaskRequest_DistinguishesRefusals(t *testing.T) {
 // What the app sends wrong is refused here, before the hop: a malformed field
 // should cost no call into the pod, and the message should be about the field
 // rather than about the hop.
-func TestCreateTaskRequest_RefusesBeforeTheHop(t *testing.T) {
+func TestCreateTaskReviewAnswer_RefusesBeforeTheHop(t *testing.T) {
 	store, engine, platform := requestEngine(t)
 	bindSession(t, store, 1, "sess-1")
 	platform.tasks["sess-1"] = map[string]bool{"t1": true}
@@ -290,14 +290,14 @@ func TestCreateTaskRequest_RefusesBeforeTheHop(t *testing.T) {
 		choiceTurnID      int64
 	}{
 		{"empty words", "t1", "r1", "   ", 0},
-		{"words past the bound", "t1", "r1", strings.Repeat("가", chat.TaskRequestTextMax+1), 0},
+		{"words past the bound", "t1", "r1", strings.Repeat("가", chat.TaskReviewAnswerTextMax+1), 0},
 		{"an id that is not an id", "t1", "has spaces", "말", 0},
 		{"a task id that is not an id", "has spaces", "r1", "말", 0},
 		{"a choice turn that is not a turn", "t1", "r1", "말", -1},
 	} {
-		if _, err := engine.CreateTaskRequest(
+		if _, err := engine.CreateTaskReviewAnswer(
 			context.Background(), 1, tc.taskID, tc.requestID, tc.text, tc.choiceTurnID,
-		); !errors.Is(err, chat.ErrTaskRequestInvalid) {
+		); !errors.Is(err, chat.ErrTaskReviewAnswerInvalid) {
 			t.Errorf("%s: err = %v, want the invalid class", tc.name, err)
 		}
 	}
@@ -308,9 +308,9 @@ func TestCreateTaskRequest_RefusesBeforeTheHop(t *testing.T) {
 
 // A conversation no session has answered yet has no task to leave a request on,
 // and saying so is not the same as the request being wrong.
-func TestCreateTaskRequest_NeedsASession(t *testing.T) {
+func TestCreateTaskReviewAnswer_NeedsASession(t *testing.T) {
 	_, engine, platform := requestEngine(t)
-	_, err := engine.CreateTaskRequest(context.Background(), 1, "t1", "r1", "말", 0)
+	_, err := engine.CreateTaskReviewAnswer(context.Background(), 1, "t1", "r1", "말", 0)
 	if !errors.Is(err, chat.ErrNoConversation) {
 		t.Fatalf("err = %v, want the no-conversation class", err)
 	}
@@ -326,7 +326,7 @@ func TestCreateTaskRequest_NeedsASession(t *testing.T) {
 // things: the request is stored (there is an answer), the monitor has it
 // (accepted), and the work is done (which only the turn's end says, and which
 // no answer here claims).
-func TestCreateTaskRequest_RelaysTheHandoverToTheMonitor(t *testing.T) {
+func TestCreateTaskReviewAnswer_RelaysTheHandoverToTheMonitor(t *testing.T) {
 	store, engine, platform := requestEngine(t)
 	ctx := context.Background()
 	bindSession(t, store, 1, "sess-1")
@@ -334,40 +334,40 @@ func TestCreateTaskRequest_RelaysTheHandoverToTheMonitor(t *testing.T) {
 
 	// A task that was waiting for this person: the platform hands it over.
 	platform.relay["t-review"] = map[string]any{"state": "accepted", "attempts": 1}
-	stored, err := engine.CreateTaskRequest(ctx, 1, "t-review", "req-1", "네, 그렇게 해 주세요", 0)
+	stored, err := engine.CreateTaskReviewAnswer(ctx, 1, "t-review", "req-1", "네, 그렇게 해 주세요", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if stored.Relay == nil {
 		t.Fatal("the handover was dropped")
 	}
-	if stored.Relay.State != chat.TaskRequestRelayAccepted || stored.Relay.Attempts != 1 {
+	if stored.Relay.State != chat.TaskReviewAnswerRelayAccepted || stored.Relay.Attempts != 1 {
 		t.Fatalf("the handover = %+v", stored.Relay)
 	}
 
 	// A resend learns about the handover that was already made, not a second one.
-	again, err := engine.CreateTaskRequest(ctx, 1, "t-review", "req-1", "네, 그렇게 해 주세요", 0)
+	again, err := engine.CreateTaskReviewAnswer(ctx, 1, "t-review", "req-1", "네, 그렇게 해 주세요", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !again.Replayed || again.Relay == nil || again.Relay.State != chat.TaskRequestRelayAccepted {
+	if !again.Replayed || again.Relay == nil || again.Relay.State != chat.TaskReviewAnswerRelayAccepted {
 		t.Fatalf("the resend = replayed %v relay %+v", again.Replayed, again.Relay)
 	}
 
 	// Recorded and not delivered is its own answer: the app says "later", and
 	// the request is stored all the same.
 	platform.relay["t-review"] = map[string]any{"state": "pending", "attempts": 2}
-	pending, err := engine.CreateTaskRequest(ctx, 1, "t-review", "req-2", "한 번 더", 0)
+	pending, err := engine.CreateTaskReviewAnswer(ctx, 1, "t-review", "req-2", "한 번 더", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pending.Relay == nil || pending.Relay.State != chat.TaskRequestRelayPending || pending.Relay.Attempts != 2 {
+	if pending.Relay == nil || pending.Relay.State != chat.TaskReviewAnswerRelayPending || pending.Relay.Attempts != 2 {
 		t.Fatalf("a pending handover = %+v", pending.Relay)
 	}
 
 	// Nobody was waiting on this one, so there was nothing to hand over. The
 	// request is still stored, and the absence must not read as a failure.
-	ordinary, err := engine.CreateTaskRequest(ctx, 1, "t-running", "req-3", "참고로", 0)
+	ordinary, err := engine.CreateTaskReviewAnswer(ctx, 1, "t-running", "req-3", "참고로", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,7 +381,7 @@ func TestCreateTaskRequest_RelaysTheHandoverToTheMonitor(t *testing.T) {
 	// A word this app has no sentence for is dropped rather than shown. The
 	// app's three cases are exhaustive by construction, not by hope.
 	platform.relay["t-running"] = map[string]any{"state": "half-delivered", "attempts": 1}
-	unknown, err := engine.CreateTaskRequest(ctx, 1, "t-running", "req-4", "또 참고로", 0)
+	unknown, err := engine.CreateTaskReviewAnswer(ctx, 1, "t-running", "req-4", "또 참고로", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,17 +395,17 @@ func TestCreateTaskRequest_RelaysTheHandoverToTheMonitor(t *testing.T) {
 // the agreed model gives to the monitor alone — and a field this route happens
 // to ignore today is a field a later platform could start honouring, so the
 // whole payload is pinned rather than only the fields that are read.
-func TestCreateTaskRequest_SendsTheWordsAndNothingThatCouldMoveTheTask(t *testing.T) {
+func TestCreateTaskReviewAnswer_SendsTheWordsAndNothingThatCouldMoveTheTask(t *testing.T) {
 	store, engine, platform := requestEngine(t)
 	bindSession(t, store, 1, "sess-1")
 	platform.tasks["sess-1"] = map[string]bool{"t1": true}
 	platform.latestTurn["t1"] = 9
 
 	// Both shapes the app can send: a pick, and the person's own words.
-	if _, err := engine.CreateTaskRequest(context.Background(), 1, "t1", "req-1", "이대로 가 줘", 9); err != nil {
+	if _, err := engine.CreateTaskReviewAnswer(context.Background(), 1, "t1", "req-1", "이대로 가 줘", 9); err != nil {
 		t.Fatalf("store a pick: %v", err)
 	}
-	if _, err := engine.CreateTaskRequest(context.Background(), 1, "t1", "req-2", "직접 쓴 말", 0); err != nil {
+	if _, err := engine.CreateTaskReviewAnswer(context.Background(), 1, "t1", "req-2", "직접 쓴 말", 0); err != nil {
 		t.Fatalf("store free text: %v", err)
 	}
 	if len(platform.rawBodies) != 2 {

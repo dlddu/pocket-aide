@@ -615,8 +615,8 @@ func TestTaskMaterialsTellsTheRefusalsApart(t *testing.T) {
 		want   error
 	}{
 		{"no such task", http.StatusNotFound, chat.ErrTaskNotFound},
-		{"session not awake", http.StatusConflict, chat.ErrTaskRequestUnavailable},
-		{"keeps no work records", http.StatusNotImplemented, chat.ErrTaskRequestUnsupported},
+		{"session not awake", http.StatusConflict, chat.ErrTaskReviewAnswerUnavailable},
+		{"keeps no work records", http.StatusNotImplemented, chat.ErrTaskReviewAnswerUnsupported},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store, engine, platform := materialsEngine(t)
@@ -641,8 +641,8 @@ func TestTaskMaterialsRefusesBeforeReadingWhenThereIsNothingToRead(t *testing.T)
 		t.Fatalf("err = %v, want ErrNoConversation", err)
 	}
 	bindSession(t, store, 1, "worker-1")
-	if _, err := engine.TaskMaterials(context.Background(), 1, "bad id!"); !errors.Is(err, chat.ErrTaskRequestInvalid) {
-		t.Fatalf("err = %v, want ErrTaskRequestInvalid", err)
+	if _, err := engine.TaskMaterials(context.Background(), 1, "bad id!"); !errors.Is(err, chat.ErrTaskReviewAnswerInvalid) {
+		t.Fatalf("err = %v, want ErrTaskReviewAnswerInvalid", err)
 	}
 	if len(platform.calls) != 0 {
 		t.Errorf("calls = %v, want none", platform.calls)

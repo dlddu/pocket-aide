@@ -118,7 +118,7 @@ fun ChatScreen(api: ApiClient) {
     val viewModel: ChatViewModel = viewModel(key = "chat") { ChatViewModel(api) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
-    val taskRequest by viewModel.taskRequest.collectAsStateWithLifecycle()
+    val taskReviewAnswer by viewModel.taskReviewAnswer.collectAsStateWithLifecycle()
     val taskTurns by viewModel.taskTurns.collectAsStateWithLifecycle()
     val taskMaterials by viewModel.taskMaterials.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -145,7 +145,7 @@ fun ChatScreen(api: ApiClient) {
     // so a retry after an answer the app never saw cannot leave two requests,
     // and a new key is drawn only once a request has actually been stored.
     var requestDraft by rememberSaveable { mutableStateOf("") }
-    var requestKey by rememberSaveable { mutableStateOf(newTaskRequestKey()) }
+    var requestKey by rememberSaveable { mutableStateOf(newTaskReviewAnswerKey()) }
     // The turn the draft's sentence was offered on, so the stored request can
     // name it — that turn still being the task's latest is what the platform
     // checks a pick against. The provenance holds only while the draft is
@@ -198,11 +198,11 @@ fun ChatScreen(api: ApiClient) {
         if (openTaskId != null && openTask == null && tasks.hasLoaded) {
             openTaskId = null
             requestDraft = ""
-            requestKey = newTaskRequestKey()
+            requestKey = newTaskReviewAnswerKey()
             requestChoiceTurnId = 0L
             requestChoiceText = ""
             turnsOpen = false
-            viewModel.dismissTaskRequest()
+            viewModel.dismissTaskReviewAnswer()
             viewModel.clearTaskTurns()
         viewModel.clearTaskMaterials()
             viewModel.clearTaskMaterials()
@@ -312,7 +312,7 @@ fun ChatScreen(api: ApiClient) {
                 openTaskId = taskId
                 monitorOpen = false
                 requestDraft = ""
-                requestKey = newTaskRequestKey()
+                requestKey = newTaskReviewAnswerKey()
                 requestChoiceTurnId = 0L
                 requestChoiceText = ""
                 turnsOpen = false
@@ -334,7 +334,7 @@ fun ChatScreen(api: ApiClient) {
             // one's words, which belonged to a different task — and with its
             // own key, so the two are never stored as one.
             requestDraft = ""
-            requestKey = newTaskRequestKey()
+            requestKey = newTaskReviewAnswerKey()
             requestChoiceTurnId = 0L
             requestChoiceText = ""
             // And with its exchanges closed, so stepping into a task reads
@@ -342,7 +342,7 @@ fun ChatScreen(api: ApiClient) {
             // Switching from another task closes them for the same reason, and
             // drops the page that was read for that other task.
             turnsOpen = false
-            viewModel.dismissTaskRequest()
+            viewModel.dismissTaskReviewAnswer()
             viewModel.clearTaskTurns()
         viewModel.clearTaskMaterials()
             viewModel.clearTaskMaterials()
@@ -350,12 +350,12 @@ fun ChatScreen(api: ApiClient) {
         onCloseTask = {
             openTaskId = null
             turnsOpen = false
-            viewModel.dismissTaskRequest()
+            viewModel.dismissTaskReviewAnswer()
             viewModel.clearTaskTurns()
         viewModel.clearTaskMaterials()
             viewModel.clearTaskMaterials()
         },
-        taskRequest = taskRequest,
+        taskReviewAnswer = taskReviewAnswer,
         requestDraft = requestDraft,
         onRequestDraftChange = {
             requestDraft = it
@@ -396,14 +396,14 @@ fun ChatScreen(api: ApiClient) {
         // they are, so the same words retry as the same request.
         onStoreRequest = {
             openTask?.let { task ->
-                viewModel.storeTaskRequest(
+                viewModel.storeTaskReviewAnswer(
                     task = task,
                     requestID = requestKey,
                     request = requestDraft,
                     choiceTurnId = requestChoiceTurnId,
                     onStored = {
                         requestDraft = ""
-                        requestKey = newTaskRequestKey()
+                        requestKey = newTaskReviewAnswerKey()
                         requestChoiceTurnId = 0L
                         requestChoiceText = ""
                     },
@@ -488,7 +488,7 @@ internal fun ChatPanes(
     openTask: ChatTask?,
     onOpenTask: (ChatTask) -> Unit,
     onCloseTask: () -> Unit,
-    taskRequest: ChatTaskRequestUiState,
+    taskReviewAnswer: ChatTaskReviewAnswerUiState,
     requestDraft: String,
     onRequestDraftChange: (String) -> Unit,
     onChoicePicked: (ChatTaskChoice) -> Unit,
@@ -602,7 +602,7 @@ internal fun ChatPanes(
                             draft = requestDraft,
                             onDraftChange = onRequestDraftChange,
                             onChoicePicked = onChoicePicked,
-                            request = taskRequest,
+                            request = taskReviewAnswer,
                             turns = turns,
                             turnsOpen = turnsOpen,
                             onToggleTurns = onToggleTurns,
@@ -682,7 +682,7 @@ private val MONITOR_SHEET_HEIGHT = 420.dp
  * ledger, so it has to be unique per request and stable across a retry — which
  * is why it is drawn when a draft starts, not when the store button is tapped.
  */
-private fun newTaskRequestKey(): String = "app-" + java.util.UUID.randomUUID().toString().replace("-", "")
+private fun newTaskReviewAnswerKey(): String = "app-" + java.util.UUID.randomUUID().toString().replace("-", "")
 
 /**
  * A fresh key for one stop intent. It is the idempotency key the backend and

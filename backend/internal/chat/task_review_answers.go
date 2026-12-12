@@ -11,7 +11,10 @@ import (
 	"strings"
 )
 
-// A request the user leaves on one task of the chat session's work records.
+// A review answer the user leaves on one task of the chat session's work
+// records: the person's answer to that task's open review (session platform
+// AC-N7 보완, 2026-12-12). Only a task in review takes one; any other live task
+// is refused as not in review, and words for it go to the manager in chat.
 //
 // It is deliberately not a chat message. The app used to send follow-ups
 // through POST /api/chat/messages, which meant a request could not be written
@@ -36,20 +39,20 @@ import (
 // turn) done.
 
 const (
-	// TaskRequestTextMax bounds one request's words. Smaller than the slot's
+	// TaskReviewAnswerTextMax bounds one request's words. Smaller than the slot's
 	// own cap, because this is a sentence a person types about one task.
-	TaskRequestTextMax = 4000
+	TaskReviewAnswerTextMax = 4000
 )
 
 var (
-	// ErrTaskRequestUnsupported is a session whose platform has no work write
+	// ErrTaskReviewAnswerUnsupported is a session whose platform has no work write
 	// route (an older control plane) or whose type keeps no work records at
 	// all. It is distinct from a refusal so the app can say the session cannot
 	// take requests rather than implying the request was wrong.
-	ErrTaskRequestUnsupported = errors.New("this chat session cannot store task requests")
-	// ErrTaskRequestUnavailable is a slot that exists but cannot be written
+	ErrTaskReviewAnswerUnsupported = errors.New("this chat session cannot store task requests")
+	// ErrTaskReviewAnswerUnavailable is a slot that exists but cannot be written
 	// right now: the session holds no live pod. The request was not stored.
-	ErrTaskRequestUnavailable = errors.New("the chat session is not awake, so the request could not be stored")
+	ErrTaskReviewAnswerUnavailable = errors.New("the chat session is not awake, so the request could not be stored")
 	// ErrTaskNotFound is a task this session's records do not have — one that
 	// has since been deleted, or an id the panel no longer shows.
 	ErrTaskNotFound = errors.New("that task is not among this session's work records")
@@ -61,22 +64,27 @@ var (
 	// different and untrue thing.
 	ErrTaskTurnsOrderUnsupported = errors.New(
 		"this chat session cannot read a task's turns newest first yet")
-	// ErrTaskRequestConflict is the request id already used for different words.
+	// ErrTaskReviewAnswerConflict is the request id already used for different words.
 	// A retry of the same words is not an error; different words under a used id
 	// is, because it would otherwise silently replace what the person asked.
-	ErrTaskRequestConflict = errors.New("that request id is already used for a different request")
-	// ErrTaskRequestStaleChoice is a pick from a turn the task has moved past —
+	ErrTaskReviewAnswerConflict = errors.New("that request id is already used for a different request")
+	// ErrTaskReviewAnswerStaleChoice is a pick from a turn the task has moved past —
 	// a screen that was already open when a newer turn arrived. The words the
 	// person typed are still good, so the app keeps the draft, re-reads the
 	// task, and says the choices changed.
-	ErrTaskRequestStaleChoice = errors.New("that offered choice is no longer current; the task moved")
-	// ErrTaskRequestClosed is a request on a task that is finished — completed
+	ErrTaskReviewAnswerStaleChoice = errors.New("that offered choice is no longer current; the task moved")
+	// ErrTaskReviewAnswerClosed is an answer to a task that is finished — completed
 	// or cancelled. The platform keeps finished work as it is (session platform
 	// AC-N7·N13 보완): a correction or a follow-up is new work, started from the
 	// chat, so the answer is neither a retry nor a re-read.
-	ErrTaskRequestClosed = errors.New("that task is finished and takes no more requests")
-	// ErrTaskRequestInvalid is a malformed id or text.
-	ErrTaskRequestInvalid = errors.New("the request id or text is not usable")
+	ErrTaskReviewAnswerClosed = errors.New("that task is finished and takes no more review answers")
+	// ErrTaskReviewAnswerNotInReview is an answer to a live task that is not in
+	// review: nobody asked the person anything, so there is nothing to answer
+	// (session platform AC-N7 보완, 2026-12-12). Like a finished task, the next
+	// move is the chat, not the same words again.
+	ErrTaskReviewAnswerNotInReview = errors.New("that task is not waiting on a review answer")
+	// ErrTaskReviewAnswerInvalid is a malformed id or text.
+	ErrTaskReviewAnswerInvalid = errors.New("the request id or text is not usable")
 )
 
 // workRecordID is the slot's own id shape. The app's idempotency key has to
@@ -84,7 +92,7 @@ var (
 // message about the field.
 var workRecordID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
-// TaskRequestStored is the answer to storing one: the turn the request became.
+// TaskReviewAnswerStored is the answer to storing one: the turn the request became.
 // Replayed is true when the same id had already stored the same words, which is
 // what makes the app's retry of an answer it never saw safe to send.
 //
@@ -93,7 +101,7 @@ var workRecordID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 // failed) that the app polled; the turn replaced all of it, and whether a
 // request has been dealt with is whether its turn has ended. Keeping the old
 // shape would have meant showing a status nothing on the slot writes.
-type TaskRequestStored struct {
+type TaskReviewAnswerStored struct {
 	Turn     TaskTurn `json:"turn"`
 	Replayed bool     `json:"replayed"`
 	// Relay is what the platform did about the monitor that was waiting on
@@ -107,10 +115,10 @@ type TaskRequestStored struct {
 	// app must not show absence as a failure: the request is stored either way,
 	// and the difference is only whether somebody was told now or will find it
 	// on their next pass.
-	Relay *TaskRequestRelay `json:"relay,omitempty"`
+	Relay *TaskReviewAnswerRelay `json:"relay,omitempty"`
 }
 
-// TaskRequestRelay is that handover's outcome, relayed from the platform
+// TaskReviewAnswerRelay is that handover's outcome, relayed from the platform
 // unchanged. It carries no receipt — the platform's receipt names a run of a
 // conversation inside the session's pod, which is nothing the app can use or
 // should hold.
@@ -120,7 +128,7 @@ type TaskRequestStored struct {
 // monitor has been given it (Accepted), and the work is done (which only the
 // turn ending says — ChatTaskTurnRef.settled). Collapsing them tells somebody
 // their request has been dealt with when it has only been filed.
-type TaskRequestRelay struct {
+type TaskReviewAnswerRelay struct {
 	// State is "accepted" when the monitor took it — straight away if that
 	// conversation was idle, behind its current turn if it was busy — or
 	// "pending" when the platform recorded the handover and could not reach
@@ -136,11 +144,11 @@ type TaskRequestRelay struct {
 // The two states a handover is reported in. Keep in sync with the platform
 // (session-platform control-plane/internal/session/work.go).
 const (
-	TaskRequestRelayAccepted = "accepted"
-	TaskRequestRelayPending  = "pending"
+	TaskReviewAnswerRelayAccepted = "accepted"
+	TaskReviewAnswerRelayPending  = "pending"
 )
 
-// CreateTaskRequest stores one request on taskID of the work records belonging
+// CreateTaskReviewAnswer stores one request on taskID of the work records belonging
 // to the session that answers userID's own conversation.
 //
 // The session is taken from the user's own chat_sessions row, never from the
@@ -153,22 +161,22 @@ const (
 // nothing twice, and the same id with different text is a conflict rather than a
 // second request. It does not claim a turn, so a request can be stored while a
 // reply is still being written.
-func (e *Engine) CreateTaskRequest(
+func (e *Engine) CreateTaskReviewAnswer(
 	ctx context.Context, userID int64, taskID, requestID, text string, choiceTurnID int64,
-) (TaskRequestStored, error) {
-	var out TaskRequestStored
+) (TaskReviewAnswerStored, error) {
+	var out TaskReviewAnswerStored
 	body := strings.TrimSpace(text)
-	if body == "" || len(body) > TaskRequestTextMax {
-		return out, fmt.Errorf("%w: text must be 1..%d characters", ErrTaskRequestInvalid, TaskRequestTextMax)
+	if body == "" || len(body) > TaskReviewAnswerTextMax {
+		return out, fmt.Errorf("%w: text must be 1..%d characters", ErrTaskReviewAnswerInvalid, TaskReviewAnswerTextMax)
 	}
 	if !workRecordID.MatchString(requestID) {
-		return out, fmt.Errorf("%w: request id must be 1..128 letters, digits, _ or -", ErrTaskRequestInvalid)
+		return out, fmt.Errorf("%w: request id must be 1..128 letters, digits, _ or -", ErrTaskReviewAnswerInvalid)
 	}
 	if !workRecordID.MatchString(taskID) {
-		return out, fmt.Errorf("%w: task id must be 1..128 letters, digits, _ or -", ErrTaskRequestInvalid)
+		return out, fmt.Errorf("%w: task id must be 1..128 letters, digits, _ or -", ErrTaskReviewAnswerInvalid)
 	}
 	if choiceTurnID < 0 {
-		return out, fmt.Errorf("%w: a choice turn id must be a positive turn id", ErrTaskRequestInvalid)
+		return out, fmt.Errorf("%w: a choice turn id must be a positive turn id", ErrTaskReviewAnswerInvalid)
 	}
 	conv, err := e.store.Conversation(ctx, userID)
 	if err != nil {
@@ -179,7 +187,7 @@ func (e *Engine) CreateTaskRequest(
 		// records and no task to leave a request on.
 		return out, ErrNoConversation
 	}
-	fields := map[string]any{"id": requestID, "text": body, "author": taskRequestAuthor(userID)}
+	fields := map[string]any{"id": requestID, "text": body, "author": taskReviewAnswerAuthor(userID)}
 	if choiceTurnID > 0 {
 		// The turn whose offered sentences the person picked from. The slot
 		// refuses a pick from a turn that is no longer the task's latest, so a
@@ -192,16 +200,16 @@ func (e *Engine) CreateTaskRequest(
 		return out, err
 	}
 	path := "/sessions/" + url.PathEscape(conv.platformSessionID) +
-		"/work/tasks/" + url.PathEscape(taskID) + "/requests"
+		"/work/tasks/" + url.PathEscape(taskID) + "/review-answers"
 	status, raw, err := e.platform.Do(ctx, http.MethodPost, path, payload)
 	if err != nil {
-		return out, fmt.Errorf("store task request: %w", err)
+		return out, fmt.Errorf("store task review answer: %w", err)
 	}
 	switch status {
 	case http.StatusCreated, http.StatusOK:
-		var answer TaskRequestStored
+		var answer TaskReviewAnswerStored
 		if err := json.Unmarshal(raw, &answer); err != nil {
-			return out, fmt.Errorf("decode stored task request: %w", err)
+			return out, fmt.Errorf("decode stored task review answer: %w", err)
 		}
 		// The platform answers 200 for a replay and 201 for a first store; the
 		// body says so too, and the status is what the app can rely on.
@@ -212,8 +220,8 @@ func (e *Engine) CreateTaskRequest(
 		// screen that can only show it as the absence of a handover anyway —
 		// which is what dropping it says, without inventing a meaning.
 		if answer.Relay != nil &&
-			answer.Relay.State != TaskRequestRelayAccepted &&
-			answer.Relay.State != TaskRequestRelayPending {
+			answer.Relay.State != TaskReviewAnswerRelayAccepted &&
+			answer.Relay.State != TaskReviewAnswerRelayPending {
 			answer.Relay = nil
 		}
 		return answer, nil
@@ -225,40 +233,45 @@ func (e *Engine) CreateTaskRequest(
 		// A used id with different words, a deleted task, a finished task, or a
 		// session with no live pod — the platform's own message distinguishes them.
 		if strings.Contains(strings.ToLower(string(raw)), "no live pod") {
-			return out, ErrTaskRequestUnavailable
+			return out, ErrTaskReviewAnswerUnavailable
 		}
 		if strings.Contains(strings.ToLower(string(raw)), "deleted") {
 			return out, ErrTaskNotFound
 		}
 		// A finished task: its own class, because the next move is a new task
 		// in the chat, not the same words again.
-		if lower := strings.ToLower(string(raw)); strings.Contains(lower, "takes no more requests") ||
+		if lower := strings.ToLower(string(raw)); strings.Contains(lower, "takes no more") ||
 			strings.Contains(lower, "task_closed") {
-			return out, ErrTaskRequestClosed
+			return out, ErrTaskReviewAnswerClosed
+		}
+		// A live task that is not in review: nobody is waiting on an answer.
+		if lower := strings.ToLower(string(raw)); strings.Contains(lower, "not waiting on a review answer") ||
+			strings.Contains(lower, "not_in_review") {
+			return out, ErrTaskReviewAnswerNotInReview
 		}
 		// A pick from a turn the task has moved past: the screen is out of
 		// date, not the words. Its own class, because the answer is to re-read
 		// the task and keep what the person already typed.
 		if lower := strings.ToLower(string(raw)); strings.Contains(lower, "no longer offered") ||
 			strings.Contains(lower, "no longer current") {
-			return out, ErrTaskRequestStaleChoice
+			return out, ErrTaskReviewAnswerStaleChoice
 		}
-		return out, ErrTaskRequestConflict
+		return out, ErrTaskReviewAnswerConflict
 	case http.StatusNotImplemented, http.StatusMethodNotAllowed:
 		// 501 is a session that keeps no work records; 405 is a control plane
 		// without the write route yet. Neither is the user's mistake.
-		return out, ErrTaskRequestUnsupported
+		return out, ErrTaskReviewAnswerUnsupported
 	case http.StatusBadRequest:
-		return out, fmt.Errorf("%w: the platform refused the request's fields", ErrTaskRequestInvalid)
+		return out, fmt.Errorf("%w: the platform refused the request's fields", ErrTaskReviewAnswerInvalid)
 	default:
 		return out, platformError("work request", status, raw)
 	}
 }
 
-// taskRequestAuthor is who asked, as the slot records it. It is derived from
+// taskReviewAnswerAuthor is who asked, as the slot records it. It is derived from
 // the authenticated user id and fits the slot's id shape, so the app has no way
 // to write a different author — and a reader of the slot can tell two users'
 // requests apart without the records carrying anything personal.
-func taskRequestAuthor(userID int64) string {
+func taskReviewAnswerAuthor(userID int64) string {
 	return fmt.Sprintf("user-%d", userID)
 }

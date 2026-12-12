@@ -377,9 +377,9 @@ data class ChatTaskTurnRef(
     val settled: Boolean get() = endedAt != null
 }
 
-/** What the backend answers when a request is stored. */
+/** What the backend answers when a review answer is stored. */
 @Serializable
-data class ChatTaskRequestStored(
+data class ChatTaskReviewAnswerStored(
     val turn: ChatTaskTurnRef = ChatTaskTurnRef(),
     // True when this id had already stored the same words: the app's retry of
     // an answer it never saw, not a second request.
@@ -388,20 +388,20 @@ data class ChatTaskRequestStored(
     // Null is "nothing to tell" — an ordinary task nobody was waiting on, or a
     // session whose platform does not run a separate monitor — and is never a
     // failure: the request is stored in every case.
-    val relay: ChatTaskRequestRelay? = null,
+    val relay: ChatTaskReviewAnswerRelay? = null,
 )
 
 /**
  * The handover to the monitor that was waiting on this answer.
  *
  * A task waiting for the person's judgement is one the monitor has stopped
- * looking at, so pressing 요청 등록 on it used to leave the words sitting in the
+ * looking at, so pressing 답변 보내기 on it used to leave the words sitting in the
  * records until that monitor's next pass. The platform now tells it at once,
  * and this says whether that landed — which is a different fact from both
  * "stored" and "done", and the pane says all three differently.
  */
 @Serializable
-data class ChatTaskRequestRelay(
+data class ChatTaskReviewAnswerRelay(
     val state: String = "",
     val attempts: Long = 0,
 ) {
@@ -425,41 +425,66 @@ data class ChatTaskRequestRelay(
 }
 
 /**
- * What the pane says in place of the request box on a finished task. Completed
+ * What the pane says in place of the answer box on a finished task. Completed
  * and cancelled work is kept as it is (session platform AC-N7·N13 보완): it takes
- * no request, and a correction or a follow-up is new work started from the chat.
+ * no answer, and a correction or a follow-up is new work started from the chat.
  * The same sentence answers a store that raced the task finishing.
  */
-const val CHAT_TASK_CLOSED_NOTE = "끝난 작업이라 요청을 받지 않아요. 고치거나 더 할 일이 있으면 채팅에서 새 작업으로 맡겨요."
+const val CHAT_TASK_CLOSED_NOTE = "끝난 작업이라 답변을 받지 않아요. 고치거나 더 할 일이 있으면 채팅에서 새 작업으로 맡겨요."
 
 /**
- * Why a request could not be stored. Each is a different sentence because the
- * person's next move differs: wait, retry, or nothing to do here. None of them
- * says the request was stored.
+ * What the pane says in place of the answer box on a live task that is not in
+ * review (session platform AC-N7 보완, 2026-12-12): nobody asked the person
+ * anything, so there is nothing to answer, and what they want to add goes to the
+ * manager in the chat. The same sentence answers a store that raced the task
+ * leaving review.
  */
-enum class ChatTaskRequestError(val message: String) {
+const val CHAT_TASK_NOT_IN_REVIEW_NOTE = "검토 중인 작업에만 답변할 수 있어요. 이 작업에 더할 말은 채팅에서 매니저에게 해요."
+
+/**
+ * Whether the pane offers the answer box for a task in [status]. Only review
+ * waits on the person; finished and live work each get their own note instead.
+ */
+fun chatTaskTakesReviewAnswer(status: String): Boolean =
+    ChatTaskStatus.normalise(status) == ChatTaskStatus.REVIEW
+
+/**
+ * Why a review answer could not be sent. Each is a different sentence because
+ * the person's next move differs: wait, retry, or nothing to do here. None of
+ * them says the answer was stored.
+ */
+private fun String.hasCode(suffix: String): Boolean =
+    contains("review_answer_$suffix") || contains("task_request_$suffix")
+
+enum class ChatTaskReviewAnswerError(val message: String) {
     NOT_FOUND("이 작업이 목록에서 사라졌어요. 목록을 다시 불러요."),
-    UNAVAILABLE("채팅 세션이 깨어 있지 않아 저장하지 못했어요. 잠시 뒤 다시 시도해요."),
-    UNSUPPORTED("이 대화의 세션은 작업 요청을 받지 않아요."),
-    CONFLICT("같은 요청 번호로 다른 내용이 이미 저장돼 있어요. 다시 쓰면 새 번호로 저장해요."),
-    STALE_CHOICE("작업이 한 번 더 진행돼 고른 선택지가 지금 묻는 것이 아니에요. 쓴 내용은 그대로 두었으니, 새 선택지를 보거나 그대로 다시 저장해요."),
+    UNAVAILABLE("채팅 세션이 깨어 있지 않아 보내지 못했어요. 잠시 뒤 다시 시도해요."),
+    UNSUPPORTED("이 대화의 세션은 검토 답변을 받지 않아요."),
+    CONFLICT("같은 답변 번호로 다른 내용이 이미 저장돼 있어요. 다시 쓰면 새 번호로 보내요."),
+    STALE_CHOICE("작업이 한 번 더 진행돼 고른 선택지가 지금 묻는 것이 아니에요. 쓴 내용은 그대로 두었으니, 새 선택지를 보거나 그대로 다시 보내요."),
     CLOSED(CHAT_TASK_CLOSED_NOTE),
-    INVALID("요청을 저장할 수 없는 형식이에요."),
-    UNREACHABLE("요청을 저장하지 못했어요. 잠시 뒤 다시 시도해요."),
+    NOT_IN_REVIEW(CHAT_TASK_NOT_IN_REVIEW_NOTE),
+    INVALID("답변을 보낼 수 없는 형식이에요."),
+    UNREACHABLE("답변을 보내지 못했어요. 잠시 뒤 다시 시도해요."),
     ;
 
     companion object {
-        fun from(e: Exception): ChatTaskRequestError = when (e) {
+        fun from(e: Exception): ChatTaskReviewAnswerError = when (e) {
             is ApiException.BadStatus -> when {
                 e.status == 404 -> NOT_FOUND
                 e.status == 501 -> UNSUPPORTED
-                e.status == 409 && e.body.contains("task_request_unavailable") -> UNAVAILABLE
+                // The review answer route's codes, and the old route's for a
+                // backend that has not rolled yet.
+                e.status == 409 && e.body.hasCode("unavailable") -> UNAVAILABLE
                 // The screen is out of date, not the words: its own sentence,
                 // and the draft is kept.
-                e.status == 409 && e.body.contains("task_request_stale_choice") -> STALE_CHOICE
+                e.status == 409 && e.body.hasCode("stale_choice") -> STALE_CHOICE
                 // A finished task takes no request at all: the next move is a
                 // new task in the chat, not the same words again.
-                e.status == 409 && e.body.contains("task_request_closed") -> CLOSED
+                e.status == 409 && e.body.hasCode("closed") -> CLOSED
+                // A live task nobody asked anything of: the next move is the
+                // chat, and the draft is kept.
+                e.status == 409 && e.body.hasCode("not_in_review") -> NOT_IN_REVIEW
                 e.status == 409 -> CONFLICT
                 e.status == 400 -> INVALID
                 else -> UNREACHABLE
@@ -474,7 +499,7 @@ enum class ChatTaskRequestError(val message: String) {
  * otherwise untouched — the task is named by the route, not by a line pasted
  * into the message, so nothing is sent that the person did not write.
  */
-fun chatTaskRequestText(request: String): String = request.trim()
+fun chatTaskReviewAnswerText(request: String): String = request.trim()
 
 /**
  * What the pane says once a request is stored.
@@ -486,8 +511,8 @@ fun chatTaskRequestText(request: String): String = request.trim()
  * not "failed": the record is kept and the monitor's own round reads the same
  * turn.
  */
-fun chatTaskRequestNote(replayed: Boolean, relay: ChatTaskRequestRelay?): String {
-    val stored = if (replayed) "이미 저장된 요청이에요" else "요청 저장됨"
+fun chatTaskReviewAnswerNote(replayed: Boolean, relay: ChatTaskReviewAnswerRelay?): String {
+    val stored = if (replayed) "이미 보낸 답변이에요" else "답변 보냄"
     return when {
         relay == null -> "$stored · 모니터가 다음 확인 때 접수해요"
         relay.accepted && relay.redelivered ->
@@ -499,20 +524,15 @@ fun chatTaskRequestNote(replayed: Boolean, relay: ChatTaskRequestRelay?): String
 }
 
 /**
- * What the pane says before anything is stored, which differs by what the task
- * is waiting on.
+ * What the pane says before an answer is sent.
  *
- * A task waiting for the person is one the monitor has stopped looking at, so
- * registering a request on it is the thing that gets it going again — and the
- * person should know that rather than being told to wait for a pass that was
- * never going to come on its own. Every other task is found on that pass, and
- * saying otherwise would promise something the platform does not do.
+ * The box is only offered on a task in review, which is one the monitor has
+ * stopped looking at, so sending the answer is the thing that gets it going
+ * again — and the person should know that rather than being told to wait for a
+ * pass that was never going to come on its own.
  */
-fun chatTaskRequestHint(status: String): String = if (ChatTaskStatus.needsAttention(status)) {
-    "등록하면 이 작업의 기록에 남고, 이 작업을 기다리던 모니터에게 바로 알려요. 대화로는 보내지 않아요."
-} else {
-    "등록하면 이 작업의 기록에 남고, 모니터가 다음 확인 때 접수해요. 대화로는 보내지 않아요."
-}
+fun chatTaskReviewAnswerHint(): String =
+    "보내면 이 작업의 기록에 남고, 이 작업을 기다리던 모니터에게 바로 알려요. 대화로는 보내지 않아요."
 
 /**
  * Whether a draft still carries the pick it was filled from.
@@ -565,21 +585,21 @@ suspend fun ApiClient.chatTasks(): ChatTaskList =
  * the app never saw stores nothing twice. The backend derives the session and
  * who asked from the signed in user — neither is in this body.
  */
-suspend fun ApiClient.storeChatTaskRequest(
+suspend fun ApiClient.storeChatTaskReviewAnswer(
     taskId: String,
     id: String,
     text: String,
     choiceTurnId: Long = 0,
-): ChatTaskRequestStored =
+): ChatTaskReviewAnswerStored =
     post(
-        "/api/chat/tasks/$taskId/requests",
-        ChatTaskRequestPayload(id = id, text = text, choiceTurnId = choiceTurnId),
-        ChatTaskRequestPayload.serializer(),
-        ChatTaskRequestStored.serializer(),
+        "/api/chat/tasks/$taskId/review-answers",
+        ChatTaskReviewAnswerPayload(id = id, text = text, choiceTurnId = choiceTurnId),
+        ChatTaskReviewAnswerPayload.serializer(),
+        ChatTaskReviewAnswerStored.serializer(),
     )
 
 @Serializable
-private data class ChatTaskRequestPayload(
+private data class ChatTaskReviewAnswerPayload(
     val id: String,
     val text: String,
     // The turn whose offered sentences the person picked from. The platform

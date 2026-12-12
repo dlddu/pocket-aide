@@ -141,7 +141,7 @@ class ChatTaskMaterialsRenderTest {
                     draft = draft,
                     onDraftChange = { draft = it },
                     onChoicePicked = {},
-                    request = ChatTaskRequestUiState(),
+                    request = ChatTaskReviewAnswerUiState(),
                     onStore = {},
                     turns = ChatTaskTurnsUiState(),
                     turnsOpen = turnsOpen,

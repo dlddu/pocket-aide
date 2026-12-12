@@ -282,10 +282,16 @@ dlddu/session-platform#343). 플랫폼은 끝난 작업에 대한 요청을 409 
 취소로 바꾸지도 않는다. 완료 판정이 틀렸거나 더 할 일이 생기면 **채팅에서 새 작업으로 맡긴다** — 같은 작업을
 고쳐 적어 되살리는 교정은 없다.
 
-앱은 이것을 두 곳에서 지킨다. 끝난 작업의 상세에는 선택지·입력 칸·「요청 등록」이 없고 그 자리에
-「끝난 작업이라 요청을 받지 않아요. 고치거나 더 할 일이 있으면 채팅에서 새 작업으로 맡겨요.」 한 줄이 있다.
-열어 둔 화면에서 작업이 끝난 뒤 저장하면 백엔드가 그 거절을 `task_request_closed` 로 따로 넘기고, 앱은 요청
-번호 충돌이 아니라 같은 문장으로 말하며 쓴 말을 지우지 않고 작업을 다시 읽는다(시나리오 12).
+앱은 이것을 두 곳에서 지킨다. 끝난 작업의 상세에는 선택지·입력 칸·「답변 보내기」가 없고 그 자리에
+「끝난 작업이라 답변을 받지 않아요. 고치거나 더 할 일이 있으면 채팅에서 새 작업으로 맡겨요.」 한 줄이 있다.
+열어 둔 화면에서 작업이 끝난 뒤 보내면 백엔드가 그 거절을 `review_answer_closed`(옛 경로는 `task_request_closed`)로
+따로 넘기고, 앱은 답변 번호 충돌이 아니라 같은 문장으로 말하며 쓴 말을 지우지 않고 작업을 다시 읽는다(시나리오 12).
+
+**검토 중이 아닌 작업도 답변을 받지 않는다**(2026-12-12 사용자 결정, 상위 계약 AC-N7 보완). 상세에서 남기는 말은
+이제 「검토 답변」이고, 플랫폼은 예정·진행 작업에 보낸 말을 409 `not_in_review` 로 거절한다 — 아무도 묻지 않은
+작업이기 때문이다. 앱은 예정·진행 작업의 상세에 입력 칸·「답변 보내기」를 두지 않고 「검토 중인 작업에만 답변할 수
+있어요. 이 작업에 더할 말은 채팅에서 매니저에게 해요.」 한 줄을 둔다. 열어 둔 화면에서 작업이 검토를 벗어난 뒤
+보내면 백엔드가 `review_answer_not_in_review` 로 넘기고 앱은 같은 문장으로 말한다.
 
 ## 계약에 적혀 있지 않은 것 (지어내지 않는다)
 
@@ -362,7 +368,7 @@ stateDiagram-v2
 ## 이 문서가 다루지 않는 것
 
 AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초안 출처), 작업 **이력**(턴 펼침·조회 0건 규칙),
-**요청 저장**(`POST /api/chat/tasks/{작업}/requests`·요청 번호 재전송)·상세 칸의 세부 — 는 아직 시나리오가 없다.
+**요청 저장**(`POST /api/chat/tasks/{작업}/review-answers`·요청 번호 재전송)·상세 칸의 세부 — 는 아직 시나리오가 없다.
 사용자가 요청을 남기는 흐름의 관점은 `user-journeys/JRN-chat-task-request.md` 에 있고, 그 요청이 status 를 바꾸지
 않는다는 것만 이 문서의 시나리오 7 이 잡는다.
 
@@ -442,7 +448,7 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
 - **구현 상태**: 구현됨 — `ChatTaskFilter` 는 그릴 줄만 고르는 값이고 서버를 부르지 않는다. 사용자가 고른 칩을
   다시 누르면 `전체` 로 풀리며(`toggled`) 숨김은 따로 남는다. 「끝난 작업 숨기기」 토글은 완료가 1건 이상이거나
   숨김이 켜져 있을 때 보인다(보이지 않는 선택은 되돌릴 수 없으므로).
-- **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskRequestTest.kt`(칩 + 숨김 교집합),
+- **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskReviewAnswerTest.kt`(칩 + 숨김 교집합),
   `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskPanelInteractionTest.kt`
 
 
@@ -465,7 +471,7 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
 - **구현 상태**: 구현됨 — `ChatTaskFilter.emptiness` 가 「기록이 비었다」 → 「고른 상태가 없다」 →
   「숨김이 덜어냈다」 순으로 판정하고, 뒤 둘은 한 번에 되돌릴 칩을 함께 둔다.
 - **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTasksTest.kt` —
-  `anEmptyLedgerIsTheEmptyState`, `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskRequestTest.kt`,
+  `anEmptyLedgerIsTheEmptyState`, `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskReviewAnswerTest.kt`,
   `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskPanelInteractionTest.kt`,
   `backend/internal/chat/tasks_test.go` — `TestTasks_NoSessionYetIsAnEmptyList`
 
@@ -480,7 +486,7 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
      사용자가 패널을 연다.
   2. `예시-권한` 상세로 들어가 「묻는 것」과 선택지, 그 선택지를 올린 턴의 말을 본다.
   3. 선택지 하나를 누른다.
-  4. 「요청 등록」으로 제출하고, 직후의 배지·칩을 본다.
+  4. 「답변 보내기」로 제출하고, 직후의 배지·칩을 본다.
   5. 권한이 **아직 실제로 승인·적용되지 않은** 상태로 다음 조회를 본다. 사용자가 결정을 보류한 경우도 본다.
   6. 그 저장소의 읽기 권한이 **실제로 적용된** 뒤 다음 조회를 본다.
   7. 사용자가 최종 결과를 수락한 뒤 다음 조회를 본다.
@@ -513,7 +519,7 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
 - **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTasksTest.kt` —
   `loadShowsTheLedgerWithStatusStageAndNote`, `backend/internal/chat/tasks_test.go` —
   `TestTasks_WaitingComesFromTheLatestTurn`·`TestTasks_OfferedChoicesCarryTheirTurn`,
-  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskRequestTest.kt`
+  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskReviewAnswerTest.kt`
 
 
 ### 시나리오 6: 읽을 수 없는 기록은 「작업이 없다」가 아니다
@@ -550,7 +556,7 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
 - **사전 조건**: 기록에 `예시-검토`(`review`)가 있고 칩은 「검토 1」이다. 두 레인이 도는 매니저 구성이고
   부모 채팅 세션은 깨어 있다.
 - **실행 단계**:
-  1. 사용자가 `예시-검토` 로 들어가 요청을 쓰고 「요청 등록」을 누른다.
+  1. 사용자가 `예시-검토` 로 들어가 요청을 쓰고 「답변 보내기」를 누른다.
   2. 저장 직후 상세의 상태 배지와, 목록으로 돌아가 칩 개수를 본다.
   3. 대화 쪽을 본다.
   4. 모니터가 기록에서 그 **열린 턴**을 발견해 접수하고, 내용과 원래 권한을 대조해 기록에 `running` 으로 적을
@@ -573,17 +579,17 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
 - **검증 AC**: AC10
 - **구현 상태**: 부분 구현 — 요청 저장과 「요청 저장됨 · 부모 확인 대기」 문구, 상세가 상태 배지를 그리는 것
   (`ChatTaskDetail.kt`, 목록과 같은 `StatusBadge`), 상태를 읽기만 하는 패널, 그리고 **저장 성공 뒤의 재조회**는
-  구현됐다(`POST /api/chat/tasks/{작업}/requests`·`backend/internal/chat/task_requests.go`·`ChatViewModel`
+  구현됐다(`POST /api/chat/tasks/{작업}/review-answers`·`backend/internal/chat/task_review_answers.go`·`ChatViewModel`
   `runTaskRequest`). 6단계는 시나리오 12가 다룬다. `review` → `planned` 접수와 7단계의 불변은 **플랫폼의 저장 트랜잭션**이 적는 것이어서 이
   레포에서 만들 수 없고(상위 계약 AC-N7 6번), 이 레포가 보장하는 것은 **서버가 답한 값을 그대로 보이고 앱이
   상태를 스스로 옮기지 않는 것**이다. 4단계의 상태 변화도 **모니터 레인의 기록**이라 관측은 다음 조회가 가져오는
   값으로만 한다. 부모 채팅 레인이 기록을 쓰지 못한다는 것은 플랫폼이 강제하며(AC-N11 3) 상위 레포의 테스트가
   소유한다.
-- **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskRequestTest.kt` —
+- **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskReviewAnswerTest.kt` —
   `aRequestSentFromReviewShowsThePlannedStatusTheServerAnswers`·`theAppDoesNotMoveTheStatusItself`·
   `aStoreDoesNotPullAnAlreadyTakenTaskBackToPlanned`·`aFailedReReadDoesNotInventAStatusNorUnsayTheStore`·
   `aStoredRequestRunsOnlyTheStoredCallback`, `backend/internal/handlers/chat_tasks_test.go`,
-  `backend/internal/chat/task_requests_test.go`. 접수 전이 자체는 상위 레포
+  `backend/internal/chat/task_review_answers_test.go`. 접수 전이 자체는 상위 레포
   (`dlddu/session-platform` `data-plane/cmd/agent/session_work_request_receipt_test.go`)가 소유한다
 
 
@@ -732,26 +738,33 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatStopContractTest.kt`(그 기록을 앱 직렬화기로 읽는다),
   `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatStopSheetRenderTest.kt`
 
-### 시나리오 12: 끝난 작업은 요청을 받지 않고, 다음 걸음이 채팅의 새 작업이라고 말한다
-- **사전 조건**: 기록에 `예시-완료`(`completed`)와 `예시-취소`(`cancelled`), `예시-검토`(`review`)가 있다.
+### 시나리오 12: 끝난 작업과 검토 중이 아닌 작업은 답변을 받지 않고, 다음 걸음이 채팅이라고 말한다
+- **사전 조건**: 기록에 `예시-완료`(`completed`)와 `예시-취소`(`cancelled`), `예시-검토`(`review`), `예시-진행`(`running`)이 있다.
 - **실행 단계**:
   1. 사용자가 `예시-완료` 로 들어간다. 뒤로 나와 `예시-취소` 로 들어간다.
   2. `예시-검토` 의 상세를 열어 둔 채, 그 작업이 다른 경로로 끝나 `completed` 로 적힌다. 사용자는 화면을 다시 읽기
-     전에 요청을 써서 「요청 등록」을 누른다.
+     전에 답변을 써서 「답변 보내기」를 누른다.
+  3. `예시-진행` 으로 들어간다.
 - **기대 결과**:
-  - 1단계: 두 작업 모두 선택지·입력 칸·「요청 등록」이 **없고**, 그 자리에 「끝난 작업이라 요청을 받지 않아요.
+  - 1단계: 두 작업 모두 선택지·입력 칸·「답변 보내기」가 **없고**, 그 자리에 「끝난 작업이라 답변을 받지 않아요.
     고치거나 더 할 일이 있으면 채팅에서 새 작업으로 맡겨요.」 한 줄이 있다. 「세션이 올려 둔 선택지가 없어요」도
     보이지 않는다 — 쓸 수 없는 칸을 두고 없다고 말하지 않는다.
-  - 2단계: 플랫폼이 409 `task_closed` 로 거절하고, 화면은 요청 번호 충돌(「같은 요청 번호로 다른 내용이…」)이
-    아니라 1단계의 같은 문장으로 말한다. 저장되지 않았으므로 「요청 저장됨」은 보이지 않는다. 앱은 작업을 **다시
+  - 2단계: 플랫폼이 409 `task_closed` 로 거절하고, 화면은 답변 번호 충돌(「같은 답변 번호로 다른 내용이…」)이
+    아니라 1단계의 같은 문장으로 말한다. 저장되지 않았으므로 「답변 보냄」은 보이지 않는다. 앱은 작업을 **다시
     읽어** 배지를 「완료」로 바꾸고, 그 뒤 상세는 1단계와 같다.
+  - 3단계: 선택지·입력 칸·「답변 보내기」가 **없고**, 그 자리에 「검토 중인 작업에만 답변할 수 있어요. 이 작업에 더할
+    말은 채팅에서 매니저에게 해요.」 한 줄이 있다(2026-12-12). 화면을 열어 둔 사이 검토를 벗어난 작업에 보내면 플랫폼이
+    409 `not_in_review` 로 거절하고 앱은 이 문장으로 말한다.
 - **검증 AC**: AC10
 - **구현 상태**: 구현됨 (앱·백엔드) — 거절 자체는 상위 계약 AC-N7·N13 보완(dlddu/session-platform#343)이 소유한다.
-- **관련 코드 테스트**: `backend/internal/chat/task_requests_test.go`
-  (`TestCreateTaskRequest_DistinguishesRefusals`의 끝난 작업 두 줄),
-  `backend/internal/handlers/chat_tasks_test.go`(`TestPostChatTaskRequest_AFinishedTaskIsItsOwnRefusal`),
-  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskRequestTest.kt`
+- **관련 코드 테스트**: `backend/internal/chat/task_review_answers_test.go`
+  (`TestCreateTaskReviewAnswer_DistinguishesRefusals`의 끝난 작업 두 줄),
+  `backend/internal/handlers/chat_tasks_test.go`(`TestPostChatTaskReviewAnswer_AFinishedTaskIsItsOwnRefusal`,
+  `TestPostChatTaskReviewAnswer_RefusalCodesFollowTheRoute`),
+  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskReviewAnswerTest.kt`
   (`aFinishedTaskIsItsOwnRefusalAndReReadsTheTask`),
+  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskReviewAnswerRelayTest.kt`
+  (`onlyATaskInReviewTakesAReviewAnswer`),
   `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskPanelInteractionTest.kt`
-  (`aFinishedTaskOffersNoRequestBox`)
+  (`aFinishedTaskOffersNoRequestBox`, `aTaskNotInReviewOffersNoAnswerBox`)
 

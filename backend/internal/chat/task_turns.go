@@ -50,7 +50,8 @@ type TaskTurn struct {
 	EndedAt     *string `json:"ended_at"`
 	// Origin says where the turn came from: empty for one the session wrote,
 	// "user_request" for one carried over from the retired ledger, and
-	// "app_request" for one a person wrote through this app. The pane uses it
+	// "review_answer" (before 2026-12-12 "app_request") for one a person wrote
+	// through this app. The pane uses it
 	// to avoid presenting a carried-over exchange as something written here —
 	// the ledger's own words were a stored request, never an exchange the
 	// session had.
@@ -123,10 +124,10 @@ func (e *Engine) TaskTurns(
 ) (TaskTurnPage, error) {
 	out := TaskTurnPage{Turns: []TaskTurn{}}
 	if !workRecordID.MatchString(taskID) {
-		return out, fmt.Errorf("%w: task id must be 1..128 letters, digits, _ or -", ErrTaskRequestInvalid)
+		return out, fmt.Errorf("%w: task id must be 1..128 letters, digits, _ or -", ErrTaskReviewAnswerInvalid)
 	}
 	if cursor.After < 0 || cursor.Before < 0 || limit < 0 || limit > TaskTurnPageLimitMax {
-		return out, fmt.Errorf("%w: the cursor and limit must be in range", ErrTaskRequestInvalid)
+		return out, fmt.Errorf("%w: the cursor and limit must be in range", ErrTaskReviewAnswerInvalid)
 	}
 	conv, err := e.store.Conversation(ctx, userID)
 	if err != nil {
@@ -187,14 +188,14 @@ func (e *Engine) TaskTurns(
 		// The session is snapshotted, holds no pod, or a migration holds its
 		// database. The turns are still on the slot, so this is not an empty
 		// task — and reading must not wake the session to prove it.
-		return out, ErrTaskRequestUnavailable
+		return out, ErrTaskReviewAnswerUnavailable
 	case http.StatusNotImplemented, http.StatusMethodNotAllowed:
 		// A platform or a session pod that keeps no work records. Not an empty
 		// task: the pane says the records cannot be read here rather than that
 		// there is no work.
-		return out, ErrTaskRequestUnsupported
+		return out, ErrTaskReviewAnswerUnsupported
 	case http.StatusBadRequest:
-		return out, fmt.Errorf("%w: the platform refused the page request", ErrTaskRequestInvalid)
+		return out, fmt.Errorf("%w: the platform refused the page request", ErrTaskReviewAnswerInvalid)
 	default:
 		return out, platformError("work turns", status, raw)
 	}
