@@ -214,7 +214,8 @@ func main() {
 		p.Get("/api/chat/tasks", handlers.GetChatTasks(chatEngine))
 		p.Post("/api/chat/messages", handlers.SendChatMessage(chatEngine))
 		p.Delete("/api/chat/queue", handlers.CancelQueuedChatMessage(chatEngine))
-		p.Post("/api/chat/tasks/{taskID}/requests", handlers.PostChatTaskRequest(chatEngine))
+		p.Post("/api/chat/tasks/{taskID}/review-answers", handlers.PostChatTaskReviewAnswer(chatEngine))
+		p.Post("/api/chat/tasks/{taskID}/requests", handlers.PostChatTaskRequestLegacy(chatEngine))
 		p.Get("/api/chat/tasks/{taskID}/turns", handlers.GetChatTaskTurns(chatEngine))
 		p.Get("/api/chat/tasks/{taskID}/materials", handlers.GetChatTaskMaterials(chatEngine, historyStore))
 		// Where the separate monitor stands, and one of its turns. The first is

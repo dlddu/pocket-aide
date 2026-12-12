@@ -217,9 +217,9 @@ func TestTaskTurns_PlatformAnswersAreNotFlattenedIntoEmpty(t *testing.T) {
 		want   error
 	}{
 		{http.StatusNotFound, chat.ErrTaskNotFound},
-		{http.StatusConflict, chat.ErrTaskRequestUnavailable},
-		{http.StatusNotImplemented, chat.ErrTaskRequestUnsupported},
-		{http.StatusBadRequest, chat.ErrTaskRequestInvalid},
+		{http.StatusConflict, chat.ErrTaskReviewAnswerUnavailable},
+		{http.StatusNotImplemented, chat.ErrTaskReviewAnswerUnsupported},
+		{http.StatusBadRequest, chat.ErrTaskReviewAnswerInvalid},
 	} {
 		store, engine, platform := turnEngine(t)
 		bindSession(t, store, 1, "cx1")
@@ -254,8 +254,8 @@ func TestTaskTurns_RefusesABadPageRequest(t *testing.T) {
 		{"t1", chat.TaskTurnCursor{}, 101},
 		{"t1", chat.TaskTurnCursor{}, -1},
 	} {
-		if _, err := engine.TaskTurns(context.Background(), 1, bad.taskID, bad.cursor, bad.limit); !errors.Is(err, chat.ErrTaskRequestInvalid) {
-			t.Fatalf("%+v = %v, want ErrTaskRequestInvalid", bad, err)
+		if _, err := engine.TaskTurns(context.Background(), 1, bad.taskID, bad.cursor, bad.limit); !errors.Is(err, chat.ErrTaskReviewAnswerInvalid) {
+			t.Fatalf("%+v = %v, want ErrTaskReviewAnswerInvalid", bad, err)
 		}
 	}
 	if len(platform.calls) != 0 {
@@ -371,7 +371,7 @@ func TestTaskTurns_APageThatIsNotNewestFirstIsRefusedRatherThanShown(t *testing.
 		t.Fatalf("a refused page still carried turns: %+v", got)
 	}
 	for _, other := range []error{
-		chat.ErrTaskNotFound, chat.ErrTaskRequestUnavailable, chat.ErrTaskRequestUnsupported,
+		chat.ErrTaskNotFound, chat.ErrTaskReviewAnswerUnavailable, chat.ErrTaskReviewAnswerUnsupported,
 	} {
 		if errors.Is(err, other) {
 			t.Fatalf("the refusal collapsed into %v", other)

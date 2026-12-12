@@ -34,7 +34,7 @@ import (
 //     the platform receipt the write returned for it (store.go). The lookup is
 //     scoped to the signed-in user's own conversation, so there is no argument
 //     in which another person's request could be named — the same boundary the
-//     task requests keep (task_requests.go).
+//     task review answers keep (task_review_answers.go).
 //   - **The platform decides, not this server.** A receipt is resolved against
 //     the session's own run before anything is written, and a receipt that is
 //     not the running turn is refused by name: queued, done, expired, absent,

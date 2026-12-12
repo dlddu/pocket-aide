@@ -101,7 +101,7 @@ class ChatTaskTurnsTest {
         assertEquals("코멘트 전부 반영해 줘", two.choices[0].requestText)
         assertTrue("an unanswered turn is still open", two.isOpen)
         assertFalse("a turn written here is not carried over", two.isCarriedOver)
-        assertEquals(ChatTaskTurn.ORIGIN_APP, two.origin)
+        assertEquals(ChatTaskTurn.ORIGIN_LEGACY_APP, two.origin)
     }
 
     @Test

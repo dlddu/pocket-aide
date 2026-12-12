@@ -99,7 +99,7 @@ class ChatTaskTurnsRenderTest {
         question = "어디까지 반영할까요?",
         choices = listOf(ChatTaskTurnChoice("전부", "코멘트 전부 반영해 줘")),
         requestedAt = "2026-11-19T01:00:00Z",
-        origin = ChatTaskTurn.ORIGIN_APP,
+        origin = ChatTaskTurn.ORIGIN_REVIEW_ANSWER,
     )
 
     /**
@@ -130,7 +130,7 @@ class ChatTaskTurnsRenderTest {
                         picked = it
                         draft = it.requestText
                     },
-                    request = ChatTaskRequestUiState(),
+                    request = ChatTaskReviewAnswerUiState(),
                     onStore = {},
                     turns = turns,
                     turnsOpen = turnsOpen,
@@ -168,7 +168,7 @@ class ChatTaskTurnsRenderTest {
                     draft = draft,
                     onDraftChange = { draft = it },
                     onChoicePicked = {},
-                    request = ChatTaskRequestUiState(),
+                    request = ChatTaskReviewAnswerUiState(),
                     onStore = {},
                     turns = turns,
                     turnsOpen = turnsOpen,

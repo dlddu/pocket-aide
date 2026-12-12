@@ -73,7 +73,7 @@ class ChatTaskPanelLayoutTest {
                     openTask = null,
                     onOpenTask = {},
                     onCloseTask = {},
-                    taskRequest = ChatTaskRequestUiState(),
+                    taskReviewAnswer = ChatTaskReviewAnswerUiState(),
                     requestDraft = "",
                     onRequestDraftChange = {},
                     onChoicePicked = {},

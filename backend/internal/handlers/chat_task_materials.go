@@ -46,7 +46,7 @@ func GetChatTaskMaterials(engine *chat.Engine, titles PRTitles) http.HandlerFunc
 		materials, err := engine.TaskMaterials(r.Context(), u.ID, chi.URLParam(r, "taskID"))
 		if err != nil {
 			switch {
-			case errors.Is(err, chat.ErrTaskRequestInvalid):
+			case errors.Is(err, chat.ErrTaskReviewAnswerInvalid):
 				writeJSON(w, http.StatusBadRequest, map[string]string{
 					"error": err.Error(), "code": "task_request_invalid",
 				})
@@ -54,11 +54,11 @@ func GetChatTaskMaterials(engine *chat.Engine, titles PRTitles) http.HandlerFunc
 				writeJSON(w, http.StatusNotFound, map[string]string{
 					"error": chat.ErrTaskNotFound.Error(), "code": "task_not_found",
 				})
-			case errors.Is(err, chat.ErrTaskRequestUnavailable):
+			case errors.Is(err, chat.ErrTaskReviewAnswerUnavailable):
 				writeJSON(w, http.StatusConflict, map[string]string{
 					"error": err.Error(), "code": "task_request_unavailable",
 				})
-			case errors.Is(err, chat.ErrTaskRequestUnsupported):
+			case errors.Is(err, chat.ErrTaskReviewAnswerUnsupported):
 				writeJSON(w, http.StatusNotImplemented, map[string]string{
 					"error": err.Error(), "code": "task_request_unsupported",
 				})

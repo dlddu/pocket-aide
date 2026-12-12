@@ -177,7 +177,7 @@ data class ChatTaskMaterialsUiState(
         this.taskId == taskId && signal == want && error == null && (hasLoaded || isLoading)
 }
 
-data class ChatTaskRequestUiState(
+data class ChatTaskReviewAnswerUiState(
     val taskId: String = "",
     val isStoring: Boolean = false,
     val stored: ChatTaskTurnRef? = null,
@@ -185,8 +185,8 @@ data class ChatTaskRequestUiState(
     // What became of telling the monitor, when there was something to tell.
     // Null is "nothing to tell", which the pane says as neither success nor
     // failure of a handover — because there was none.
-    val relay: ChatTaskRequestRelay? = null,
-    val error: ChatTaskRequestError? = null,
+    val relay: ChatTaskReviewAnswerRelay? = null,
+    val error: ChatTaskReviewAnswerError? = null,
 )
 
 /**
@@ -250,8 +250,8 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
 
     private var monitorReadSeq = 0L
 
-    private val _taskRequest = MutableStateFlow(ChatTaskRequestUiState())
-    val taskRequest: StateFlow<ChatTaskRequestUiState> = _taskRequest.asStateFlow()
+    private val _taskReviewAnswer = MutableStateFlow(ChatTaskReviewAnswerUiState())
+    val taskReviewAnswer: StateFlow<ChatTaskReviewAnswerUiState> = _taskReviewAnswer.asStateFlow()
 
     private val _taskTurns = MutableStateFlow(ChatTaskTurnsUiState())
     val taskTurns: StateFlow<ChatTaskTurnsUiState> = _taskTurns.asStateFlow()
@@ -498,7 +498,7 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
      * their own words. It is the turn rather than a choice id because what
      * makes a pick current is that turn still being the task's latest.
      */
-    fun storeTaskRequest(
+    fun storeTaskReviewAnswer(
         task: ChatTask,
         requestID: String,
         request: String,
@@ -507,7 +507,7 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
         onChoiceStale: () -> Unit = {},
     ) {
         viewModelScope.launch {
-            runTaskRequest(task, requestID, request, choiceTurnId, onStored, onChoiceStale)
+            runTaskReviewAnswer(task, requestID, request, choiceTurnId, onStored, onChoiceStale)
         }
     }
 
@@ -526,7 +526,7 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
      * saying "검토" until the next poll came round; with a local edit instead, a
      * late reply could show a status the ledger never had.
      */
-    internal suspend fun runTaskRequest(
+    internal suspend fun runTaskReviewAnswer(
         task: ChatTask,
         requestID: String,
         request: String,
@@ -534,18 +534,18 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
         onStored: () -> Unit,
         onChoiceStale: () -> Unit = {},
     ) {
-        if (performTaskRequest(task, requestID, request, choiceTurnId)) {
+        if (performTaskReviewAnswer(task, requestID, request, choiceTurnId)) {
             onStored()
             loadTasks()
             return
         }
-        if (_taskRequest.value.error == ChatTaskRequestError.STALE_CHOICE) {
+        if (_taskReviewAnswer.value.error == ChatTaskReviewAnswerError.STALE_CHOICE) {
             onChoiceStale()
             loadTasks()
         }
         // The task finished under the open pane: re-read it so the pane shows
         // it finished and stops offering a box that cannot be stored.
-        if (_taskRequest.value.error == ChatTaskRequestError.CLOSED) {
+        if (_taskReviewAnswer.value.error == ChatTaskReviewAnswerError.CLOSED) {
             loadTasks()
         }
     }
@@ -758,36 +758,36 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
     }
 
     /** Clears the last request's outcome once the panel has shown it. */
-    fun dismissTaskRequest() {
-        _taskRequest.update { it.copy(stored = null, replayed = false, relay = null, error = null) }
+    fun dismissTaskReviewAnswer() {
+        _taskReviewAnswer.update { it.copy(stored = null, replayed = false, relay = null, error = null) }
     }
 
-    internal suspend fun performTaskRequest(
+    internal suspend fun performTaskReviewAnswer(
         task: ChatTask,
         requestID: String,
         request: String,
         choiceTurnId: Long = 0,
     ): Boolean {
-        val text = chatTaskRequestText(request)
+        val text = chatTaskReviewAnswerText(request)
         if (text.isEmpty()) return false
         // A second tap while the first is in flight would store the request
         // twice if the backend had not seen the first one yet; the panel also
         // disables its button, and this is the guard that holds when a tap gets
         // through anyway. The request id makes the retry of a lost answer safe,
         // and this makes the double tap unnecessary.
-        if (_taskRequest.value.isStoring) return false
-        if (text.toByteArray(Charsets.UTF_8).size > CHAT_TASK_REQUEST_MAX_BYTES) {
-            _taskRequest.value = ChatTaskRequestUiState(taskId = task.id, error = ChatTaskRequestError.INVALID)
+        if (_taskReviewAnswer.value.isStoring) return false
+        if (text.toByteArray(Charsets.UTF_8).size > CHAT_TASK_REVIEW_ANSWER_MAX_BYTES) {
+            _taskReviewAnswer.value = ChatTaskReviewAnswerUiState(taskId = task.id, error = ChatTaskReviewAnswerError.INVALID)
             return false
         }
-        _taskRequest.value = ChatTaskRequestUiState(taskId = task.id, isStoring = true)
+        _taskReviewAnswer.value = ChatTaskReviewAnswerUiState(taskId = task.id, isStoring = true)
         try {
-            val stored = api.storeChatTaskRequest(task.id, requestID, text, choiceTurnId)
+            val stored = api.storeChatTaskReviewAnswer(task.id, requestID, text, choiceTurnId)
             // Nothing is added to the conversation and no reply is awaited: the
             // request is the task's next turn now, and the parent finds it when
             // it next reads the task's open turns. Storing therefore works
             // while a reply is being written.
-            _taskRequest.value = ChatTaskRequestUiState(
+            _taskReviewAnswer.value = ChatTaskReviewAnswerUiState(
                 taskId = task.id,
                 stored = stored.turn,
                 replayed = stored.replayed,
@@ -797,7 +797,7 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            _taskRequest.value = ChatTaskRequestUiState(taskId = task.id, error = ChatTaskRequestError.from(e))
+            _taskReviewAnswer.value = ChatTaskReviewAnswerUiState(taskId = task.id, error = ChatTaskReviewAnswerError.from(e))
             return false
         }
     }
@@ -984,7 +984,7 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
     companion object {
         // What one stored request may carry. The backend and the ledger bound
         // it too; this is the app saying so before the hop.
-        const val CHAT_TASK_REQUEST_MAX_BYTES = 4_000
+        const val CHAT_TASK_REVIEW_ANSWER_MAX_BYTES = 4_000
 
         // One history page: small enough that the first page is quick and the
         // rest is one tap away.

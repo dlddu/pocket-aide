@@ -314,7 +314,7 @@ func TestGetChatTaskTurns_APageFromTheWrongEndIsItsOwnAnswer(t *testing.T) {
 // A finished task takes no request (session platform AC-N7 보완). The refusal
 // has its own code: the app's answer is a new task in the chat, not "store the
 // same words again", which is what a used-id conflict would have said.
-func TestPostChatTaskRequest_AFinishedTaskIsItsOwnRefusal(t *testing.T) {
+func TestPostChatTaskReviewAnswer_AFinishedTaskIsItsOwnRefusal(t *testing.T) {
 	router, platform, _ := newChatRouter(t)
 	openSession(t, router, 1)
 	platform.mu.Lock()
@@ -330,5 +330,38 @@ func TestPostChatTaskRequest_AFinishedTaskIsItsOwnRefusal(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &body)
 	if rec.Code != http.StatusConflict || body.Code != "task_request_closed" {
 		t.Fatalf("finished task = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// The review answer route answers with its own codes, and a task that is not in
+// review is a refusal of its own there. The old route keeps the codes an app
+// build from before the rename knows, and has no word for "not in review", so
+// it says conflict.
+func TestPostChatTaskReviewAnswer_RefusalCodesFollowTheRoute(t *testing.T) {
+	for _, tc := range []struct {
+		name, platformError, route, wantCode string
+	}{
+		{"finished, new route", `{"error":"conflict: this task is completed and takes no more review answers"}`, "review-answers", "review_answer_closed"},
+		{"not in review, new route", `{"error":"conflict: this task is running and is not waiting on a review answer — to add to it, tell the manager in chat"}`, "review-answers", "review_answer_not_in_review"},
+		{"not in review, old route", `{"error":"conflict: this task is running and is not waiting on a review answer — to add to it, tell the manager in chat"}`, "requests", "task_request_conflict"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router, platform, _ := newChatRouter(t)
+			openSession(t, router, 1)
+			platform.mu.Lock()
+			platform.workStatus = http.StatusConflict
+			platform.workError = tc.platformError
+			platform.mu.Unlock()
+
+			rec := chatDo(t, router, http.MethodPost, "/api/chat/tasks/t1/"+tc.route,
+				map[string]string{"id": "ans-1", "text": "이대로 진행해 줘"}, 1)
+			var body struct {
+				Code string `json:"code"`
+			}
+			_ = json.Unmarshal(rec.Body.Bytes(), &body)
+			if rec.Code != http.StatusConflict || body.Code != tc.wantCode {
+				t.Fatalf("%s = %d %s, want 409 %s", tc.route, rec.Code, rec.Body, tc.wantCode)
+			}
+		})
 	}
 }
