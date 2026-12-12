@@ -284,7 +284,7 @@ dlddu/session-platform#343). 플랫폼은 끝난 작업에 대한 요청을 409 
 
 앱은 이것을 두 곳에서 지킨다. 끝난 작업의 상세에는 선택지·입력 칸·「답변 보내기」가 없고 그 자리에
 「끝난 작업이라 답변을 받지 않아요. 고치거나 더 할 일이 있으면 채팅에서 새 작업으로 맡겨요.」 한 줄이 있다.
-열어 둔 화면에서 작업이 끝난 뒤 보내면 백엔드가 그 거절을 `review_answer_closed`(옛 경로는 `task_request_closed`)로
+열어 둔 화면에서 작업이 끝난 뒤 보내면 백엔드가 그 거절을 `review_answer_closed` 로
 따로 넘기고, 앱은 답변 번호 충돌이 아니라 같은 문장으로 말하며 쓴 말을 지우지 않고 작업을 다시 읽는다(시나리오 12).
 
 **검토 중이 아닌 작업도 답변을 받지 않는다**(2026-12-12 사용자 결정, 상위 계약 AC-N7 보완). 상세에서 남기는 말은
@@ -760,7 +760,7 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
 - **관련 코드 테스트**: `backend/internal/chat/task_review_answers_test.go`
   (`TestCreateTaskReviewAnswer_DistinguishesRefusals`의 끝난 작업 두 줄),
   `backend/internal/handlers/chat_tasks_test.go`(`TestPostChatTaskReviewAnswer_AFinishedTaskIsItsOwnRefusal`,
-  `TestPostChatTaskReviewAnswer_RefusalCodesFollowTheRoute`),
+  `TestPostChatTaskReviewAnswer_RefusalCodes`, `TestPostChatTaskReviewAnswer_TheOldRouteIsGone`),
   `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskReviewAnswerTest.kt`
   (`aFinishedTaskIsItsOwnRefusalAndReReadsTheTask`),
   `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskReviewAnswerRelayTest.kt`
