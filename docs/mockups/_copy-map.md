@@ -1,6 +1,6 @@
 ---
 type: mockup-copy-map
-last_updated: 2026-11-09
+last_updated: 2026-12-12
 ---
 
 # 카피 ↔ 구현 대응표
@@ -42,7 +42,7 @@ last_updated: 2026-11-09
 |---|---|---|
 | A | 일치 | 211 |
 | A | 데이터 | 14 |
-| A | 비표시 | 44 |
+| A | 비표시 | 45 |
 | A | 기준 4 | 5 |
 | A | 구현 대기 | 5 |
 | A | 목업 대기 | 22 |
@@ -54,7 +54,7 @@ last_updated: 2026-11-09
 | B | 기준 4 | 4 |
 | B | 구현 대기 | 23 |
 
-## 표 A — 정방향 (구현 리터럴 → 목업) · 301행
+## 표 A — 정방향 (구현 리터럴 → 목업) · 302행
 
 | 구현 파일 | 리터럴 | 판정 | 근거 |
 |---|---|---|---|
@@ -156,6 +156,7 @@ last_updated: 2026-11-09
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `AI 채팅` | 일치 | `screen-chat-text` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `새 대화` | 목업 대기 | 제목이 아직 없는 첫 대화(목업은 제목이 정해진 「목요일 오후」만 그린다) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `${state.messages.size}개의 메시지` | 일치 | `screen-chat-text` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `대화 동기화` | 비표시 | 헤더 원형 버튼의 `contentDescription` — 목업의 「+」 자리(`_deviations.md` S10·S13) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `스킬 새로고침` | 비표시 | 헤더 원형 버튼의 `contentDescription` — 목업의 「+」 자리(`_deviations.md` S10) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `무엇이든 물어보세요. 첫 메시지를 보내면 ChatGPT 로그인 안내가 이 대화에 나와요.` | 목업 대기 | 빈 대화 상태 — 목업이 그리지 않는다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `PA` | 일치 | `screen-chat-text` 에 같은 텍스트 |
