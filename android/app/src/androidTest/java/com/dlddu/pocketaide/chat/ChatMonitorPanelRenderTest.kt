@@ -38,7 +38,6 @@ class ChatMonitorPanelRenderTest {
     private val opened = mutableListOf<String>()
     private val openedTasks = mutableListOf<String>()
 
-    /** 네 읽기가 한 화면에 함께 있는 모니터. 각 줄이 제 문장을 지키는지 본다. */
     private fun paired() = ChatMonitorUiState(
         hasLoaded = true,
         view = ChatMonitor(
@@ -46,14 +45,12 @@ class ChatMonitorPanelRenderTest {
             paired = true,
             lane = ChatMonitorLane(observed = true, run = "e7", working = true, finished = 12),
             requests = listOf(
-                // 재시작으로 넘긴 말이 사라진 건 — 회차가 없으므로 열 기록도 없다.
                 ChatMonitorRequest(turnId = 41, taskId = "t-a", requestId = "req-1",
                     outcome = "lost_with_lane_restart", lost = true, attempts = 2),
                 ChatMonitorRequest(turnId = 42, taskId = "t-a", requestId = "req-2",
                     outcome = "waiting", attempts = 1),
                 ChatMonitorRequest(turnId = 43, taskId = "t-b", requestId = "req-3",
                     outcome = "unobserved", unobserved = true, attempts = 1),
-                // 모니터가 9번째 회차로 들고 있는 건 — 이것만 기록이 열린다.
                 ChatMonitorRequest(turnId = 44, taskId = "t-b", requestId = "req-4",
                     outcome = "running", turn = 9, attempts = 1),
             ),

@@ -286,7 +286,6 @@ private fun ActivityNote(activity: ChatMonitorActivity?) {
     )
 }
 
-/** One request handed to the monitor, and what became of it. */
 @Composable
 private fun RequestRow(
     request: ChatMonitorRequest,
@@ -365,7 +364,6 @@ fun monitorRequestText(request: ChatMonitorRequest): String {
     }
 }
 
-/** One turn of this run of the monitor. */
 @Composable
 private fun ActivityRow(turn: ChatMonitorTurn, onOpenLog: (String) -> Unit) {
     val ink = DesignTokens.Colors.ink(MONITOR_AREA)
@@ -388,7 +386,6 @@ private fun ActivityRow(turn: ChatMonitorTurn, onOpenLog: (String) -> Unit) {
     }
 }
 
-/** What one activity row says. */
 fun monitorTurnText(turn: ChatMonitorTurn): String {
     val head = "${turn.turn}번째 회차"
     return when {

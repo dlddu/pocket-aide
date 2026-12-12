@@ -164,7 +164,7 @@ class ChatTaskMaterialsRenderTest {
         compose.waitForIdle()
     }
 
-    // (1) 양성 — 두 대안이 각자의 장점·단점을 갖고 나란히 비교된다.
+    // (1) 양성
     @Test
     fun bothRecordedAlternativesShowTheirOwnProsAndCons() {
         start(recorded)
@@ -175,7 +175,6 @@ class ChatTaskMaterialsRenderTest {
         compose.onNodeWithTag("chat.tasks.detail.materials.tradeoff.1.alternative")
             .assertTextEquals("앱에서 접기")
 
-        // 각 대안의 두 칸이 자기 내용으로 보인다.
         compose.onNodeWithTag("chat.tasks.detail.materials.tradeoff.0.pros.0")
             .assertTextContains("모바일이 이력을 받지 않는다", substring = true)
         compose.onNodeWithTag("chat.tasks.detail.materials.tradeoff.0.cons.0")
@@ -193,10 +192,8 @@ class ChatTaskMaterialsRenderTest {
                 .fetchSemanticsNodes().size,
         )
 
-        // 각 줄이 출처 턴을 말한다.
         compose.onNodeWithTag("chat.tasks.detail.materials.tradeoff.0.source")
             .assertTextContains("턴 1", substring = true)
-        // 장단점이 「기록 없음」으로 보이지 않는다.
         assertEquals(
             0,
             compose.onAllNodesWithTag("chat.tasks.detail.materials.noTradeoffs")
@@ -204,7 +201,7 @@ class ChatTaskMaterialsRenderTest {
         )
     }
 
-    // (1) 양성 — 결정과 미결 질문이 서로 다른 칸에 있고, 각각 출처가 있다.
+    // (1) 양성
     @Test
     fun theRecordedDecisionAndTheOpenQuestionAreInDifferentPlaces() {
         start(recorded)
@@ -217,7 +214,6 @@ class ChatTaskMaterialsRenderTest {
         compose.onNodeWithTag("chat.tasks.detail.materials.open.0.question")
             .performScrollTo().assertTextEquals("어느 쪽을 고칠까요?")
 
-        // 결정 칸이 「기록 없음」으로 보이지 않는다.
         assertEquals(
             0,
             compose.onAllNodesWithTag("chat.tasks.detail.materials.noDecisions")
@@ -225,9 +221,7 @@ class ChatTaskMaterialsRenderTest {
         )
     }
 
-    // (3) 짧은 후속 뒤의 회귀 — 마지막 턴이 「수정해 주세요」로 아무것도 만들지
-    // 않았어도 예전 턴의 PR 들이 화면에 남고, 제목이 있는 것은 제목으로, 없는
-    // 것은 식별자로 보인다.
+    // (3) 짧은 후속 뒤의 회귀
     @Test
     fun theEarlierPullRequestsStayOnScreenBehindAShortFollowUp() {
         start(recorded)
@@ -250,13 +244,11 @@ class ChatTaskMaterialsRenderTest {
         compose.onNodeWithTag("chat.tasks.detail.materials.artifact.2").performClick()
         assertEquals(null, opened)
 
-        // 열 수 있는 줄은 그 줄의 주소로 연다.
         compose.onNodeWithTag("chat.tasks.detail.materials.artifact.0").performClick()
         assertEquals("https://github.com/dlddu/pocket-aide/pull/430", opened?.url)
     }
 
-    // (2) 음성 — 설명이 결론처럼 읽히고 버튼에 이유가 붙어 있어도, 장단점과
-    // 결정은 「기록 없음」으로 보인다.
+    // (2) 음성
     @Test
     fun proseAndButtonsAreShownAsUnrecordedRatherThanAsMaterial() {
         start(nothingMarked)
@@ -268,7 +260,6 @@ class ChatTaskMaterialsRenderTest {
         compose.onNodeWithTag("chat.tasks.detail.materials.noArtifacts")
             .performScrollTo().assertIsDisplayed()
 
-        // 버튼 문구가 장점 줄로 올라오지 않았다.
         assertEquals(
             0,
             compose.onAllNodesWithTag("chat.tasks.detail.materials.tradeoff.0.pros.0")
@@ -285,13 +276,11 @@ class ChatTaskMaterialsRenderTest {
             .performScrollTo().assertTextEquals("A 로 할까요?")
     }
 
-    // #425 의 약속: 검토 자료가 화면에 있어도 이력은 접힌 채 시작하고, 접힌
-    // 동안에는 한 줄도 읽지 않는다. 펼칠 때 비로소 읽는다.
+    // #425 의 약속
     @Test
     fun theHistoryStaysCollapsedWhileTheMaterialsAreOnScreen() {
         start(recorded)
 
-        // 자료는 읽혔고(상세를 열었으므로), 이력은 아직 아니다.
         assertTrue(materialLoads > 0)
         assertEquals(0, turnLoads)
         assertEquals(
@@ -302,7 +291,6 @@ class ChatTaskMaterialsRenderTest {
         compose.onNodeWithTag("chat.tasks.detail.turns.toggle").performScrollTo().performClick()
         compose.waitForIdle()
 
-        // 명시적으로 펼친 뒤에야 이력을 읽는다.
         assertEquals(1, turnLoads)
     }
 }
