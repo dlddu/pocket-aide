@@ -109,7 +109,7 @@ pocket-aide#441 이고 **아직 열려 있다** — 머지·배포·마이그레
 - AC12: 진행 중인 요청 **한 건**을 골라 그만두라고 전한다 (PRD-1: `prd-ai-chat.md`) — 아래 시나리오 11.
 - AC10: 작업 패널 — 보는 방식과, 기록에 남기는 요청 (PRD-1: `prd-ai-chat.md`)
   — 이 문서는 AC10 중 **작업 기록의 상태와 그 표시**만 다룬다. 같은 AC의 선택지(기록이 쓴 문장)·작업 이력(턴)·요청
-  저장의 세부는 아직 시나리오가 없다(기존 공백 — 아래 「이 문서가 다루지 않는 것」).
+  저장의 세부는 아직 시나리오가 없다(기존 공백 — 아래 「이 문서가 다루지 않는 것」). **작업 이력(턴) 의 표시** — 시각 · 아직 끝나지 않은 턴 · 지난 기록에서 온 턴 · 빈 상태 · 읽기 실패의 다섯 가지 말 — 은 아래 시나리오 13 이 다룬다.
 
 ## 달성 가치
 - V9: 개발 워크플로우 인지 부하 감소 (「파악」) — 맡긴 일이 지금 어디에 서 있는지를 대화를 되짚지 않고 본다.
@@ -755,3 +755,19 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskPanelInteractionTest.kt`
   (`aFinishedTaskOffersNoRequestBox`)
 
+### 시나리오 13: 교환마다 시각과 상태가 보이고, 읽기 실패는 다섯 가지가 서로 다른 말이다
+- **사전 조건**: 그 작업에 교환이 세 개 있다 — ① **끝난** 교환(끝난 시각이 있다) ② **아직 끝나지 않은** 교환(끝난 시각이 없다) ③ **지난 기록에서 온** 교환(`origin` 이 `user_request` 이다). 또 교환이 하나도 없는 작업이 따로 있다.
+- **실행 단계**:
+  1. 사용자가 작업 패널에서 그 작업을 열어 상세 맨 아래의 「주고받은 내용」을 펼친다.
+  2. 위에서부터 세 교환의 카드 맨 위와 아래를 본다.
+  3. 교환이 하나도 없는 작업을 열어 상세를 본다.
+  4. 읽기가 실패하는 상황을 하나씩 만든다 — 그 작업이 목록에서 사라짐 · 세션이 깨어 있지 않음 · 그 세션이 작업 기록을 두지 않음 · 기록은 읽히지만 아직 최신 순서로 읽지 못함 · 그 밖의 실패.
+- **기대 결과**:
+  - 2단계: 교환마다 **시각 하나**가 보인다 — **끝난 시각 → 시작한 시각 → 접수된 시각** 순으로 기록에 있는 것이 쓰이고, 셋 다 없으면 「시각 기록 없음」이다. 이 시각으로 순서가 바뀌지는 않는다.
+  - 2단계: **아직 끝나지 않은** 교환에는 「아직 답을 기다리고 있어요.」가 보이고 **끝난** 교환에는 그 말이 없다.
+  - 2단계: **지난 기록에서 온** 교환에는 「이전 기록」 표기가 붙고, 이 화면에서 주고받은 교환에는 그 표기가 없다.
+  - 3단계: 「아직 주고받은 내용이 없어요.」가 보인다 — 「불러오는 중」·실패(다시 시도)와 서로 다른 화면이다.
+  - 4단계: 실패마다 **자기 말**이 난다 — 404 「이 작업이 목록에서 사라졌어요.」 · 409 「채팅 세션이 깨어 있지 않아 진행 내용을 읽지 못했어요.」 · 501 「이 대화의 세션은 작업 기록을 두지 않아요.」 · 502 「이 대화의 세션이 아직 최신 순서로 읽지 못해요. 잠시 뒤 다시 시도해요.」 · 그 밖의 실패 「진행 내용을 불러오지 못했어요. 다시 시도해요.」. 어느 것도 「할 일이 없다」로 읽히지 않고, 실패가 보던 페이지를 지우지 않는다.
+- **검증 AC**: AC10
+- **구현 상태**: 구현됨 (앱·백엔드) — 시각은 `ChatTaskDetail.kt` 의 `turnWhen`(종료 → 시작 → 접수 순 · 「시각 기록 없음」), 대기는 `ChatTaskTurn.isOpen`(끝난 시각 없음), 「이전 기록」은 `ChatTaskTurn.isCarriedOver`(`origin` 이 `user_request`), 빈 상태 문구는 `chat.tasks.detail.turns.empty`, 다섯 말은 `ChatTaskTurnsError`(404·409·501·502·그 밖). 백엔드 계약은 `backend/internal/handlers/chat_tasks.go` 의 `GetChatTaskTurns`(커서 둘 동시 사용 400 · `limit` 1~100 · 404/409/501/502).
+- **관련 코드 테스트**: `backend/internal/chat/task_turns_test.go`, `backend/internal/handlers/chat_tasks_test.go`, `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskTurnsTest.kt`, `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskTurnsLazyTest.kt`, `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskTurnsRenderTest.kt`
