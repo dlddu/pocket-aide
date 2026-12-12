@@ -211,7 +211,6 @@ class RecordingUriHandler(
     }
 }
 
-/** The bucket for a bubble of [height] inside a viewport of [viewport]. */
 internal fun chatBubbleBucketOrNull(height: Dp, viewport: Dp): String? {
     if (height == Dp.Unspecified || viewport == Dp.Unspecified) return null
     return chatBubbleHeightBucket(height, viewport)
