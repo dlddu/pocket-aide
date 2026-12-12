@@ -81,17 +81,7 @@ func PostChatTaskReviewAnswer(engine *chat.Engine) http.HandlerFunc {
 	return postChatTaskReviewAnswer(engine, reviewAnswerCodePrefix)
 }
 
-// PostChatTaskRequestLegacy is the same write under the route and the
-// task_request_* codes an app build from before the rename (2026-12-12) uses.
-// Remove it once no such build is installed.
-func PostChatTaskRequestLegacy(engine *chat.Engine) http.HandlerFunc {
-	return postChatTaskReviewAnswer(engine, legacyTaskRequestCodePrefix)
-}
-
-const (
-	reviewAnswerCodePrefix      = "review_answer_"
-	legacyTaskRequestCodePrefix = "task_request_"
-)
+const reviewAnswerCodePrefix = "review_answer_"
 
 // postChatTaskReviewAnswer handles the review answer route: one user's answer
 // to the open review of a task of the caller's own session, with refusal codes
@@ -137,15 +127,9 @@ func postChatTaskReviewAnswer(engine *chat.Engine, prefix string) http.HandlerFu
 				})
 			case errors.Is(err, chat.ErrTaskReviewAnswerNotInReview):
 				// Nobody asked the person anything on this task, so like a
-				// finished one the next move is the chat. The old route has no
-				// word for it and answers it as a plain conflict, which an
-				// older app shows as such.
-				code := prefix + "not_in_review"
-				if prefix == legacyTaskRequestCodePrefix {
-					code = prefix + "conflict"
-				}
+				// finished one the next move is the chat.
 				writeJSON(w, http.StatusConflict, map[string]string{
-					"error": err.Error(), "code": code,
+					"error": err.Error(), "code": prefix + "not_in_review",
 				})
 			case errors.Is(err, chat.ErrTaskReviewAnswerClosed):
 				// Its own code so the app can say the task is finished and point
