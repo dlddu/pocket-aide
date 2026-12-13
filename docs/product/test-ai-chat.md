@@ -673,6 +673,11 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   - 9단계: 초안과 두 목록의 읽던 자리가 **그대로다**.
   - 모든 단계에서 한 줄과 패널은 모니터의 **대화를 한 번도 읽지 않고**, 모니터에 프롬프트를 **0건** 맡긴다.
     회차 기록만 그 경로를 쓰고 **폴링되지 않는다**.
+- **📌 보완 (2026-12-13) — 맡긴 요청 목록이 없다**(PRD AC11 보완): 사전 조건의 요청 넷(⑴~⑷)과 3단계의 요청 줄, 4단계의 「⑵ 에 그 버튼이 없다」,
+  6단계의 「담당 작업 보기」, 7단계의 요청 줄 판정은 더 이상 해당하지 않는다. 1단계의 한 줄은 「**모니터 실행 중**」이고 건수를 싣지 않는다.
+  4단계는 최근 활동의 9번째 회차 줄을 눌러 기록을 연다. 나머지 단계(2·5·7·8·9)의 기대는 그대로다. 관련 테스트:
+  `ChatMonitorTest`(`the summary says whether the monitor is busy and nothing more`), `ChatMonitorPanelRenderTest`
+  (`thePanelHasNoRequestListAndATurnOpensItsLog`), `backend/internal/chat/monitor_test.go`(`TestMonitor_ThePairedAnswerCarriesTheLaneAndNoQueue`).
 - **검증 AC**: AC11
 - **구현 상태**: **구현됨 (앱·백엔드)** — 플랫폼 읽기는 세션 플랫폼 AC-N16 이고, 그 PR 이 머지·배포된 뒤에
   실세션에서 관측된다. 그 전까지 백엔드는 501 로 답하므로 화면은 「분리된 모니터를 두지 않아요」 경로를 보인다 —

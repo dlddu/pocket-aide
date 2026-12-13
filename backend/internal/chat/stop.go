@@ -196,11 +196,6 @@ type InFlightRequest struct {
 	// EndStatus is the turn's own end status once it is done — ok, error,
 	// timeout or canceled. The only field here that reports an ending.
 	EndStatus string `json:"end_status,omitempty"`
-	// TaskID is the work record a handed-over request belongs to, which is what
-	// names it on screen: the monitor's turn is not a message of this
-	// conversation, so there are no words of the person's to show. Empty for a
-	// parent request, whose own Content is the words.
-	TaskID string `json:"task_id,omitempty"`
 	// Stoppable says an intent can be delivered to this request right now. It
 	// is derived here, once, so every surface agrees: a screen that re-derived
 	// it from State could miss a word the platform adds later and offer to
@@ -607,7 +602,6 @@ func requestFromTarget(t stopTarget, target steerTarget) InFlightRequest {
 		Lane:      t.lane,
 		MessageID: t.messageID,
 		Content:   t.content,
-		TaskID:    t.taskID,
 		Seq:       target.Seq,
 	}
 	if out.Seq == 0 {

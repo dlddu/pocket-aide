@@ -9,13 +9,12 @@ import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
-// The four readings this surface exists to keep apart, read through the real
+// The three readings this surface exists to keep apart, read through the real
 // client against the real wire shape. Each test is one reading, because the
 // failure mode is always the same: one of them quietly becoming "nothing is
 // happening".
@@ -41,23 +40,21 @@ class ChatMonitorTest {
     private val pairedBody = """
         {"session_id":"cx1","paired":true,
          "lane":{"observed":true,"run":"e7","working":true,"finished":12},
-         "requests":[
-           {"turn_id":41,"task_id":"t-a","request_id":"req-1","outcome":"lost_with_lane_restart",
-            "lost":true,"attempts":2},
-           {"turn_id":42,"task_id":"t-a","request_id":"req-2","outcome":"waiting","attempts":1},
-           {"turn_id":43,"task_id":"t-b","request_id":"req-3","outcome":"unobserved",
-            "unobserved":true,"attempts":1},
-           {"turn_id":44,"task_id":"t-b","request_id":"req-4","outcome":"running","turn":9,"attempts":1},
-           {"turn_id":45,"task_id":"t-c","request_id":"req-5","outcome":"done","turn":4,"attempts":1}
-         ],
-         "counts":{"waiting":1,"running":2,"lost":1,"unknown":1,"total":5},
          "activity":{"this_run_only":true,"observed":true,"kept":4,
            "turns":[
              {"receipt":"e7-9","state":"running","turn":9},
              {"receipt":"e7-8","state":"done","turn":8,"ended":true,"failed":true,"status":"error"}
-           ]},
-         "truncated":true}
+           ]}}
     """.trimIndent()
+
+    // What a backend that has not been redeployed still sends: the requests
+    // owed to the monitor and their counts. The platform keeps no such list any
+    // more (2026-12-13), so the app reads past them.
+    private val olderBackendBody = pairedBody.replaceFirst(
+        "\"activity\":",
+        "\"requests\":[{\"turn_id\":41,\"task_id\":\"t-a\",\"outcome\":\"waiting\"}]," +
+            "\"counts\":{\"waiting\":1,\"total\":1},\"truncated\":true,\"activity\":",
+    )
 
     // A session that runs one conversation has no separate monitor. The line
     // says so, and the sentence cannot be mistaken for "nothing to do".
@@ -92,100 +89,42 @@ class ChatMonitorTest {
         assertTrue(view.paired)
     }
 
-    // The summary splits what the monitor is carrying, what is still owed to it,
-    // and what needs somebody to look — the third is the one a person acts on.
+    // A monitor that answered says only whether it is busy. There is no count
+    // of requests owed to it to report.
     @Test
-    fun `the summary counts what needs somebody to look separately`() = runTest {
+    fun `the summary says whether the monitor is busy and nothing more`() = runTest {
         reply(pairedBody)
         val view = api().chatMonitor()
 
-        val summary = view.summary()
+        assertEquals(ChatMonitorSummary.Standing(working = true), view.summary())
+        assertEquals("모니터 실행 중", monitorSummaryText(view.summary(), null))
         assertEquals(
-            ChatMonitorSummary.Standing(working = true, running = 1, waiting = 1, attention = 2, ended = 1),
-            summary,
+            "모니터 대기 중",
+            monitorSummaryText(ChatMonitorSummary.Standing(working = false), null),
         )
-        val said = monitorSummaryText(summary, null)
-        assertTrue(said, said.contains("모니터 실행 중"))
-        assertTrue(said, said.contains("확인 필요 2건"))
     }
 
-    // The platform keeps a request whose turn already ended on its queue, and
-    // counts it as in flight, until the next request's sweep removes it. That
-    // row must say its turn is over — not that the monitor is still on it — and
-    // must not be counted as being carried.
+    // A backend that has not been redeployed still sends the old request list.
+    // It is read past, and the answer is the same as the current one.
     @Test
-    fun `a request whose turn ended does not read as still being handled`() = runTest {
-        reply(pairedBody)
+    fun `an older backend's request list is read past`() = runTest {
+        reply(olderBackendBody)
         val view = api().chatMonitor()
 
-        val ended = view.requests.single { it.requestId == "req-5" }
-        assertTrue(ended.turnEnded)
-        val said = monitorRequestText(ended)
-        assertTrue(said, said.contains("4번째 회차에서 받아 갔고 그 회차는 끝났어요"))
-        assertTrue(said, said.contains("다음 요청을 보낼 때 정리돼요"))
-        assertFalse(said, said.contains("처리하고 있어요"))
-
-        val summary = monitorSummaryText(view.summary(), null)
-        assertTrue(summary, summary.contains("처리 중 1건"))
-        assertTrue(summary, summary.contains("회차 끝남 1건"))
-
-        // A turn still queued or running stays "처리하고 있어요".
-        assertFalse(view.requests.single { it.requestId == "req-4" }.turnEnded)
-        // A lost row is never an ended turn, whatever word it carries.
-        assertFalse(ChatMonitorRequest(outcome = "done", lost = true, turn = 3).turnEnded)
-        // Without a turn number the row still says the turn is over.
-        val noSeq = monitorRequestText(ChatMonitorRequest(taskId = "t-d", outcome = "absent"))
-        assertTrue(noSeq, noSeq.contains("한 회차에서 받아 갔고 그 회차는 끝났어요"))
+        assertEquals(ChatMonitorSummary.Standing(working = true), view.summary())
+        assertEquals(2, view.activity?.turns?.size)
     }
 
-    // A failed read marks the reading as stale. It does not blank it: the
-    // monitor's queue did not stop existing because one request failed.
+    // A failed read marks the reading as stale. It does not blank it: the last
+    // answer is still the last thing known to be true.
     @Test
     fun `a failed read is said beside the last answer, not instead of it`() = runTest {
         reply(pairedBody)
         val view = api().chatMonitor()
 
         val said = monitorSummaryText(view.summary(), ChatMonitorError.UNREACHABLE)
-        assertTrue(said, said.contains("확인 필요 2건"))
+        assertTrue(said, said.contains("모니터 실행 중"))
         assertTrue(said, said.contains("방금 읽기는 실패했어요"))
-    }
-
-    // The three readings of one handed-over request stay three sentences, and
-    // neither of the two bad ones reads as progress.
-    @Test
-    fun `each handed over request says which of the three it is`() = runTest {
-        reply(pairedBody)
-        val view = api().chatMonitor()
-
-        val byRequest = view.requests.associateBy { it.requestId }
-        val lost = monitorRequestText(byRequest.getValue("req-1"))
-        assertTrue(lost, lost.contains("넘긴 말이 사라졌어요"))
-        assertTrue(lost, lost.contains("요청은 그대로"))
-        assertTrue(lost, lost.contains("2번째 시도"))
-
-        val waiting = monitorRequestText(byRequest.getValue("req-2"))
-        assertTrue(waiting, waiting.contains("아직 모니터가 가져가지 않았어요"))
-
-        val unknown = monitorRequestText(byRequest.getValue("req-3"))
-        assertTrue(unknown, unknown.contains("알 수 없어요"))
-        assertFalse(unknown, unknown.contains("사라졌어요"))
-
-        val running = monitorRequestText(byRequest.getValue("req-4"))
-        assertTrue(running, running.contains("9번째 회차로 처리하고 있어요"))
-    }
-
-    // A request's log is the turn it actually became. The join is the turn
-    // number both sides carry, so a request that has not started offers no log
-    // rather than somebody else's.
-    @Test
-    fun `only a request that became a turn has a log to open`() = runTest {
-        reply(pairedBody)
-        val view = api().chatMonitor()
-
-        val byRequest = view.requests.associateBy { it.requestId }
-        assertEquals("e7-9", view.turnOf(byRequest.getValue("req-4"))?.receipt)
-        assertNull(view.turnOf(byRequest.getValue("req-2")))
-        assertNull(view.turnOf(byRequest.getValue("req-1")))
     }
 
     // The activity list covers this run of the monitor and says so, and a turn

@@ -304,20 +304,6 @@ fun ChatScreen(api: ApiClient) {
             stopDraft = ""
             viewModel.closeRequests()
         },
-        // A row's "담당 작업 보기" steps into the task the monitor is working
-        // on, which is the panel the app already has for it. A task the panel
-        // no longer carries opens nothing rather than an empty detail.
-        onOpenTaskById = { taskId ->
-            if (tasks.tasks.any { it.id == taskId }) {
-                openTaskId = taskId
-                monitorOpen = false
-                requestDraft = ""
-                requestKey = newTaskReviewAnswerKey()
-                requestChoiceTurnId = 0L
-                requestChoiceText = ""
-                turnsOpen = false
-            }
-        },
         // The saved status is read through the fold, because what a phone has
         // saved was written by whichever build last ran here: a status this one
         // no longer draws a chip for would narrow the list with no chip to
@@ -479,7 +465,6 @@ internal fun ChatPanes(
     onOpenRequests: () -> Unit = {},
     onRetryRequests: () -> Unit = {},
     onCloseRequests: () -> Unit = {},
-    onOpenTaskById: (String) -> Unit = {},
     filter: ChatTaskFilter,
     onFilterChange: (ChatTaskFilter) -> Unit,
     // The task whose detail the right pane is showing, or null for the list.
@@ -569,7 +554,6 @@ internal fun ChatPanes(
                         state = monitor,
                         listState = monitorListState,
                         onOpenLog = onOpenMonitorLog,
-                        onOpenTask = onOpenTaskById,
                         onRetry = onRetryMonitor,
                     )
                 }
@@ -641,7 +625,6 @@ internal fun ChatPanes(
                         state = monitor,
                         listState = monitorListState,
                         onOpenLog = onOpenMonitorLog,
-                        onOpenTask = onOpenTaskById,
                         onRetry = onRetryMonitor,
                     )
                 }

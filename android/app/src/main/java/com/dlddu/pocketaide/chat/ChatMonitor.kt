@@ -13,17 +13,19 @@ import kotlinx.serialization.Serializable
 // could show a task sitting in review and nothing about whether anything was
 // looking at it.
 //
-// Four readings stay apart here, and in each the wrong one is the reassuring
+// Three readings stay apart here, and in each the wrong one is the reassuring
 // one:
 //
 //  - **no separate monitor** is a session that runs one conversation, not a
 //    monitor with nothing to do;
 //  - **not observed** is the monitor not answering about itself, not an idle
 //    monitor;
-//  - **lost with a restart** is the queued prompt going with the monitor's
-//    previous run — the request itself is still owed;
 //  - **this run only** is what the recent-activity list covers, so an empty
 //    list after a restart is not a quiet monitor.
+//
+// There is no list of requests owed to the monitor: the platform tells it about
+// a review answer once and keeps no record (2026-12-13), and an answer it
+// missed is an open turn the task panel already shows.
 //
 // Nothing here writes. The summary line and the panel are reads, and the one
 // thing a person can do from them is open one turn's own log.
@@ -35,11 +37,7 @@ data class ChatMonitor(
     // Everything below is absent when it does not.
     val paired: Boolean = false,
     val lane: ChatMonitorLane? = null,
-    val requests: List<ChatMonitorRequest> = emptyList(),
-    val counts: ChatMonitorCounts? = null,
     val activity: ChatMonitorActivity? = null,
-    // The platform's queue was itself a window onto more.
-    val truncated: Boolean = false,
 )
 
 @Serializable
@@ -54,44 +52,6 @@ data class ChatMonitorLane(
     val run: String = "",
     val working: Boolean = false,
     val finished: Long = 0,
-)
-
-@Serializable
-data class ChatMonitorRequest(
-    @SerialName("turn_id") val turnId: Long = 0,
-    @SerialName("task_id") val taskId: String = "",
-    @SerialName("request_id") val requestId: String = "",
-    val outcome: String = "",
-    // The two readings that must never be drawn as progress. The backend sets
-    // them so every surface agrees; the app does not re-derive them from
-    // [outcome], which would miss a word a newer platform starts sending.
-    val lost: Boolean = false,
-    val unobserved: Boolean = false,
-    // The turn this prompt became in the monitor's conversation, once started.
-    // Zero means it has not started, and it is what lines a request up with a
-    // row of the recent activity.
-    val turn: Int = 0,
-    val attempts: Long = 0,
-    @SerialName("handed_at") val handedAt: String = "",
-) {
-    /**
-     * The monitor took this prompt and the turn it became is no longer live:
-     * the lane answered `done`, or no longer holds the receipt (`absent`,
-     * `expired`) in a run that is still the current one. The row stays on the
-     * platform's queue only until the next request's sweep removes it, so it
-     * must not read as work in progress.
-     */
-    val turnEnded: Boolean
-        get() = !lost && !unobserved && outcome in ChatMonitorOutcome.TURN_ENDED
-}
-
-@Serializable
-data class ChatMonitorCounts(
-    val waiting: Int = 0,
-    val running: Int = 0,
-    val lost: Int = 0,
-    val unknown: Int = 0,
-    val total: Int = 0,
 )
 
 @Serializable
@@ -212,8 +172,8 @@ fun monitorStepsNote(log: ChatMonitorLog): String = when {
 /**
  * What the summary line says, as one value the line and its tests agree on.
  *
- * It is a type rather than a formatted string because the five cases are five
- * different sentences, and deciding between them in the composable would put
+ * It is a type rather than a formatted string because the cases are different
+ * sentences, and deciding between them in the composable would put
  * the decision where no test can reach it without drawing a screen.
  */
 sealed interface ChatMonitorSummary {
@@ -223,21 +183,8 @@ sealed interface ChatMonitorSummary {
     /** The monitor did not answer about itself. Not idle. */
     data object Unobserved : ChatMonitorSummary
 
-    /**
-     * The monitor answered. [running] is what it is carrying, [waiting] what is
-     * still owed to it, and [attention] is what needs somebody to look —
-     * prompts lost with a restart plus rows nobody could ask about. [ended] is
-     * a request whose turn the monitor already took and finished but whose row
-     * is still on the platform's queue: it is not being carried any more, so it
-     * is kept out of [running].
-     */
-    data class Standing(
-        val working: Boolean,
-        val running: Int,
-        val waiting: Int,
-        val attention: Int,
-        val ended: Int = 0,
-    ) : ChatMonitorSummary
+    /** The monitor answered, and [working] is whether it is busy right now. */
+    data class Standing(val working: Boolean) : ChatMonitorSummary
 }
 
 /**
@@ -251,29 +198,8 @@ fun ChatMonitor.summary(): ChatMonitorSummary {
     val answered = lane
     if (!paired) return ChatMonitorSummary.NotPaired
     if (answered == null || !answered.observed) return ChatMonitorSummary.Unobserved
-    // The platform counts a request whose turn has ended as in flight until its
-    // row is swept, and the sweep only runs when the next request is sent. Left
-    // as it is, a turn finished hours ago reads as work still under way.
-    val ended = requests.count { it.turnEnded }
-    return ChatMonitorSummary.Standing(
-        working = answered.working,
-        running = ((counts?.running ?: 0) - ended).coerceAtLeast(0),
-        ended = ended,
-        waiting = counts?.waiting ?: 0,
-        attention = (counts?.lost ?: 0) + (counts?.unknown ?: 0),
-    )
+    return ChatMonitorSummary.Standing(working = answered.working)
 }
-
-/**
- * The activity row that belongs to one handed-over request, or null when none
- * does.
- *
- * The join is the turn number, which both sides carry for exactly this: a
- * request that has not started has no turn and so no log to open, and matching
- * on anything else would offer a person the log of a different turn.
- */
-fun ChatMonitor.turnOf(request: ChatMonitorRequest): ChatMonitorTurn? =
-    if (request.turn == 0) null else activity?.turns?.firstOrNull { it.turn == request.turn }
 
 /**
  * Why the panel cannot show the monitor. Each is its own sentence — "there is
@@ -302,8 +228,8 @@ enum class ChatMonitorError(val message: String) {
 
 /** Why one turn's log cannot be shown. */
 enum class ChatMonitorLogError(val message: String) {
-    // The log went with the monitor's restart. The request it belonged to may
-    // well still be owed, so this says the record is gone and never that the
+    // The log went with the monitor's restart. The work it was about is still
+    // in the task's turns, so this says the record is gone and never that the
     // work is.
     GONE("그 회차의 기록은 지금 모니터에 없어요. 모니터가 다시 시작하면 회차 기록은 남지 않아요 — 요청 자체는 그대로예요."),
     UNSUPPORTED("이 대화의 세션은 분리된 모니터를 두지 않아요."),
