@@ -63,6 +63,23 @@ class ChatTaskTurnsRenderTest {
         status = ChatTaskStatus.normalise("blocked"),
     )
 
+    @Test
+    fun existingTaskShowsRoundObservationBesideItsOwnHistory() {
+        val observation = TaskObservation(
+            turnId = 42, requestedAt = "2026-12-01T10:00:00Z",
+            observedAt = "2026-12-01T10:02:00Z", owner = "worker-7",
+            evidence = "CI 실행 접수 확인", next = "같은 실행이 끝나면 결과 확인",
+        )
+        start(ChatTaskTurnsUiState(), task = task.copy(observation = observation), open = false)
+        for ((tag, value) in mapOf(
+            "requested" to observation.requestedAt!!, "observed" to observation.observedAt,
+            "owner" to observation.owner, "evidence" to observation.evidence, "next" to observation.next,
+        )) {
+            compose.onNodeWithTag("chat.tasks.detail.round.$tag").performScrollTo().assertIsDisplayed().assertTextEquals(value)
+        }
+        assertEquals(0, turnLoads)
+    }
+
     private val finished = ChatTaskTurn(
         id = 1,
         request = "이거 먼저 해 줘",
@@ -82,7 +99,7 @@ class ChatTaskTurnsRenderTest {
         question = "어디까지 반영할까요?",
         choices = listOf(ChatTaskTurnChoice("전부", "코멘트 전부 반영해 줘")),
         requestedAt = "2026-11-19T01:00:00Z",
-        origin = ChatTaskTurn.ORIGIN_APP,
+        origin = ChatTaskTurn.ORIGIN_REVIEW_ANSWER,
     )
 
     /**
@@ -113,7 +130,7 @@ class ChatTaskTurnsRenderTest {
                         picked = it
                         draft = it.requestText
                     },
-                    request = ChatTaskRequestUiState(),
+                    request = ChatTaskReviewAnswerUiState(),
                     onStore = {},
                     turns = turns,
                     turnsOpen = turnsOpen,
@@ -151,7 +168,7 @@ class ChatTaskTurnsRenderTest {
                     draft = draft,
                     onDraftChange = { draft = it },
                     onChoicePicked = {},
-                    request = ChatTaskRequestUiState(),
+                    request = ChatTaskReviewAnswerUiState(),
                     onStore = {},
                     turns = turns,
                     turnsOpen = turnsOpen,
@@ -314,8 +331,8 @@ class ChatTaskTurnsRenderTest {
     @Test
     fun aFieldTheRecordsNeverHadSaysSoRatherThanShowingABlank() {
         start(ChatTaskTurnsUiState(), task = task.copy(description = "", completionCriteria = ""), open = false)
-        compose.onNodeWithTag("chat.tasks.detail.description").assertTextEquals("원장에 적혀 있지 않아요.")
-        compose.onNodeWithTag("chat.tasks.detail.criteria").assertTextEquals("원장에 적혀 있지 않아요.")
+        compose.onNodeWithTag("chat.tasks.detail.description").assertTextEquals("기록에 적혀 있지 않아요.")
+        compose.onNodeWithTag("chat.tasks.detail.criteria").assertTextEquals("기록에 적혀 있지 않아요.")
     }
 
     // (4) 옛 원장 이력은 턴과 **다른 영역**으로 남고, 옮겨온 작업에서는 제목이

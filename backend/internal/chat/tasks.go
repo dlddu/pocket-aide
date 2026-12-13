@@ -57,7 +57,7 @@ const (
 // chips and two counts for one judgment, so this route answers the one.
 //
 // It is read, not retired. The upstream domain still holds it
-// (dlddu/session-platform `docs/session-ledger.md` — the agreed shape's status
+// (dlddu/session-platform `docs/manager-work-system-contract.md` — the agreed shape's status
 // domain is "the ledger's own domain unchanged", and a status outside the
 // domain is refused rather than clamped), so every record written before the
 // fold keeps this value and a writer that has not caught up keeps producing it.
@@ -95,10 +95,19 @@ func (e errTasks) Error() string { return e.msg }
 // Task is one work task as the panel needs it: what it is, where it stands,
 // and — when the records carry them — what the session is asking and what it
 // offers the person to say.
+type TaskObservation struct {
+	TurnID      int64  `json:"turn_id,omitempty"`
+	RequestedAt string `json:"requested_at,omitempty"`
+	ObservedAt  string `json:"observed_at"`
+	Owner       string `json:"owner"`
+	Evidence    string `json:"evidence"`
+	Next        string `json:"next"`
+}
 type Task struct {
-	ID     string `json:"id"`
-	Title  string `json:"title"`
-	Status string `json:"status"`
+	Observation *TaskObservation `json:"monitor_observation,omitempty"`
+	ID          string           `json:"id"`
+	Title       string           `json:"title"`
+	Status      string           `json:"status"`
 	// Description and CompletionCriteria are the agreed task's own fields. The
 	// ledger page had no column for either, so the panel could not show what a
 	// task was for or how it would be known to be done. Empty means the record
@@ -217,7 +226,8 @@ type TaskList struct {
 // mirrored the whole platform shape would quietly grow fields nothing renders.
 type workTaskPage struct {
 	Tasks []struct {
-		Task struct {
+		Observation *TaskObservation `json:"monitor_observation"`
+		Task        struct {
 			ID                 string  `json:"id"`
 			Title              string  `json:"title"`
 			Description        *string `json:"description"`
@@ -301,6 +311,7 @@ func (e *Engine) tasksOf(ctx context.Context, sessionID string) (TaskList, error
 			// (platform AC-N10). A filter here would be dead code that reads
 			// like a live rule.
 			task := Task{
+				Observation:        row.Observation,
 				ID:                 row.Task.ID,
 				Title:              strings.TrimSpace(row.Task.Title),
 				Status:             normaliseStatus(row.Task.Status),
