@@ -536,7 +536,7 @@ class ChatViewModelTest {
         assertEquals("이 대화에는 새로 받을 스킬이 없어요.", ChatViewModel.refreshNotice(ChatPluginRefresh(state = "unconfigured")))
     }
 
-    // PRD-AI채팅.AC11: the unsent message is the view model's, so a trip to
+    // PRD-AI채팅.AC14: the unsent message is the view model's, so a trip to
     // another tab — which takes the screen out of composition — comes back to
     // it. Verbatim is the whole point: a line break the person typed is theirs.
     @Test
@@ -619,7 +619,7 @@ class ChatViewModelTest {
         assertEquals(7L, vm.draft.value.conversationId)
     }
 
-    // PRD-AI채팅.AC11: holding the words and handing them back is not sending
+    // PRD-AI채팅.AC14: holding the words and handing them back is not sending
     // them. Nothing but the person's own tap on 보내기 posts a message.
     @Test
     fun keepingAndRestoringTheDraftSendsNothing() = runTest {

@@ -80,7 +80,7 @@ final class ChatTests: XCTestCase {
     }
 }
 
-// PRD-AI채팅.AC11: 보내기 전의 입력이 탭을 오가도 남는 근거는 그것을 들고 있는
+// PRD-AI채팅.AC14: 보내기 전의 입력이 탭을 오가도 남는 근거는 그것을 들고 있는
 // 자리와, 그 자리가 어느 대화의 것인지를 가리는 이 규칙이다.
 final class ChatDraftTests: XCTestCase {
     func testKeepsWhatWasTypedVerbatim() {

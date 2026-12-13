@@ -15,7 +15,7 @@ final class ChatViewModel: ObservableObject {
     @Published private(set) var error: ChatError?
     // The composer's unsent words, which the field writes straight into. They
     // live here, not in the tab's view, because this view model outlives the
-    // view (PRD-AI채팅.AC11). Only `text` is writable — which conversation the
+    // view (PRD-AI채팅.AC14). Only `text` is writable — which conversation the
     // words belong to is settled by a read, in `applyView`.
     @Published var draft = ChatDraft()
 

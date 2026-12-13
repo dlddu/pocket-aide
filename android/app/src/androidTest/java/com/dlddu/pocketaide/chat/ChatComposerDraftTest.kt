@@ -20,7 +20,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-// PRD-AI채팅.AC11 — 쓰다 만 메시지가 탭을 오가도 남는지를 실제 화면으로 본다.
+// PRD-AI채팅.AC14 — 쓰다 만 메시지가 탭을 오가도 남는지를 실제 화면으로 본다.
 //
 // 탭 전환은 RootScreen 이 하는 그대로 분기 하나다 — 저장 상태 홀더가 없으므로
 // 채팅 화면은 조립에서 아예 빠졌다 다시 들어온다. 초안이 화면이 아니라 뷰모델에
@@ -72,7 +72,7 @@ class ChatComposerDraftTest {
         compose.onNodeWithTag("chat.composer.field").assertTextContains("쓰다 만 메시지")
         // 돌아온 칸은 읽기 전용 복원이 아니라 계속 쓰는 칸이다. 들어가는 자리를
         // 단정하지는 않는다 — 다시 그려진 칸의 커서는 글 끝이 아니라 맨 앞이고,
-        // 실제로는 사용자가 칸을 눌러 커서를 두고 쓴다(AC11 이 커서 자리를
+        // 실제로는 사용자가 칸을 눌러 커서를 두고 쓴다(AC14 가 커서 자리를
         // 보장하지 않는 이유).
         compose.onNodeWithTag("chat.composer.field").performTextInput("이어서")
         compose.onNodeWithTag("chat.composer.field").assertTextContains("쓰다 만 메시지", substring = true)

@@ -30,23 +30,49 @@ const (
 	workMaxPages = 50
 )
 
-// TaskStatus values the work records allow. Anything else — including a status
-// a newer platform starts writing — is reported as TaskStatusUnknown so the
-// panel can show it without guessing.
+// TaskStatus values this route answers with. They are the work records' own
+// domain with one fold: there is a single status for "this is the person's to
+// decide", and it is TaskStatusReview. Anything outside the domain — including
+// a status a newer platform starts writing — is reported as TaskStatusUnknown
+// so the panel can show it without guessing, and is never folded into a
+// judgment status it has no evidence for.
 const (
 	TaskStatusPlanned   = "planned"
 	TaskStatusRunning   = "running"
-	TaskStatusBlocked   = "blocked"
 	TaskStatusReview    = "review"
 	TaskStatusCompleted = "completed"
+	// TaskStatusCancelled is work that was called off and will not be
+	// finished. It is not a flavour of completed: completed says the completion
+	// criteria were met, and a panel that showed the two as one would count
+	// abandoned work as delivered.
+	TaskStatusCancelled = "cancelled"
 	TaskStatusUnknown   = "unknown"
 )
 
+// taskStatusBlocked is the records' other name for a task waiting on a person:
+// the prerequisite it needs is an approval, a permission or a decision only the
+// person can give, which is TaskStatusReview said twice. Two names meant two
+// chips and two counts for one judgment, so this route answers the one.
+//
+// It is read, not retired. The upstream domain still holds it
+// (dlddu/session-platform `docs/manager-work-system-contract.md` — the agreed shape's status
+// domain is "the ledger's own domain unchanged", and a status outside the
+// domain is refused rather than clamped), so every record written before the
+// fold keeps this value and a writer that has not caught up keeps producing it.
+// Reading it as anything but review would lose work a person was already shown
+// as theirs to act on.
+//
+// It is deliberately not one of the statuses above: nothing downstream can
+// build a count, a chip or a filter from it, because after normaliseStatus no
+// task carries it.
+const taskStatusBlocked = "blocked"
+
 // taskStatuses is the display order the panel counts in: what needs a person
-// first, then what is merely waiting, then what is done.
+// first, then what is merely waiting, then the two a task ends at — delivered
+// before called off, because that is the order a person asks about them.
 var taskStatuses = []string{
-	TaskStatusBlocked, TaskStatusReview, TaskStatusRunning,
-	TaskStatusPlanned, TaskStatusCompleted, TaskStatusUnknown,
+	TaskStatusReview, TaskStatusRunning,
+	TaskStatusPlanned, TaskStatusCompleted, TaskStatusCancelled, TaskStatusUnknown,
 }
 
 // ErrTasksUnsupported means this conversation's session keeps no work records —
@@ -67,10 +93,19 @@ func (e errTasks) Error() string { return e.msg }
 // Task is one work task as the panel needs it: what it is, where it stands,
 // and — when the records carry them — what the session is asking and what it
 // offers the person to say.
+type TaskObservation struct {
+	TurnID      int64  `json:"turn_id,omitempty"`
+	RequestedAt string `json:"requested_at,omitempty"`
+	ObservedAt  string `json:"observed_at"`
+	Owner       string `json:"owner"`
+	Evidence    string `json:"evidence"`
+	Next        string `json:"next"`
+}
 type Task struct {
-	ID     string `json:"id"`
-	Title  string `json:"title"`
-	Status string `json:"status"`
+	Observation *TaskObservation `json:"monitor_observation,omitempty"`
+	ID          string           `json:"id"`
+	Title       string           `json:"title"`
+	Status      string           `json:"status"`
 	// Description and CompletionCriteria are the agreed task's own fields. The
 	// ledger page had no column for either, so the panel could not show what a
 	// task was for or how it would be known to be done. Empty means the record
@@ -180,7 +215,8 @@ type TaskList struct {
 // mirrored the whole platform shape would quietly grow fields nothing renders.
 type workTaskPage struct {
 	Tasks []struct {
-		Task struct {
+		Observation *TaskObservation `json:"monitor_observation"`
+		Task        struct {
 			ID                 string  `json:"id"`
 			Title              string  `json:"title"`
 			Description        *string `json:"description"`
@@ -250,6 +286,7 @@ func (e *Engine) tasksOf(ctx context.Context, sessionID string) (TaskList, error
 			// (platform AC-N10). A filter here would be dead code that reads
 			// like a live rule.
 			task := Task{
+				Observation:        row.Observation,
 				ID:                 row.Task.ID,
 				Title:              strings.TrimSpace(row.Task.Title),
 				Status:             normaliseStatus(row.Task.Status),
@@ -348,8 +385,15 @@ func emptyTaskList(sessionID string) TaskList {
 	return TaskList{SessionID: sessionID, Tasks: []Task{}, Counts: counts}
 }
 
+// normaliseStatus is the one place a work record's status becomes the status
+// this route answers with. Every read goes through it — the task list and a
+// task's own turn page alike — so a second route cannot answer with a status
+// the first one folded away.
 func normaliseStatus(raw string) string {
 	candidate := strings.ToLower(strings.TrimSpace(raw))
+	if candidate == taskStatusBlocked {
+		return TaskStatusReview
+	}
 	for _, s := range taskStatuses {
 		if candidate == s {
 			return s

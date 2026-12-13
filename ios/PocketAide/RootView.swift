@@ -19,7 +19,7 @@ struct RootView: View {
     @StateObject private var commitStatuses: CommitStatusRequestsViewModel
     // The chat tab's own model is held here for the same reason as these: a
     // tab's view can go away, and the message being written must not go with
-    // it (PRD-AI채팅.AC11). It stays idle until the tab appears — the tab's own
+    // it (PRD-AI채팅.AC14). It stays idle until the tab appears — the tab's own
     // task is what hands it the API client and starts the polling.
     @StateObject private var chat: ChatViewModel
 
