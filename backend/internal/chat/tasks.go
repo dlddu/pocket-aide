@@ -55,7 +55,7 @@ const (
 // chips and two counts for one judgment, so this route answers the one.
 //
 // It is read, not retired. The upstream domain still holds it
-// (dlddu/session-platform `docs/session-ledger.md` — the agreed shape's status
+// (dlddu/session-platform `docs/manager-work-system-contract.md` — the agreed shape's status
 // domain is "the ledger's own domain unchanged", and a status outside the
 // domain is refused rather than clamped), so every record written before the
 // fold keeps this value and a writer that has not caught up keeps producing it.

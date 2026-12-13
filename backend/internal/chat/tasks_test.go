@@ -822,10 +822,10 @@ func (p *receiptPlatform) Do(_ context.Context, method, path string, _ []byte) (
 		}
 		body := fmt.Sprintf(`{"tasks":[%s],"next_cursor":""}`, strings.Join(rows, ","))
 		return http.StatusOK, []byte(body), nil
-	case method == http.MethodPost && strings.Contains(path, "/requests"):
+	case method == http.MethodPost && strings.Contains(path, "/review-answers"):
 		rest := strings.TrimPrefix(path, "/sessions/")
 		_, rest, _ = strings.Cut(rest, "/work/tasks/")
-		taskID, _, _ := strings.Cut(rest, "/requests")
+		taskID, _, _ := strings.Cut(rest, "/review-answers")
 		if _, ok := p.status[taskID]; !ok {
 			return http.StatusNotFound, []byte(`{"error":"no task"}`), nil
 		}
@@ -880,7 +880,7 @@ func TestTasks_FoldedLegacyBlockedDoesNotForgeTheServersReceipt(t *testing.T) {
 	}
 
 	for _, id := range []string{"t-review", "t-legacy"} {
-		if _, err := engine.CreateTaskRequest(context.Background(), 1, id, "req-"+id, "이거 해 줘", 0); err != nil {
+		if _, err := engine.CreateTaskReviewAnswer(context.Background(), 1, id, "req-"+id, "이거 해 줘", 0); err != nil {
 			t.Fatalf("store on %s: %v", id, err)
 		}
 	}
