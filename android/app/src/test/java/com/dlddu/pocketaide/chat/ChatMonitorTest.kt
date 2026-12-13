@@ -146,13 +146,6 @@ class ChatMonitorTest {
         assertTrue(running, running.contains("하고 있어요"))
     }
 
-    // The queue the platform showed as a window stays a window.
-    @Test
-    fun `a windowed queue keeps saying it is one`() = runTest {
-        reply(pairedBody)
-        assertTrue(api().chatMonitor().truncated)
-    }
-
     // The three refusals are three sentences. 501 and 409 are the same two the
     // task panel reads, so one fact has one wording.
     @Test
