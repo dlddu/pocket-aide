@@ -96,7 +96,7 @@ const monitorPairedView = `{
   "lane": {"observed": true, "epoch": "e7", "working": true, "finished": 12},
   "queue": {
     "durable": true,
-    "handovers": [
+    "notices": [
       {"turn_id": 41, "task_id": "t-a", "source_id": "req-1", "state": "delivered",
        "outcome": "lost_with_lane_restart", "attempts": 2, "recorded_at": "2026-12-03T00:00:00Z"},
       {"turn_id": 42, "task_id": "t-a", "source_id": "req-2", "state": "pending",
@@ -226,7 +226,7 @@ func TestMonitor_AnUnreachableMonitorIsNotARestingOne(t *testing.T) {
 	platform.view["s-quiet"] = `{
 	  "paired": true,
 	  "lane": {"observed": false, "unobserved": "the monitor lane answered 503: nope"},
-	  "queue": {"durable": true, "handovers": [
+	  "queue": {"durable": true, "notices": [
 	    {"turn_id": 7, "task_id": "t-a", "source_id": "req-1", "state": "delivered",
 	     "outcome": "unobserved", "attempts": 1}
 	  ], "total": 1},
@@ -562,5 +562,25 @@ func TestMonitorLog_AnUnrecordedTurnIsNotAQuietTurn(t *testing.T) {
 	// not the turn.
 	if log.Answer != "다 봤어요" {
 		t.Errorf("the answer = %q, want what the monitor wrote", log.Answer)
+	}
+}
+
+// A platform pod that has not restarted onto the 2026-12-13 image still names
+// its queue rows "handovers". They are the same review answer notices and are
+// read as such, not dropped as an empty queue.
+func TestMonitor_AnOldPodsHandoversAreReadAsNotices(t *testing.T) {
+	store, engine, platform := monitorEngine(t)
+	bindSession(t, store, 1, "s-old")
+	platform.view["s-old"] = strings.Replace(monitorPairedView, `"notices": [`, `"handovers": [`, 1)
+
+	view, err := engine.Monitor(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Requests) != 4 {
+		t.Fatalf("an old pod's rows = %+v", view.Requests)
+	}
+	if row := monitorRequest(t, view, "req-1"); !row.Lost {
+		t.Errorf("an old pod's lost row = %+v", row)
 	}
 }

@@ -178,7 +178,7 @@ func (p *stopPlatform) Do(_ context.Context, method, path string, body []byte) (
 		raw, _ := json.Marshal(map[string]any{
 			"paired": true,
 			"lane":   map[string]any{"observed": true, "epoch": p.monitorRun, "working": true},
-			"queue":  map[string]any{"handovers": handovers, "total": len(handovers)},
+			"queue":  map[string]any{"notices": handovers, "total": len(handovers)},
 			"activity": map[string]any{
 				"scope": "this_run", "observed": true, "turns": turns, "kept": len(turns),
 			},

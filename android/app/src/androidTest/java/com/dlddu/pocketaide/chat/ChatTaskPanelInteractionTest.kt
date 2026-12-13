@@ -496,7 +496,7 @@ class ChatTaskPanelInteractionTest {
             taskReviewAnswer = ChatTaskReviewAnswerUiState(
                 taskId = "t-blocked",
                 stored = ChatTaskTurnRef(id = 11, request = "요청"),
-                relay = ChatTaskReviewAnswerRelay(state = ChatTaskReviewAnswerRelay.ACCEPTED, attempts = 1),
+                notice = ChatTaskReviewAnswerNotice(state = ChatTaskReviewAnswerNotice.ACCEPTED, attempts = 1),
             ),
         )
         openBlocked()
@@ -511,12 +511,12 @@ class ChatTaskPanelInteractionTest {
     // 닿지 못한 전달은 유실이 아니라 「다음 확인 때」다. 기록은 남았고 모니터의
     // 정기 회차가 같은 턴을 읽으므로, 실패로 읽히는 말을 쓰지 않는다.
     @Test
-    fun theStoredNoteSaysLaterRatherThanFailedForAnUndeliveredHandover() {
+    fun theStoredNoteSaysLaterRatherThanFailedForAnUndeliveredNotice() {
         start(
             taskReviewAnswer = ChatTaskReviewAnswerUiState(
                 taskId = "t-blocked",
                 stored = ChatTaskTurnRef(id = 11, request = "요청"),
-                relay = ChatTaskReviewAnswerRelay(state = ChatTaskReviewAnswerRelay.PENDING, attempts = 1),
+                notice = ChatTaskReviewAnswerNotice(state = ChatTaskReviewAnswerNotice.PENDING, attempts = 1),
             ),
         )
         openBlocked()

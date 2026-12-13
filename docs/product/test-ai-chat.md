@@ -769,7 +769,7 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   `TestPostChatTaskReviewAnswer_RefusalCodes`, `TestPostChatTaskReviewAnswer_TheOldRouteIsGone`),
   `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskReviewAnswerTest.kt`
   (`aFinishedTaskIsItsOwnRefusalAndReReadsTheTask`),
-  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskReviewAnswerRelayTest.kt`
+  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskReviewAnswerNoticeTest.kt`
   (`onlyATaskInReviewTakesAReviewAnswer`),
   `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskPanelInteractionTest.kt`
   (`aFinishedTaskOffersNoRequestBox`, `aTaskNotInReviewOffersNoAnswerBox`)

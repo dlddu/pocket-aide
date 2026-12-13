@@ -894,7 +894,7 @@ private fun RequestField(
         when {
             request.error != null -> Note(request.error.message, DesignTokens.StatusColors.failure(), "chat.tasks.detail.error")
             request.stored != null -> Note(
-                chatTaskReviewAnswerNote(request.replayed, request.relay),
+                chatTaskReviewAnswerNote(request.replayed, request.notice),
                 ink.copy(alpha = MUTED_OPACITY),
                 "chat.tasks.detail.stored",
             )

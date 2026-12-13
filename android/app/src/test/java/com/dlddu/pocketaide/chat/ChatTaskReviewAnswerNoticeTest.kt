@@ -19,7 +19,7 @@ import org.junit.Test
 //
 // 저장 경로는 MockWebServer 로만 두드린다: 실제 운영 세션으로는 아무것도 가지
 // 않는다.
-class ChatTaskReviewAnswerRelayTest {
+class ChatTaskReviewAnswerNoticeTest {
     private val server = MockWebServer()
     private val now = 1_000_000L
 
@@ -34,43 +34,48 @@ class ChatTaskReviewAnswerRelayTest {
         return ApiClient(server.url("/").toString(), store, clock = { now })
     }
 
-    private fun storedJson(relay: String?) =
+    private fun storedJson(notice: String?, key: String = "notice") =
         """{"turn":{"id":1,"request":"네","requested_at":"2026-11-20T00:00:00Z",""" +
             """"choices":[],"artifacts":[],"origin":"app_request"},"replayed":false""" +
-            (relay?.let { ""","relay":$it""" } ?: "") + "}"
+            (notice?.let { ""","$key":$it""" } ?: "") + "}"
 
     // 백엔드가 전달 결과를 실으면 앱 모델이 그대로 받는다. 실지 않으면 null 이고,
     // null 은 「알릴 것이 없었다」이며 실패가 아니다.
     @Test
-    fun theHandoverIsReadWhenItIsThereAndAbsenceIsNotAFailure() = runTest {
+    fun theNoticeIsReadWhenItIsThereAndAbsenceIsNotAFailure() = runTest {
         server.enqueue(MockResponse().setResponseCode(201).setBody(storedJson("""{"state":"accepted","attempts":1}""")))
         server.enqueue(MockResponse().setResponseCode(201).setBody(storedJson(null)))
+        // 아직 다시 배포되지 않은 백엔드는 같은 통지를 옛 이름 relay 로만 싣는다.
+        server.enqueue(MockResponse().setResponseCode(201).setBody(storedJson("""{"state":"pending","attempts":1}""", key = "relay")))
 
         val client = api()
         val handed = client.storeChatTaskReviewAnswer("t1", "req-1", "네", 0)
-        assertEquals(ChatTaskReviewAnswerRelay.ACCEPTED, handed.relay?.state)
-        assertTrue(handed.relay!!.accepted)
-        assertFalse("첫 전달은 재전달이 아니다", handed.relay!!.redelivered)
+        assertEquals(ChatTaskReviewAnswerNotice.ACCEPTED, handed.answerNotice?.state)
+        assertTrue(handed.answerNotice!!.accepted)
+        assertFalse("첫 전달은 재전달이 아니다", handed.answerNotice!!.redelivered)
 
         val ordinary = client.storeChatTaskReviewAnswer("t2", "req-2", "네", 0)
-        assertNull("알릴 것이 없으면 전달 결과가 아예 없다", ordinary.relay)
+        assertNull("알릴 것이 없으면 전달 결과가 아예 없다", ordinary.answerNotice)
         assertEquals(1L, ordinary.turn.id)
+
+        val old = client.storeChatTaskReviewAnswer("t3", "req-3", "네", 0)
+        assertTrue("옛 이름으로 온 통지도 같은 통지다", old.answerNotice!!.pending)
     }
 
     // 전달 결과의 세 문장. 어느 것도 「처리됐다」고 말하지 않는다 — 그것은 턴이
     // 끝났을 때만 참이고, 저장 응답은 그것을 알 수 없다.
     @Test
     fun theNoteSaysStoredAndHandedOverButNeverDone() {
-        val accepted = chatTaskReviewAnswerNote(false, ChatTaskReviewAnswerRelay("accepted", 1))
+        val accepted = chatTaskReviewAnswerNote(false, ChatTaskReviewAnswerNotice("accepted", 1))
         assertTrue(accepted.contains("답변 보냄"))
         assertTrue(accepted.contains("모니터에 전달했어요"))
         assertTrue("전달과 처리 완료를 구별해야 한다", accepted.contains("처리됐다는 뜻은 아니에요"))
 
-        val again = chatTaskReviewAnswerNote(false, ChatTaskReviewAnswerRelay("accepted", 2))
+        val again = chatTaskReviewAnswerNote(false, ChatTaskReviewAnswerNotice("accepted", 2))
         assertTrue("두 번째 전달은 그렇게 말한다", again.contains("다시 전달했어요"))
         assertTrue(again.contains("회신이 유실"))
 
-        val pending = chatTaskReviewAnswerNote(false, ChatTaskReviewAnswerRelay("pending", 1))
+        val pending = chatTaskReviewAnswerNote(false, ChatTaskReviewAnswerNotice("pending", 1))
         assertTrue(pending.contains("아직 닿지 못했어요"))
         assertTrue("닿지 못한 것은 유실이 아니라 「다음 확인 때」다", pending.contains("다음 확인 때"))
         assertFalse("실패로 읽히는 말을 쓰지 않는다", pending.contains("실패"))
@@ -82,7 +87,7 @@ class ChatTaskReviewAnswerRelayTest {
         assertFalse(none.contains("전달"))
 
         // 재전송은 저장 쪽의 사실이고 전달 쪽과 섞이지 않는다.
-        val replayed = chatTaskReviewAnswerNote(true, ChatTaskReviewAnswerRelay("accepted", 1))
+        val replayed = chatTaskReviewAnswerNote(true, ChatTaskReviewAnswerNotice("accepted", 1))
         assertTrue(replayed.startsWith("이미 보낸 답변이에요"))
         assertTrue(replayed.contains("모니터에 전달했어요"))
     }
@@ -90,11 +95,11 @@ class ChatTaskReviewAnswerRelayTest {
     // 모르는 낱말은 세 문장 중 어느 것도 주장하지 않는다. 백엔드가 이미 걷어내지만,
     // 앱 쪽 분기도 빈틈 없이 닫혀 있어야 한다.
     @Test
-    fun aHandoverStateThisAppHasNoSentenceForClaimsNothing() {
-        val relay = ChatTaskReviewAnswerRelay("half-delivered", 1)
-        assertFalse(relay.accepted)
-        assertFalse(relay.pending)
-        val note = chatTaskReviewAnswerNote(false, relay)
+    fun aNoticeStateThisAppHasNoSentenceForClaimsNothing() {
+        val notice = ChatTaskReviewAnswerNotice("half-delivered", 1)
+        assertFalse(notice.accepted)
+        assertFalse(notice.pending)
+        val note = chatTaskReviewAnswerNote(false, notice)
         assertFalse(note.contains("전달"))
         assertTrue(note.contains("다음 확인 때"))
     }
