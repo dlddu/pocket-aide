@@ -544,3 +544,20 @@
 - **검증 AC**: AC22, PRD-AI채팅 AC8
 - **구현 상태**: 구현됨 — 서버: `chat.Presence`(TTL 45초, 프로세스 메모리)를 `GET /api/chat` 핸들러가 갱신하고 `GET /api/external/chat-presence` 가 호출자 미들웨어 뒤에서 읽는다. 앱 변경은 없다(두 앱이 이미 화면이 보일 때만 폴링한다). 45초 경과·실기기 포그라운드 전환은 `EXT`(단위 테스트는 시계를 주입해 대신 단언한다).
 - **관련 코드 테스트**: `backend/internal/chat/presence_test.go` — `TestPresence_TouchExpiresAfterTTL`·`TestPresence_NilIsAbsent`, `backend/internal/handlers/chat_presence_test.go` — `TestChatPresenceFollowsCallerOwnersChatReads`·`TestChatPresenceRequiresLiveCaller`·`TestChatPresenceAcceptsServiceAccountCaller`
+
+### 시나리오 27: 호출자가 「채팅 화면이 본 제스처」를 묻고, 남의 것은 보이지 않는다
+- **사전 조건**: 사용자 A가 SA 호출자 `homelab-k3s-mcp`(AC15)를 등록했고, 사용자 B도 자기 호출자 키를 하나 갖고 있다.
+- **실행 단계**:
+  1. A의 채팅 화면에서 긴 말풍선을 탭하고 선택 툴바를 띄운 뒤, 채팅 탭을 떠난다.
+  2. A의 호출자가 채팅 진단을 조회한다.
+  3. B의 호출자 키로 같은 조회 경로를 부른다.
+  4. A의 OIDC 토큰으로 같은 조회 경로를 부른다.
+- **기대 결과**:
+  - 1단계: 화면은 달라지지 않는다 — 진단 계측이 보이는 흔적은 없다.
+  - 2단계: `events` 에 그 제스처 사건(어느 층이 포인터를 봤는지 · 버킷 · 사유)·`count`·`retention_seconds` 가 온다. 대화 본문·메시지는 없다. 승인 탭 대기 목록·알림 기록에는 아무것도 생기지 않고 A의 폰에 알림도 오지 않는다.
+  - 3단계: B의 사건(A의 화면과 무관) — 호출자는 자기 등록자만 본다.
+  - 4단계: 401.
+- **검증 AC**: AC23, PRD-AI채팅 AC14
+- **구현 상태**: 구현됨 — 서버: `chat.Diagnostics`(사용자별 메모리 버퍼 · 2시간 · 200건)가 `POST /api/chat/diagnostics` 로 받고 `GET /api/external/chat-diagnostics` 가 호출자 미들웨어 뒤에서 읽는다. 앱: 안드로이드 `chat/ChatDiagnostics.kt` 가 사건을 보낸다(iOS 는 이 계측이 없다).
+- **관련 코드 테스트**: `backend/internal/handlers/chat_diagnostics_test.go` — `TestChatDiagnosticsFollowCallerOwnersRecords`·`TestChatDiagnosticsAccessIsLimited`·`TestChatDiagnosticsAcceptsServiceAccountCaller`, `backend/internal/chat/diagnostics_test.go` — `TestDiagnosticsAreScopedToOneUser`·`TestDiagnosticsAgeOut`
+

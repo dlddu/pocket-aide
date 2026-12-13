@@ -774,3 +774,19 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskPanelInteractionTest.kt`
   (`aFinishedTaskOffersNoRequestBox`, `aTaskNotInReviewOffersNoAnswerBox`)
 
+
+### 시나리오 13: 진단 계측은 화면을 바꾸지 않는다
+- **사전 조건**: 사용자 A가 AI 채팅 탭에 긴 말풍선이 있는 대화를 열어 둔 상태.
+- **실행 단계**:
+  1. A가 그 긴 말풍선을 한 번 탭한다.
+  2. 같은 말풍선을 길게 눌러 선택 툴바를 띄운다.
+  3. 말풍선 안의 링크와 복사 칩을 누른다.
+- **기대 결과**:
+  - 1단계: 화면이 달라지지 않는다 — 대화는 그대로고 누른 자리에 새 것이 뜨지 않는다. 진단 계측이 제스처를 소비하지 않아 원래 동작(안 먹던 탭이 안 먹는다)이 그대로다.
+  - 2단계: 선택 툴바가 뜬다(전과 같다) — 계측이 선택을 대신하지 않는다.
+  - 3단계: 링크와 복사 칩이 전과 같이 동작한다.
+  - 어느 단계에서도 진단에 관한 UI·배지·알림·문구가 새로 생기지 않는다.
+- **검증 AC**: AC14
+- **구현 상태**: 구현됨 — 앱(안드로이드만): `chat/ChatDiagnostics.kt`(기록기·버킷 함수·`POST /api/chat/diagnostics` 호출) · `chat/ChatDiagnosticsProbes.kt`(포인터를 소비하지 않는 관찰 모디파이어·툴바·URI 핸들러 대행) · `chat/ChatScreen.kt`(배선). 서버: `internal/chat/diagnostics.go`(사용자별 버퍼) · `internal/handlers/chat_diagnostics.go`(쓰기·지우기·조회). iOS 에는 이 계측이 없다.
+- **관련 코드 테스트**: `backend/internal/chat/diagnostics_test.go` — `TestDiagnosticsAreScopedToOneUser`·`TestDiagnosticsAgeOut`·`TestDiagnosticsKeepTheNewestUpToTheCap`·`TestDiagnosticsRefuseAnythingButTheKnownVocabulary`, `backend/internal/handlers/chat_diagnostics_test.go` — `TestChatDiagnosticsFollowCallerOwnersRecords`·`TestChatDiagnosticsRefusesWordsOutsideTheVocabulary`·`TestChatDiagnosticsAccessIsLimited`·`TestChatDiagnosticsAcceptsServiceAccountCaller`·`TestChatDiagnosticsBoundsTheBatch`
+
