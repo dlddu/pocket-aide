@@ -369,7 +369,7 @@ func TestPostChatStopReportsAnUnsupportedPlatform(t *testing.T) {
 func pairedMonitor(run, receipt, taskID string, seq int) string {
 	return fmt.Sprintf(`{"paired":true,
 	  "lane":{"observed":true,"epoch":%q,"working":true},
-	  "queue":{"handovers":[{"turn_id":%d,"task_id":%q,"source_id":"req-1",
+	  "queue":{"notices":[{"turn_id":%d,"task_id":%q,"source_id":"req-1",
 	    "state":"running","outcome":"running","seq":%d,"attempts":1,
 	    "recorded_at":"2026-12-07T08:59:00Z"}],"total":1},
 	  "activity":{"scope":"this_run","observed":true,"kept":1,

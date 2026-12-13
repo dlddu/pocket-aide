@@ -384,15 +384,21 @@ data class ChatTaskReviewAnswerStored(
     // True when this id had already stored the same words: the app's retry of
     // an answer it never saw, not a second request.
     val replayed: Boolean = false,
-    // What became of telling the monitor, when there was something to tell.
-    // Null is "nothing to tell" — an ordinary task nobody was waiting on, or a
-    // session whose platform does not run a separate monitor — and is never a
-    // failure: the request is stored in every case.
-    val relay: ChatTaskReviewAnswerRelay? = null,
-)
+    // What became of the review answer notice to the monitor, when there was
+    // something to tell. Null is "nothing to tell" — an ordinary task nobody was
+    // waiting on, or a session whose platform does not run a separate monitor —
+    // and is never a failure: the request is stored in every case.
+    val notice: ChatTaskReviewAnswerNotice? = null,
+    // The same notice under its name before 2026-12-13. A backend that has not
+    // been redeployed sends only this one.
+    val relay: ChatTaskReviewAnswerNotice? = null,
+) {
+    /** The notice under whichever name it arrived. */
+    val answerNotice: ChatTaskReviewAnswerNotice? get() = notice ?: relay
+}
 
 /**
- * The handover to the monitor that was waiting on this answer.
+ * The review answer notice to the monitor that was waiting on this answer.
  *
  * A task waiting for the person's judgement is one the monitor has stopped
  * looking at, so pressing 답변 보내기 on it used to leave the words sitting in the
@@ -401,7 +407,7 @@ data class ChatTaskReviewAnswerStored(
  * "stored" and "done", and the pane says all three differently.
  */
 @Serializable
-data class ChatTaskReviewAnswerRelay(
+data class ChatTaskReviewAnswerNotice(
     val state: String = "",
     val attempts: Long = 0,
 ) {
@@ -507,18 +513,18 @@ fun chatTaskReviewAnswerText(request: String): String = request.trim()
  * Three facts, never collapsed: the request is stored, the monitor has been
  * given it, and the work is done. Only the first two can be said here — the
  * third is the turn ending, which this answer cannot know — so every sentence
- * stops short of it on purpose. A handover that has not landed says "later",
+ * stops short of it on purpose. A notice that has not landed says "later",
  * not "failed": the record is kept and the monitor's own round reads the same
  * turn.
  */
-fun chatTaskReviewAnswerNote(replayed: Boolean, relay: ChatTaskReviewAnswerRelay?): String {
+fun chatTaskReviewAnswerNote(replayed: Boolean, notice: ChatTaskReviewAnswerNotice?): String {
     val stored = if (replayed) "이미 보낸 답변이에요" else "답변 보냄"
     return when {
-        relay == null -> "$stored · 모니터가 다음 확인 때 접수해요"
-        relay.accepted && relay.redelivered ->
+        notice == null -> "$stored · 모니터가 다음 확인 때 접수해요"
+        notice.accepted && notice.redelivered ->
             "$stored · 모니터에 다시 전달했어요(앞 전달의 회신이 유실됐어요) · 처리됐다는 뜻은 아니에요"
-        relay.accepted -> "$stored · 모니터에 전달했어요 · 처리됐다는 뜻은 아니에요"
-        relay.pending -> "$stored · 모니터에 아직 닿지 못했어요. 기록은 남았고 다음 확인 때 읽혀요"
+        notice.accepted -> "$stored · 모니터에 전달했어요 · 처리됐다는 뜻은 아니에요"
+        notice.pending -> "$stored · 모니터에 아직 닿지 못했어요. 기록은 남았고 다음 확인 때 읽혀요"
         else -> "$stored · 모니터가 다음 확인 때 접수해요"
     }
 }

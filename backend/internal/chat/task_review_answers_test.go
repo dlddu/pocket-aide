@@ -20,10 +20,14 @@ import (
 // message routes.
 type requestPlatform struct {
 	tasks map[string]map[string]bool // platform session id -> task ids it holds
-	// relay is the handover the platform reports for a task that was waiting on
-	// a person's judgement, keyed by task id. Absent is the platform having had
-	// nothing to hand over, which is most tasks and every unpaired session.
-	relay map[string]map[string]any
+	// notice is the review answer notice the platform reports for a task that
+	// was waiting on a person's judgement, keyed by task id. Absent is the
+	// platform having had nothing to tell, which is most tasks and every
+	// unpaired session.
+	notice map[string]map[string]any
+	// noticeKey is the field the notice travels under: "notice", or "relay"
+	// for a pod that has not restarted onto the renamed platform image.
+	noticeKey string
 	// latestTurn is each task's newest turn id. It is the one fact a pick is
 	// checked against: the ledger's (choice id, basis version) pair is gone,
 	// and what makes a pick current is the turn it was offered on still being
@@ -52,7 +56,7 @@ func newRequestPlatform() *requestPlatform {
 	return &requestPlatform{
 		tasks: map[string]map[string]bool{}, stored: map[string]storedRequest{},
 		latestTurn: map[string]int64{}, picked: map[string]int64{},
-		relay: map[string]map[string]any{},
+		notice: map[string]map[string]any{},
 	}
 }
 
@@ -87,7 +91,7 @@ func (p *requestPlatform) Do(_ context.Context, method, path string, body []byte
 			return http.StatusConflict,
 				[]byte(`{"code":"conflict","error":"request id already used with different content"}`), nil
 		}
-		return http.StatusOK, requestBody(existing, true, p.relay[existing.TaskID]), nil
+		return http.StatusOK, requestBody(existing, true, p.noticeKey, p.notice[existing.TaskID]), nil
 	}
 	if !p.tasks[session][taskID] {
 		return http.StatusNotFound, []byte(`{"code":"not_found","error":"task not found"}`), nil
@@ -107,10 +111,10 @@ func (p *requestPlatform) Do(_ context.Context, method, path string, body []byte
 	}
 	p.stored[in.ID] = stored
 	p.order = append(p.order, in.ID)
-	return http.StatusCreated, requestBody(stored, false, p.relay[taskID]), nil
+	return http.StatusCreated, requestBody(stored, false, p.noticeKey, p.notice[taskID]), nil
 }
 
-func requestBody(s storedRequest, replayed bool, relay map[string]any) []byte {
+func requestBody(s storedRequest, replayed bool, key string, notice map[string]any) []byte {
 	answer := map[string]any{
 		"turn": map[string]any{
 			"id": s.TurnID, "request": s.Text, "requested_at": "2026-11-20T00:00:00Z",
@@ -118,8 +122,11 @@ func requestBody(s storedRequest, replayed bool, relay map[string]any) []byte {
 		},
 		"replayed": replayed,
 	}
-	if relay != nil {
-		answer["relay"] = relay
+	if notice != nil {
+		if key == "" {
+			key = "notice"
+		}
+		answer[key] = notice
 	}
 	out, _ := json.Marshal(answer)
 	return out
@@ -319,60 +326,65 @@ func TestCreateTaskReviewAnswer_NeedsASession(t *testing.T) {
 	}
 }
 
-// The handover to the monitor is relayed as the platform reported it, and its
+// The notice to the monitor is relayed as the platform reported it, and its
 // absence is not a failure.
 //
 // Three facts have to stay apart for the app to be able to say three different
 // things: the request is stored (there is an answer), the monitor has it
 // (accepted), and the work is done (which only the turn's end says, and which
 // no answer here claims).
-func TestCreateTaskReviewAnswer_RelaysTheHandoverToTheMonitor(t *testing.T) {
+func TestCreateTaskReviewAnswer_RelaysTheNoticeToTheMonitor(t *testing.T) {
 	store, engine, platform := requestEngine(t)
 	ctx := context.Background()
 	bindSession(t, store, 1, "sess-1")
 	platform.tasks["sess-1"] = map[string]bool{"t-review": true, "t-running": true}
 
 	// A task that was waiting for this person: the platform hands it over.
-	platform.relay["t-review"] = map[string]any{"state": "accepted", "attempts": 1}
+	platform.notice["t-review"] = map[string]any{"state": "accepted", "attempts": 1}
 	stored, err := engine.CreateTaskReviewAnswer(ctx, 1, "t-review", "req-1", "네, 그렇게 해 주세요", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored.Relay == nil {
-		t.Fatal("the handover was dropped")
+	if stored.Notice == nil {
+		t.Fatal("the notice was dropped")
 	}
-	if stored.Relay.State != chat.TaskReviewAnswerRelayAccepted || stored.Relay.Attempts != 1 {
-		t.Fatalf("the handover = %+v", stored.Relay)
+	if stored.Notice.State != chat.TaskReviewAnswerNoticeAccepted || stored.Notice.Attempts != 1 {
+		t.Fatalf("the notice = %+v", stored.Notice)
 	}
 
-	// A resend learns about the handover that was already made, not a second one.
+	// The app builds from before the rename read the same notice as "relay".
+	if stored.Relay == nil || *stored.Relay != *stored.Notice {
+		t.Fatalf("the notice under its old name = %+v", stored.Relay)
+	}
+
+	// A resend learns about the notice that was already sent, not a second one.
 	again, err := engine.CreateTaskReviewAnswer(ctx, 1, "t-review", "req-1", "네, 그렇게 해 주세요", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !again.Replayed || again.Relay == nil || again.Relay.State != chat.TaskReviewAnswerRelayAccepted {
-		t.Fatalf("the resend = replayed %v relay %+v", again.Replayed, again.Relay)
+	if !again.Replayed || again.Notice == nil || again.Notice.State != chat.TaskReviewAnswerNoticeAccepted {
+		t.Fatalf("the resend = replayed %v notice %+v", again.Replayed, again.Notice)
 	}
 
 	// Recorded and not delivered is its own answer: the app says "later", and
 	// the request is stored all the same.
-	platform.relay["t-review"] = map[string]any{"state": "pending", "attempts": 2}
+	platform.notice["t-review"] = map[string]any{"state": "pending", "attempts": 2}
 	pending, err := engine.CreateTaskReviewAnswer(ctx, 1, "t-review", "req-2", "한 번 더", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pending.Relay == nil || pending.Relay.State != chat.TaskReviewAnswerRelayPending || pending.Relay.Attempts != 2 {
-		t.Fatalf("a pending handover = %+v", pending.Relay)
+	if pending.Notice == nil || pending.Notice.State != chat.TaskReviewAnswerNoticePending || pending.Notice.Attempts != 2 {
+		t.Fatalf("a pending notice = %+v", pending.Notice)
 	}
 
-	// Nobody was waiting on this one, so there was nothing to hand over. The
+	// Nobody was waiting on this one, so there was nothing to tell. The
 	// request is still stored, and the absence must not read as a failure.
 	ordinary, err := engine.CreateTaskReviewAnswer(ctx, 1, "t-running", "req-3", "참고로", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ordinary.Relay != nil {
-		t.Fatalf("a task nobody was waiting on reported a handover: %+v", ordinary.Relay)
+	if ordinary.Notice != nil {
+		t.Fatalf("a task nobody was waiting on reported a notice: %+v", ordinary.Notice)
 	}
 	if ordinary.Turn.ID == 0 {
 		t.Fatal("the request was not stored")
@@ -380,13 +392,25 @@ func TestCreateTaskReviewAnswer_RelaysTheHandoverToTheMonitor(t *testing.T) {
 
 	// A word this app has no sentence for is dropped rather than shown. The
 	// app's three cases are exhaustive by construction, not by hope.
-	platform.relay["t-running"] = map[string]any{"state": "half-delivered", "attempts": 1}
+	platform.notice["t-running"] = map[string]any{"state": "half-delivered", "attempts": 1}
 	unknown, err := engine.CreateTaskReviewAnswer(ctx, 1, "t-running", "req-4", "또 참고로", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if unknown.Relay != nil {
-		t.Fatalf("an unknown handover state reached the app: %+v", unknown.Relay)
+	if unknown.Notice != nil || unknown.Relay != nil {
+		t.Fatalf("an unknown notice state reached the app: %+v / %+v", unknown.Notice, unknown.Relay)
+	}
+
+	// A platform pod that has not restarted onto the renamed image reports the
+	// notice as "relay". It reaches the app all the same.
+	platform.noticeKey = "relay"
+	platform.notice["t-review"] = map[string]any{"state": "pending", "attempts": 1}
+	old, err := engine.CreateTaskReviewAnswer(ctx, 1, "t-review", "req-5", "옛 파드에", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.Notice == nil || old.Notice.State != chat.TaskReviewAnswerNoticePending || old.Relay == nil {
+		t.Fatalf("an old pod's notice = %+v / %+v", old.Notice, old.Relay)
 	}
 }
 
