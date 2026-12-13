@@ -1,9 +1,24 @@
 package chat
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 )
+
+// PRD-1 AC1 (2026-12-01 개정): only a session that is gone (404) ends a
+// follow at once. Every other refusal of the read is ridden out until the
+// outage window closes, so an answer is not lost to a refusal that may pass.
+func TestTransientRead(t *testing.T) {
+	for _, status := range []int{0, 401, 403, 408, 409, 413, 429, 500, 502} {
+		if !transientRead(status) {
+			t.Fatalf("status %d ended the follow at once, want it ridden out", status)
+		}
+	}
+	if transientRead(http.StatusNotFound) {
+		t.Fatal("a missing session was ridden out, want the follow to end at once")
+	}
+}
 
 // The transcript arrives in arbitrary pieces; marker lines split across
 // reads still frame exactly one turn, and text outside it is not the reply.

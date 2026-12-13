@@ -50,9 +50,11 @@ type fakePlatform struct {
 	// answers 500 — a follow that loses the transcript part way through.
 	readsOK int
 	reads   int
-	// failReads, when > 0, is how many of the next reads answer 500 before
-	// reads succeed again — a platform that is briefly unreadable.
-	failReads int
+	// failReads, when > 0, is how many of the next reads answer failStatus
+	// before reads succeed again — a platform that is briefly unreadable or
+	// that refuses the read itself.
+	failReads  int
+	failStatus int
 	// boundedReads counts the transcript reads whose context carried a
 	// deadline, and firstBound is how far out the first of them was. This is
 	// where an overall limit on receiving a reply shows up: the follow does
@@ -192,6 +194,9 @@ func (f *fakePlatform) Do(ctx context.Context, method, path string, body []byte)
 		}
 		if f.failReads > 0 {
 			f.failReads--
+			if f.failStatus != 0 {
+				return f.failStatus, nil, nil
+			}
 			return http.StatusInternalServerError, nil, nil
 		}
 		var req struct {
@@ -1179,6 +1184,39 @@ func TestEngine_FollowRidesOutABrieflyUnreadablePlatform(t *testing.T) {
 	msgs := messages(t, store, 1)
 	if got := lastReply(t, msgs); got.Content != "re: hi" || got.Interrupted {
 		t.Fatalf("reply after an unreadable spell = %q interrupted=%v, want the whole answer", got.Content, got.Interrupted)
+	}
+	if n := countReplies(msgs, "re: hi"); n != 1 {
+		t.Fatalf("the answer was stored %d times: %v", n, transcriptOf(msgs))
+	}
+}
+
+// PRD-1 AC1 (2026-12-01 개정): only a session that is gone (404) ends a
+// follow at once. A read the platform refuses itself — 409 is a point of
+// contention that PRD-12 AC11 tells the user to retry later — is ridden out
+// until the outage window closes, so the answer is not lost to the refusal.
+func TestEngine_FollowRidesOutARefusedRead(t *testing.T) {
+	store, engine, platform := newEngine(t)
+	engine.WithFollowOutage(time.Minute)
+	release := holdReplies(t, platform)
+	ctx := context.Background()
+	if _, err := engine.Send(ctx, 1, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	awaitReads(t, platform, 2)
+	platform.mu.Lock()
+	platform.failReads = 2
+	platform.failStatus = http.StatusConflict
+	platform.mu.Unlock()
+	awaitFailuresSpent(t, platform)
+	if engine.Pending(1) == nil {
+		t.Fatal("the reply stopped being in progress while the platform refused the read")
+	}
+
+	release()
+	engine.Wait()
+	msgs := messages(t, store, 1)
+	if got := lastReply(t, msgs); got.Content != "re: hi" || got.Interrupted {
+		t.Fatalf("reply after a refused read = %q interrupted=%v, want the whole answer", got.Content, got.Interrupted)
 	}
 	if n := countReplies(msgs, "re: hi"); n != 1 {
 		t.Fatalf("the answer was stored %d times: %v", n, transcriptOf(msgs))

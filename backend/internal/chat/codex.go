@@ -865,18 +865,17 @@ func (e *Engine) follow(ctx context.Context, sessionID string, offset int64, f *
 	}
 }
 
-// transientRead reports whether a failed transcript read is worth retrying.
+// transientRead reports whether a failed transcript read should be ridden out
+// instead of ending the follow at once (PRD-1 AC1, 2026-12-01 개정).
 // status is 0 when no answer arrived at all (a dropped connection, a client
-// timeout, a body that would not decode). A missing session (404) or any other
-// refusal of the request itself will not change by asking again.
+// timeout, a body that would not decode). A missing session (404) is the one
+// refusal that will not change by asking again — the session is gone — so it
+// ends the follow at once. Every other refusal is ridden out until the outage
+// window closes: 401·403·409·413 are refusals of the request itself, but
+// PRD-12 AC11 classifies 409 as 「잠시 후 재시도」 and an answer that is still
+// being written must not be lost to a refusal that may pass.
 func transientRead(status int) bool {
-	switch {
-	case status == 0, status == http.StatusRequestTimeout, status == http.StatusTooManyRequests:
-		return true
-	case status >= 300 && status < 400, status >= 500:
-		return true
-	}
-	return false
+	return status != http.StatusNotFound
 }
 
 func (e *Engine) read(ctx context.Context, sessionID string, offset int64) (string, int64, int, error) {
