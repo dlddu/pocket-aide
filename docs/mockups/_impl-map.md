@@ -1,6 +1,6 @@
 ---
 type: mockup-impl-map
-last_updated: 2026-11-16
+last_updated: 2026-12-13
 ---
 
 # 구현 ↔ 목업 매핑
@@ -64,7 +64,10 @@ last_updated: 2026-11-16
 | `android/app/src/main/java/com/dlddu/pocketaide/approvals/ApprovalsScreen.kt` | 화면 | `screen-approval` | 승인 게이트 대기 목록 화면 전체 — `ApprovalsScreen`·`PendingList`·`PendingHeader`·`CountBadge`·`HeaderIconButton`·`ApprovalRowCard`(목록 헤더·검증자·키 칩·남은 시간·진행 막대·결정 버튼·목록 행). 상세·이력·설정은 각 행 |
 | `android/app/src/main/java/com/dlddu/pocketaide/approvals/ApprovalsViewModel.kt` | 비렌더링 | — | 대기 목록 상태·자동 응답 끄기·네비게이션·API 호출 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/Chat.kt` | 비렌더링 | — | AI 채팅 도메인 — 대화·메시지·대기 중인 답·스킬 새로고침 결과 모델, `/api/chat` 호출, 오류 분류 |
-| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | 화면 | `screen-chat-text` | AI 채팅 화면 — 헤더(영역 라벨·대화 제목·메시지 수·스킬 새로고침 버튼)·말풍선(내 말 ink · AI 카드+PA 아바타·「복사」 칩·「입력 중」)·목록 우하단에 떠 있는 「맨 아래로」(끝에서 떨어졌을 때만)·입력창과 보내기 버튼·안내 줄. 목업과 다른 점은 `_deviations.md` S10~S12(헤더 동작·보내기 버튼·생략한 요소) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatMonitor.kt` | 비렌더링 | — | 분리된 모니터의 상태 모델·플랫폼 읽기(`/api/chat/monitor`·`/api/chat/monitor/turns/{receipt}` 호출)·요약 문구를 만드는 도우미·오류 분류(사용자노출 오류 문구) — 화면을 그리지 않는다. 그 문구가 붙는 표면은 `_deviations.md` S18 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatMonitorLogSheet.kt` | 목업 없음 | — | 분리된 모니터의 한 회차 기록 시트(`ChatMonitorLogSheet` — 그 회차가 남긴 말과 진행 단계) — 대응 화면 목업이 없다(`_deviations.md` S18) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatMonitorPanel.kt` | 목업 없음 | — | 채팅 탭 최상단 모니터 요약 줄(`ChatMonitorSummaryLine`)과 모니터 패널(`ChatMonitorPanel` — 넓은 창 오른쪽 칸·좁은 창 하단 시트 420dp)과 그 안의 「맡긴 요청」·「이번 실행에서 한 일」 목록 — 대응 화면 목업이 없다(`_deviations.md` S18) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | 화면 | `screen-chat-text` | AI 채팅 화면 — 헤더(영역 라벨·대화 제목·메시지 수·스킬 새로고침 버튼)·말풍선(내 말 ink · AI 카드+PA 아바타·「복사」 칩·「입력 중」)·목록 우하단에 떠 있는 「맨 아래로」(끝에서 떨어졌을 때만)·입력창과 보내기 버튼·안내 줄. 채팅 탭 최상단 모니터 요약 줄·모니터 패널·회차 기록 시트도 여기서 부른다(그리는 쪽은 `chat/ChatMonitorPanel.kt`·`chat/ChatMonitorLogSheet.kt` 행). 목업과 다른 점은 `_deviations.md` S10~S13(헤더 동작·보내기 버튼·생략한 요소·헤더 원형 버튼 세 개)·S18(분리된 모니터 표면) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScroll.kt` | 비렌더링 | — | AI 채팅 메시지 목록의 자리 — 답이 길어지는 동안 목록 끝을 화면 아래에 붙이고, 사용자가 올려 읽는 중에는 자리를 지키며, 탭을 떠났다 돌아오면 읽던 메시지로 되돌리고, 「맨 아래로」를 띄울지 판정한다. 뷰를 그리지 않는다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatViewModel.kt` | 비렌더링 | — | AI 채팅 상태 — 대화 조회·답 대기 중 폴링·보내기·스킬 새로고침 |
 | `android/app/src/main/java/com/dlddu/pocketaide/designsystem/DesignTokens.kt` | 토큰 | — | `tokens.md` §1 영역 팔레트 접근자(surface·ink·accent·rule·soft·card)·§3 타이포(9사이즈)·§4 스페이싱·라운드 |
