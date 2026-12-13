@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -20,13 +21,11 @@ import (
 // message routes.
 type requestPlatform struct {
 	tasks map[string]map[string]bool // platform session id -> task ids it holds
-	// notice is the review answer notice the platform reports for a task that
-	// was waiting on a person's judgement, keyed by task id. Absent is the
-	// platform having had nothing to tell, which is most tasks and every
-	// unpaired session.
-	notice map[string]map[string]any
-	// noticeKey is the field the notice travels under: "notice", or "relay"
-	// for a pod that has not restarted onto the renamed platform image.
+	// notice is a review answer notice outcome an older platform pod still
+	// reports, keyed by task id; the current platform reports none
+	// (2026-12-13). noticeKey is the field it travels under, "notice" or the
+	// older "relay".
+	notice    map[string]map[string]any
 	noticeKey string
 	// latestTurn is each task's newest turn id. It is the one fact a pick is
 	// checked against: the ledger's (choice id, basis version) pair is gone,
@@ -326,91 +325,36 @@ func TestCreateTaskReviewAnswer_NeedsASession(t *testing.T) {
 	}
 }
 
-// The notice to the monitor is relayed as the platform reported it, and its
-// absence is not a failure.
-//
-// Three facts have to stay apart for the app to be able to say three different
-// things: the request is stored (there is an answer), the monitor has it
-// (accepted), and the work is done (which only the turn's end says, and which
-// no answer here claims).
-func TestCreateTaskReviewAnswer_RelaysTheNoticeToTheMonitor(t *testing.T) {
+// The platform sends the monitor its notice once and no longer reports on it
+// (2026-12-13), so the answer says only that the request is stored. A platform
+// pod that has not restarted may still report a notice, under either name; it
+// does not reach the app, which says the same thing for every stored answer.
+func TestCreateTaskReviewAnswer_CarriesNoNoticeToTheApp(t *testing.T) {
 	store, engine, platform := requestEngine(t)
 	ctx := context.Background()
 	bindSession(t, store, 1, "sess-1")
-	platform.tasks["sess-1"] = map[string]bool{"t-review": true, "t-running": true}
+	platform.tasks["sess-1"] = map[string]bool{"t-review": true}
 
-	// A task that was waiting for this person: the platform hands it over.
-	platform.notice["t-review"] = map[string]any{"state": "accepted", "attempts": 1}
-	stored, err := engine.CreateTaskReviewAnswer(ctx, 1, "t-review", "req-1", "네, 그렇게 해 주세요", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stored.Notice == nil {
-		t.Fatal("the notice was dropped")
-	}
-	if stored.Notice.State != chat.TaskReviewAnswerNoticeAccepted || stored.Notice.Attempts != 1 {
-		t.Fatalf("the notice = %+v", stored.Notice)
-	}
-
-	// The app builds from before the rename read the same notice as "relay".
-	if stored.Relay == nil || *stored.Relay != *stored.Notice {
-		t.Fatalf("the notice under its old name = %+v", stored.Relay)
-	}
-
-	// A resend learns about the notice that was already sent, not a second one.
-	again, err := engine.CreateTaskReviewAnswer(ctx, 1, "t-review", "req-1", "네, 그렇게 해 주세요", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !again.Replayed || again.Notice == nil || again.Notice.State != chat.TaskReviewAnswerNoticeAccepted {
-		t.Fatalf("the resend = replayed %v notice %+v", again.Replayed, again.Notice)
-	}
-
-	// Recorded and not delivered is its own answer: the app says "later", and
-	// the request is stored all the same.
-	platform.notice["t-review"] = map[string]any{"state": "pending", "attempts": 2}
-	pending, err := engine.CreateTaskReviewAnswer(ctx, 1, "t-review", "req-2", "한 번 더", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if pending.Notice == nil || pending.Notice.State != chat.TaskReviewAnswerNoticePending || pending.Notice.Attempts != 2 {
-		t.Fatalf("a pending notice = %+v", pending.Notice)
-	}
-
-	// Nobody was waiting on this one, so there was nothing to tell. The
-	// request is still stored, and the absence must not read as a failure.
-	ordinary, err := engine.CreateTaskReviewAnswer(ctx, 1, "t-running", "req-3", "참고로", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ordinary.Notice != nil {
-		t.Fatalf("a task nobody was waiting on reported a notice: %+v", ordinary.Notice)
-	}
-	if ordinary.Turn.ID == 0 {
-		t.Fatal("the request was not stored")
-	}
-
-	// A word this app has no sentence for is dropped rather than shown. The
-	// app's three cases are exhaustive by construction, not by hope.
-	platform.notice["t-running"] = map[string]any{"state": "half-delivered", "attempts": 1}
-	unknown, err := engine.CreateTaskReviewAnswer(ctx, 1, "t-running", "req-4", "또 참고로", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if unknown.Notice != nil || unknown.Relay != nil {
-		t.Fatalf("an unknown notice state reached the app: %+v / %+v", unknown.Notice, unknown.Relay)
-	}
-
-	// A platform pod that has not restarted onto the renamed image reports the
-	// notice as "relay". It reaches the app all the same.
-	platform.noticeKey = "relay"
-	platform.notice["t-review"] = map[string]any{"state": "pending", "attempts": 1}
-	old, err := engine.CreateTaskReviewAnswer(ctx, 1, "t-review", "req-5", "옛 파드에", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if old.Notice == nil || old.Notice.State != chat.TaskReviewAnswerNoticePending || old.Relay == nil {
-		t.Fatalf("an old pod's notice = %+v / %+v", old.Notice, old.Relay)
+	for i, key := range []string{"", "notice", "relay"} {
+		platform.noticeKey = key
+		platform.notice["t-review"] = nil
+		if key != "" {
+			platform.notice["t-review"] = map[string]any{"state": "pending", "attempts": 2}
+		}
+		stored, err := engine.CreateTaskReviewAnswer(ctx, 1, "t-review", fmt.Sprintf("req-%d", i), "네, 그렇게 해 주세요", 0)
+		if err != nil {
+			t.Fatalf("%q: %v", key, err)
+		}
+		if stored.Turn.ID == 0 {
+			t.Fatalf("%q: the request was not stored", key)
+		}
+		raw, err := json.Marshal(stored)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), `"notice"`) || strings.Contains(string(raw), `"relay"`) {
+			t.Fatalf("%q: the answer still reports a notice: %s", key, raw)
+		}
 	}
 }
 
