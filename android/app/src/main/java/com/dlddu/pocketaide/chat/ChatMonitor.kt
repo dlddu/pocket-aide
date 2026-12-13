@@ -280,7 +280,7 @@ fun ChatMonitor.turnOf(request: ChatMonitorRequest): ChatMonitorTurn? =
  * no separate monitor" is an answer, never one of these.
  */
 enum class ChatMonitorError(val message: String) {
-    UNSUPPORTED("이 대화의 세션은 분리된 모니터를 두지 않아요."),
+    UNSUPPORTED("이 대화의 세션은 작업 기록을 두지 않아요."),
     UNAVAILABLE("채팅 세션이 깨어 있지 않아 모니터 상태를 읽지 못했어요. 메시지를 보내면 다시 읽어요."),
     UNREACHABLE("모니터 상태를 불러오지 못했어요. 잠시 뒤 다시 시도해요."),
     ;
@@ -306,7 +306,7 @@ enum class ChatMonitorLogError(val message: String) {
     // well still be owed, so this says the record is gone and never that the
     // work is.
     GONE("그 회차의 기록은 지금 모니터에 없어요. 모니터가 다시 시작하면 회차 기록은 남지 않아요 — 요청 자체는 그대로예요."),
-    UNSUPPORTED("이 대화의 세션은 분리된 모니터를 두지 않아요."),
+    UNSUPPORTED("이 대화의 세션은 작업 기록을 두지 않아요."),
     UNAVAILABLE("채팅 세션이 깨어 있지 않아 회차 기록을 읽지 못했어요."),
     UNREACHABLE("회차 기록을 불러오지 못했어요. 잠시 뒤 다시 시도해요."),
     ;

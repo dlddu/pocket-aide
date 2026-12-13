@@ -228,6 +228,10 @@ class ChatMonitorTest {
         // The record being gone is not the work being gone, and the sentence has
         // to carry that or a person reads a restart as lost work.
         assertTrue(ChatMonitorLogError.GONE.message.contains("요청 자체는 그대로"))
+        assertEquals(ChatTaskTurnsError.UNSUPPORTED.message, ChatMonitorError.UNSUPPORTED.message)
+        assertEquals(ChatTaskTurnsError.UNSUPPORTED.message, ChatMonitorLogError.UNSUPPORTED.message)
+        assertFalse(ChatMonitorError.UNSUPPORTED.message.contains("분리된 모니터"))
+        assertFalse(ChatMonitorLogError.UNSUPPORTED.message.contains("분리된 모니터"))
     }
 
     // One turn's log: the monitor's own account, with a running turn marked as
