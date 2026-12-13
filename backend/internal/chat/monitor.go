@@ -125,7 +125,7 @@ type MonitorRequest struct {
 	// conversation, once it started. Zero means it has not started. It is what
 	// lets the app line a request up with the monitor's recent activity.
 	Turn int `json:"turn,omitempty"`
-	// Attempts distinguishes a first handover from a re-delivery after a lost
+	// Attempts distinguishes a first notice from a re-delivery after a lost
 	// acknowledgement, which is the difference between "it is on its way" and
 	// "this is the second try".
 	Attempts int64  `json:"attempts,omitempty"`
@@ -201,21 +201,15 @@ type workMonitorView struct {
 		Finished   int64  `json:"finished"`
 	} `json:"lane"`
 	Queue *struct {
-		Handovers []struct {
-			TurnID     int64  `json:"turn_id"`
-			TaskID     string `json:"task_id"`
-			SourceID   string `json:"source_id"`
-			State      string `json:"state"`
-			Outcome    string `json:"outcome"`
-			Seq        int    `json:"seq"`
-			Attempts   int64  `json:"attempts"`
-			RecordedAt string `json:"recorded_at"`
-		} `json:"handovers"`
-		Waiting   int  `json:"waiting"`
-		InFlight  int  `json:"in_flight"`
-		Lost      int  `json:"lost"`
-		Total     int  `json:"total"`
-		Truncated bool `json:"truncated"`
+		Notices []platformMonitorNotice `json:"notices"`
+		// Handovers is Notices under the name a platform pod that has not
+		// restarted onto the 2026-12-13 image still sends.
+		Handovers []platformMonitorNotice `json:"handovers"`
+		Waiting   int                     `json:"waiting"`
+		InFlight  int                     `json:"in_flight"`
+		Lost      int                     `json:"lost"`
+		Total     int                     `json:"total"`
+		Truncated bool                    `json:"truncated"`
 	} `json:"queue"`
 	Activity *struct {
 		Scope      string `json:"scope"`
@@ -233,6 +227,19 @@ type workMonitorView struct {
 		Kept      int  `json:"kept"`
 		Truncated bool `json:"truncated"`
 	} `json:"activity"`
+}
+
+// platformMonitorNotice is one review answer notice row of the platform's
+// monitor view, as it arrives.
+type platformMonitorNotice struct {
+	TurnID     int64  `json:"turn_id"`
+	TaskID     string `json:"task_id"`
+	SourceID   string `json:"source_id"`
+	State      string `json:"state"`
+	Outcome    string `json:"outcome"`
+	Seq        int    `json:"seq"`
+	Attempts   int64  `json:"attempts"`
+	RecordedAt string `json:"recorded_at"`
 }
 
 // Monitor reads where this user's conversation's monitor stands.
@@ -282,7 +289,11 @@ func (e *Engine) monitorOf(ctx context.Context, sessionID string) (MonitorView, 
 	out.Requests = []MonitorRequest{}
 	if decoded.Queue != nil {
 		out.Truncated = decoded.Queue.Truncated
-		for _, row := range decoded.Queue.Handovers {
+		rows := decoded.Queue.Notices
+		if len(rows) == 0 {
+			rows = decoded.Queue.Handovers
+		}
+		for _, row := range rows {
 			entry := MonitorRequest{
 				TurnID: row.TurnID, TaskID: row.TaskID, RequestID: row.SourceID,
 				Outcome: row.Outcome, Turn: row.Seq, Attempts: row.Attempts,

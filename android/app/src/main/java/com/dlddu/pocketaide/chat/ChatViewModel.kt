@@ -184,8 +184,8 @@ data class ChatTaskReviewAnswerUiState(
     val replayed: Boolean = false,
     // What became of telling the monitor, when there was something to tell.
     // Null is "nothing to tell", which the pane says as neither success nor
-    // failure of a handover — because there was none.
-    val relay: ChatTaskReviewAnswerRelay? = null,
+    // failure of a notice — because there was none.
+    val notice: ChatTaskReviewAnswerNotice? = null,
     val error: ChatTaskReviewAnswerError? = null,
 )
 
@@ -761,7 +761,7 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
 
     /** Clears the last request's outcome once the panel has shown it. */
     fun dismissTaskReviewAnswer() {
-        _taskReviewAnswer.update { it.copy(stored = null, replayed = false, relay = null, error = null) }
+        _taskReviewAnswer.update { it.copy(stored = null, replayed = false, notice = null, error = null) }
     }
 
     internal suspend fun performTaskReviewAnswer(
@@ -793,7 +793,7 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
                 taskId = task.id,
                 stored = stored.turn,
                 replayed = stored.replayed,
-                relay = stored.relay,
+                notice = stored.answerNotice,
             )
             return true
         } catch (e: CancellationException) {
