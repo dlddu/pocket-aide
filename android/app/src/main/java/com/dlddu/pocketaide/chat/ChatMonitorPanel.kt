@@ -35,7 +35,6 @@ private val MONITOR_AREA = Area.AiChat
 private val SPINNER_SIZE = 18.dp
 private val SPINNER_STROKE = 2.dp
 private const val MUTED_OPACITY = 0.55f
-private const val DOT_OPACITY = 0.14f
 private val ROW_RADIUS = 8.dp
 
 /**
@@ -99,7 +98,7 @@ fun ChatMonitorSummaryLine(
  * The sentence the summary line says.
  *
  * It is a function so a test can read it without drawing a screen, and so the
- * five cases are decided in one place. [error] marks the reading as stale
+ * cases are decided in one place. [error] marks the reading as stale
  * rather than replacing it — the last answer is still the last thing known to
  * be true.
  */
@@ -109,16 +108,8 @@ fun monitorSummaryText(summary: ChatMonitorSummary?, error: ChatMonitorError?): 
         null -> error?.message ?: ""
         ChatMonitorSummary.NotPaired -> "이 대화에는 분리된 모니터가 없어요" + stale
         ChatMonitorSummary.Unobserved -> "모니터가 상태를 알려 주지 않아요 — 쉬는 중인지는 알 수 없어요" + stale
-        is ChatMonitorSummary.Standing -> {
-            val head = if (summary.working) "모니터 실행 중" else "모니터 대기 중"
-            val parts = mutableListOf(head)
-            if (summary.running > 0) parts += "처리 중 ${summary.running}건"
-            if (summary.waiting > 0) parts += "대기 ${summary.waiting}건"
-            if (summary.attention > 0) parts += "확인 필요 ${summary.attention}건"
-            if (summary.ended > 0) parts += "회차 끝남 ${summary.ended}건"
-            if (parts.size == 1) parts += "맡긴 요청 없음"
-            parts.joinToString(" · ") + stale
-        }
+        is ChatMonitorSummary.Standing ->
+            (if (summary.working) "모니터 실행 중" else "모니터 대기 중") + stale
     }
 }
 
@@ -126,7 +117,6 @@ fun monitorSummaryText(summary: ChatMonitorSummary?, error: ChatMonitorError?): 
 private fun StateDot(summary: ChatMonitorSummary?) {
     val colour: Color = when (summary) {
         is ChatMonitorSummary.Standing -> when {
-            summary.attention > 0 -> DesignTokens.StatusColors.failure()
             summary.working -> DesignTokens.StatusColors.inProgress()
             else -> DesignTokens.StatusColors.success()
         }
@@ -144,10 +134,9 @@ private fun StateDot(summary: ChatMonitorSummary?) {
 }
 
 /**
- * The monitor panel: what it is doing, what is still owed to it, and what it has
- * done in this run.
+ * The monitor panel: what it is doing and what it has done in this run.
  *
- * Every row that has a turn of the monitor behind it opens that turn's log —
+ * Every activity row opens that turn's log —
  * which is the one gesture here that reaches the monitor's own conversation. The
  * panel itself reads nothing from it.
  */
@@ -158,7 +147,6 @@ fun ChatMonitorPanel(
     // a log opening on top of it.
     listState: LazyListState,
     onOpenLog: (String) -> Unit,
-    onOpenTask: (String) -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -218,13 +206,6 @@ fun ChatMonitorPanel(
                 verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.cardGap),
             ) {
                 item { LaneNote(view, state.error) }
-                item { SectionLabel("맡긴 요청", view.requests.size, view.truncated, "chat.monitor.requests.label") }
-                if (view.requests.isEmpty()) {
-                    item { Muted("지금 모니터에 맡겨 둔 요청이 없어요.", "chat.monitor.requests.empty") }
-                }
-                items(view.requests, key = { it.turnId }) { request ->
-                    RequestRow(request, view.turnOf(request), onOpenLog, onOpenTask)
-                }
                 item {
                     SectionLabel(
                         "이번 실행에서 한 일",
@@ -286,85 +267,6 @@ private fun ActivityNote(activity: ChatMonitorActivity?) {
     )
 }
 
-/** One request handed to the monitor, and what became of it. */
-@Composable
-private fun RequestRow(
-    request: ChatMonitorRequest,
-    turn: ChatMonitorTurn?,
-    onOpenLog: (String) -> Unit,
-    onOpenTask: (String) -> Unit,
-) {
-    val ink = DesignTokens.Colors.ink(MONITOR_AREA)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(ROW_RADIUS))
-            .background(ink.copy(alpha = DOT_OPACITY * 0.4f))
-            .padding(DesignTokens.Spacing.sm)
-            .testTag("chat.monitor.request.${request.turnId}"),
-        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
-    ) {
-        Text(
-            monitorRequestText(request),
-            style = DesignTokens.Typography.style(DesignTokens.Typography.body),
-            color = when {
-                request.lost || request.unobserved -> DesignTokens.StatusColors.failure()
-                else -> ink
-            },
-            modifier = Modifier.testTag("chat.monitor.request.${request.turnId}.state"),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)) {
-            TextButton(
-                onClick = { onOpenTask(request.taskId) },
-                modifier = Modifier.testTag("chat.monitor.request.${request.turnId}.task"),
-            ) {
-                Text("담당 작업 보기")
-            }
-            // Only a request whose prompt actually became a turn of the monitor
-            // has a log. Offering the tap without one would open an empty sheet
-            // — or worse, somebody else's turn.
-            if (turn != null) {
-                TextButton(
-                    onClick = { onOpenLog(turn.receipt) },
-                    modifier = Modifier.testTag("chat.monitor.request.${request.turnId}.log"),
-                ) {
-                    Text("회차 기록 보기")
-                }
-            }
-        }
-    }
-}
-
-/**
- * What one handed-over request's row says.
- *
- * Separate from the composable so the wording of the three readings can be
- * tested directly: these are the sentences that must not turn a lost prompt or
- * an unasked row into progress.
- */
-fun monitorRequestText(request: ChatMonitorRequest): String {
-    val task = request.taskId.ifBlank { "작업" }
-    val retry = if (request.attempts > 1) " · ${request.attempts}번째 시도" else ""
-    return when {
-        request.lost ->
-            "$task · 모니터가 다시 시작해서 넘긴 말이 사라졌어요 — 요청은 그대로 남아 다음에 다시 전해져요$retry"
-        request.unobserved ->
-            "$task · 모니터에 물어보지 못해 지금 어떤 상태인지 알 수 없어요$retry"
-        request.outcome == ChatMonitorOutcome.WAITING ->
-            "$task · 아직 모니터가 가져가지 않았어요$retry"
-        // Checked before the turn number: a turn that has ended still carries
-        // its number, and "처리하고 있어요" for it was the wrong sentence.
-        request.turnEnded -> {
-            val which = if (request.turn > 0) "${request.turn}번째 회차에서" else "한 회차에서"
-            "$task · 모니터가 $which 받아 갔고 그 회차는 끝났어요 — 이 줄은 다음 요청을 보낼 때 정리돼요$retry"
-        }
-        request.turn > 0 ->
-            "$task · 모니터가 ${request.turn}번째 회차로 처리하고 있어요$retry"
-        else ->
-            "$task · 모니터가 받아 뒀어요$retry"
-    }
-}
-
 /** One turn of this run of the monitor. */
 @Composable
 private fun ActivityRow(turn: ChatMonitorTurn, onOpenLog: (String) -> Unit) {
@@ -413,29 +315,6 @@ private fun SectionLabel(label: String, count: Int, truncated: Boolean, tag: Str
 }
 
 @Composable
-private fun Muted(text: String, tag: String) {
-    Text(
-        text,
-        style = DesignTokens.Typography.style(DesignTokens.Typography.body),
-        color = DesignTokens.Colors.ink(MONITOR_AREA).copy(alpha = MUTED_OPACITY),
-        modifier = Modifier.fillMaxWidth().testTag(tag),
-    )
-}
-
-@Composable
 private fun Centre(content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
-}
-
-/** The outcome words the platform sends. Keep in step with `ChatMonitor`'s backend. */
-object ChatMonitorOutcome {
-    const val WAITING = "waiting"
-
-    /**
-     * The lane's own words for a receipt whose turn is no longer live in the
-     * current run. Kept in step with dlddu/session-platform
-     * `data-plane/cmd/agent/turn_ticket.go` (done, absent, expired); any other
-     * word still reads as the monitor holding the prompt.
-     */
-    val TURN_ENDED = setOf("done", "absent", "expired")
 }

@@ -62,7 +62,6 @@ type stopTarget struct {
 	ticket    string
 	seq       int
 	messageID int64
-	taskID    string
 	content   string
 }
 
@@ -92,12 +91,6 @@ func (e *Engine) monitorInFlight(ctx context.Context, sessionID string) (rows []
 	// A handed-over request is only addressable once the monitor actually took
 	// it as a turn: before that there is no receipt, and offering it would name
 	// a turn that does not exist.
-	taskOf := map[int]string{}
-	for _, req := range monitor.Requests {
-		if req.Turn != 0 {
-			taskOf[req.Turn] = req.TaskID
-		}
-	}
 	if monitor.Activity == nil || !monitor.Activity.Observed {
 		return nil, true, nil
 	}
@@ -106,10 +99,9 @@ func (e *Engine) monitorInFlight(ctx context.Context, sessionID string) (rows []
 			continue
 		}
 		row := InFlightRequest{
-			Key:    monitorRequestKey(run, turn.Receipt),
-			Lane:   RequestLaneMonitor,
-			Seq:    turn.Turn,
-			TaskID: taskOf[turn.Turn],
+			Key:  monitorRequestKey(run, turn.Receipt),
+			Lane: RequestLaneMonitor,
+			Seq:  turn.Turn,
 		}
 		switch {
 		case turn.Ended:
@@ -174,19 +166,12 @@ func (e *Engine) resolveStopTarget(ctx context.Context, userID int64, conv Sessi
 		// the digest meant.
 		return stopTarget{}, ErrRequestNotNamed
 	}
-	taskOf := map[int]string{}
-	for _, req := range monitor.Requests {
-		if req.Turn != 0 {
-			taskOf[req.Turn] = req.TaskID
-		}
-	}
 	for _, turn := range monitor.Activity.Turns {
 		if turn.Receipt == "" || monitorRequestKey(monitor.Lane.Run, turn.Receipt) != key {
 			continue
 		}
 		return stopTarget{
 			lane: RequestLaneMonitor, ticket: turn.Receipt, seq: turn.Turn,
-			taskID: taskOf[turn.Turn],
 		}, nil
 	}
 	// No turn of the monitor's current run answers to this key: a restart, or a

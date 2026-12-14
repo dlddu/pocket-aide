@@ -366,15 +366,12 @@ func TestPostChatStopReportsAnUnsupportedPlatform(t *testing.T) {
 // pairedMonitor is a session whose separate conversation is running one
 // handed-over turn, in the platform's own wire shape (workMonitorView): the
 // receipt is `ticket`, and a turn is over when it has an `ended_at`.
-func pairedMonitor(run, receipt, taskID string, seq int) string {
+func pairedMonitor(run, receipt string, seq int) string {
 	return fmt.Sprintf(`{"paired":true,
 	  "lane":{"observed":true,"epoch":%q,"working":true},
-	  "queue":{"notices":[{"turn_id":%d,"task_id":%q,"source_id":"req-1",
-	    "state":"running","outcome":"running","seq":%d,"attempts":1,
-	    "recorded_at":"2026-12-07T08:59:00Z"}],"total":1},
 	  "activity":{"scope":"this_run","observed":true,"kept":1,
 	    "turns":[{"ticket":%q,"state":"running","seq":%d,"status":""}]}}`,
-		run, seq, taskID, seq, receipt, seq)
+		run, receipt, seq)
 }
 
 // The key crosses HTTP as the server named it.
@@ -395,7 +392,7 @@ func TestAMonitorKeyCrossesHTTPAsItWasNamed(t *testing.T) {
 	sendChat(t, router, engine, 1, "부모 대화가 지금 하는 일")
 	// The parent's own turn, which this intent must leave alone.
 	platform.setRunning("r-1")
-	platform.monitor = pairedMonitor("run-9", "m-1", "T-7", 4)
+	platform.monitor = pairedMonitor("run-9", "m-1", 4)
 	platform.setRunning("m-1")
 
 	// The key comes from the server's own list — nothing here constructs it.
@@ -407,7 +404,6 @@ func TestAMonitorKeyCrossesHTTPAsItWasNamed(t *testing.T) {
 		Requests []struct {
 			Key       string `json:"key"`
 			Lane      string `json:"lane"`
-			TaskID    string `json:"task_id"`
 			Stoppable bool   `json:"stoppable"`
 		} `json:"requests"`
 		HandedOver int `json:"handed_over"`
@@ -421,11 +417,6 @@ func TestAMonitorKeyCrossesHTTPAsItWasNamed(t *testing.T) {
 			key = row.Key
 			if !row.Stoppable {
 				t.Fatalf("the handed-over turn is running, so it is stoppable: %+v", row)
-			}
-			// A handed-over turn has no message of this chat, so the work record
-			// is the only thing that names it on screen.
-			if row.TaskID != "T-7" {
-				t.Fatalf("the row should carry its work record, got %q", row.TaskID)
 			}
 		}
 	}

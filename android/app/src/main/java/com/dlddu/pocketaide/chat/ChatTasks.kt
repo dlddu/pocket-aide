@@ -147,10 +147,8 @@ data class ChatTaskList(
      * The same list with every status one this version draws, and the counts
      * added up under those names.
      *
-     * The backend folds the ledger's two names for a judgment already, so this
-     * is for the answer of a pod that has not rolled yet — and for a newer one
-     * that starts counting a status this build has no chip for. Both are the
-     * same mistake if left alone: a count under a name nothing is drawn for,
+     * This is for a backend that starts counting a status this build has no
+     * chip for. Left alone, that is a count under a name nothing is drawn for,
      * which makes the chips disagree with the list and with each other.
      *
      * Counts are remapped rather than recounted from [tasks]: they are the
@@ -191,24 +189,8 @@ object ChatTaskStatus {
     const val UNKNOWN = "unknown"
 
     /**
-     * The ledger's other name for work that is the person's to decide, which is
-     * [REVIEW] said twice: a task whose missing prerequisite is an approval, a
-     * permission or a decision only the person can give. Records written before
-     * the two became one status still hold it, a backend pod that has not rolled
-     * yet still sends it, and a phone can still have it saved as the status it
-     * was last filtering by — so it is read here and answered as [REVIEW].
-     *
-     * It is not in [order] and has no label on purpose: there is one chip for
-     * one judgment, and a second one would split the same work into two counts.
-     */
-    private const val LEGACY_BLOCKED = "blocked"
-
-    /**
      * Display order: what needs a person first, then what waits, then the two
      * a task ends at — delivered before called off.
-     *
-     * [LEGACY_BLOCKED] is deliberately absent: it is read as [REVIEW], so one
-     * judgment keeps one chip instead of being split across two counts.
      */
     val order = listOf(REVIEW, RUNNING, PLANNED, COMPLETED, CANCELLED, UNKNOWN)
 
@@ -232,34 +214,28 @@ object ChatTaskStatus {
     fun needsAttention(status: String): Boolean = status == REVIEW
 
     /**
-     * One task status as this version draws it. The backend already folds the
-     * ledger's two names into one, so this is for the answer of a pod that has
-     * not rolled yet: without it the same task would be counted under a chip
-     * the panel no longer has and so be drawn nowhere.
-     *
-     * Only [LEGACY_BLOCKED] folds. A status this version does not know is
-     * [UNKNOWN], never a judgment — telling somebody a decision is theirs on no
-     * evidence is worse than saying the record is not understood here.
+     * One task status as this version draws it. A status this version does not
+     * know — the ledger's retired `blocked` included (dlddu/session-platform#385)
+     * — is [UNKNOWN], never a judgment: telling somebody a decision is theirs on
+     * no evidence is worse than saying the record is not understood here.
      */
     fun normalise(status: String): String {
         val candidate = status.trim().lowercase()
-        if (candidate == LEGACY_BLOCKED) return REVIEW
         return if (candidate in order) candidate else UNKNOWN
     }
 
     /**
-     * A saved status to filter by, as this version can draw it: [REVIEW] for
-     * either of the ledger's two names for a judgment, and null — 전체 — for a
-     * status this version has no chip for.
+     * A saved status to filter by, as this version can draw it: null — 전체 —
+     * for a status this version has no chip for.
      *
      * A phone keeps the chip it was last filtering by across a rotation, a
-     * fold and a process death. Left alone, a saved `blocked` would narrow the
-     * list to a status no task carries any more and no chip can be pressed to
-     * undo, so the panel would look empty with the work still there.
+     * fold and a process death. Left alone, a saved status with no chip — an
+     * older build's `blocked` included — would narrow the list to a status no
+     * chip can be pressed to undo, so the panel would look empty with the work
+     * still there.
      */
     fun normaliseFilter(status: String?): String? {
         val candidate = status?.trim()?.lowercase() ?: return null
-        if (candidate == LEGACY_BLOCKED) return REVIEW
         return candidate.takeIf { it in order }
     }
 
@@ -384,51 +360,7 @@ data class ChatTaskReviewAnswerStored(
     // True when this id had already stored the same words: the app's retry of
     // an answer it never saw, not a second request.
     val replayed: Boolean = false,
-    // What became of the review answer notice to the monitor, when there was
-    // something to tell. Null is "nothing to tell" — an ordinary task nobody was
-    // waiting on, or a session whose platform does not run a separate monitor —
-    // and is never a failure: the request is stored in every case.
-    val notice: ChatTaskReviewAnswerNotice? = null,
-    // The same notice under its name before 2026-12-13. A backend that has not
-    // been redeployed sends only this one.
-    val relay: ChatTaskReviewAnswerNotice? = null,
-) {
-    /** The notice under whichever name it arrived. */
-    val answerNotice: ChatTaskReviewAnswerNotice? get() = notice ?: relay
-}
-
-/**
- * The review answer notice to the monitor that was waiting on this answer.
- *
- * A task waiting for the person's judgement is one the monitor has stopped
- * looking at, so pressing 답변 보내기 on it used to leave the words sitting in the
- * records until that monitor's next pass. The platform now tells it at once,
- * and this says whether that landed — which is a different fact from both
- * "stored" and "done", and the pane says all three differently.
- */
-@Serializable
-data class ChatTaskReviewAnswerNotice(
-    val state: String = "",
-    val attempts: Long = 0,
-) {
-    /** The monitor has it: running now if it was free, queued if it was busy. */
-    val accepted: Boolean get() = state == ACCEPTED
-
-    /**
-     * Recorded and not delivered. Not lost — it is kept on the session's own
-     * storage and the monitor's standing round reads the same turn — so the
-     * sentence for this is "later", never "failed".
-     */
-    val pending: Boolean get() = state == PENDING
-
-    /** A second delivery, after one whose acknowledgement went missing. */
-    val redelivered: Boolean get() = attempts > 1
-
-    companion object {
-        const val ACCEPTED = "accepted"
-        const val PENDING = "pending"
-    }
-}
+)
 
 /**
  * What the pane says in place of the answer box on a finished task. Completed
@@ -510,23 +442,15 @@ fun chatTaskReviewAnswerText(request: String): String = request.trim()
 /**
  * What the pane says once a request is stored.
  *
- * Three facts, never collapsed: the request is stored, the monitor has been
- * given it, and the work is done. Only the first two can be said here — the
- * third is the turn ending, which this answer cannot know — so every sentence
- * stops short of it on purpose. A notice that has not landed says "later",
- * not "failed": the record is kept and the monitor's own round reads the same
- * turn.
+ * The platform tells the monitor about the answer once and does not report
+ * whether that landed (2026-12-13); an answer it missed is found on the
+ * monitor's next round. So this says the answer is stored and that the monitor
+ * picks it up from here — never that the work is done, which only the turn
+ * ending says.
  */
-fun chatTaskReviewAnswerNote(replayed: Boolean, notice: ChatTaskReviewAnswerNotice?): String {
+fun chatTaskReviewAnswerNote(replayed: Boolean): String {
     val stored = if (replayed) "이미 보낸 답변이에요" else "답변 보냄"
-    return when {
-        notice == null -> "$stored · 모니터가 다음 확인 때 접수해요"
-        notice.accepted && notice.redelivered ->
-            "$stored · 모니터에 다시 전달했어요(앞 전달의 회신이 유실됐어요) · 처리됐다는 뜻은 아니에요"
-        notice.accepted -> "$stored · 모니터에 전달했어요 · 처리됐다는 뜻은 아니에요"
-        notice.pending -> "$stored · 모니터에 아직 닿지 못했어요. 기록은 남았고 다음 확인 때 읽혀요"
-        else -> "$stored · 모니터가 다음 확인 때 접수해요"
-    }
+    return "$stored · 모니터가 이어서 확인해요 · 처리됐다는 뜻은 아니에요"
 }
 
 /**
