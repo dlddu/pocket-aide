@@ -10,9 +10,10 @@ unknown. 이 게이트는 그 여섯을 **고정 목록으로 베껴 두고 비�
 
 구분해 읽는 것:
 
-- `blocked` 는 정식 값이 아니다. 두 쪽 모두 **비공개 레거시 상수**로만 두고
-  (`taskStatusBlocked` · `LEGACY_BLOCKED`) 읽을 때 `review` 로 접는다. 정식
-  배열에 들어가면 거절한다 — 칩이 둘로 갈린다.
+- `blocked` 는 정식 값이 아니고 퇴역했다(dlddu/session-platform#385). 정식
+  배열에 들어가면 거절하고, 서버(`taskStatusBlocked`)나 앱(`LEGACY_BLOCKED`)이
+  그것을 다시 `review` 로 접기 시작해도 거절한다 — 접기가 돌아오면 플랫폼이
+  `unknown` 으로 답한 옛 행을 앱이 「검토」로 그리게 된다.
 - `cancelled` 는 `completed` 와 **다른 종료**다. 라벨이 서로 달라야 하고,
   `finished` 는 그 둘이어야 하며, `unknown` 과도 섞이면 안 된다.
 - `review` 를 떠나는 길은 공식 제출의 접수(`→ planned`) 하나이고, 보류는
@@ -199,16 +200,13 @@ def main():
         if need not in canonical:
             bad(f"정식 값에 `{need}` 가 없다 (현재 {canonical})")
 
-    # 2) blocked 는 정식 값이 아니고 레거시 상수로만 있다
+    # 2) blocked 는 정식 값이 아니고, 어디서도 접지 않는다(퇴역)
     if LEGACY in canonical:
-        bad(f"`{LEGACY}` 가 정식 배열에 들어 있다 — 레거시 읽기 호환이어야 한다")
-    if go_legacy != LEGACY:
-        bad(f"{GO} 에 레거시 상수 `taskStatusBlocked` 가 없다")
-    if "LEGACY_BLOCKED" not in kt_private:
-        bad(f"{KT} 의 `LEGACY_BLOCKED` 가 비공개 상수가 아니다")
-    if not re.search(rf'candidate == taskStatusBlocked\s*\{{?\s*\n?\s*return TaskStatusReview', go) \
-       and "taskStatusBlocked" not in go:
-        bad(f"{GO} 가 레거시 `{LEGACY}` 를 review 로 접지 않는다")
+        bad(f"`{LEGACY}` 가 정식 배열에 들어 있다 — 퇴역한 값이다")
+    if go_legacy is not None or "taskStatusBlocked" in go:
+        bad(f"{GO} 가 퇴역한 `{LEGACY}` 를 다시 다룬다(`taskStatusBlocked`) — 접지 않는다")
+    if "LEGACY_BLOCKED" in kt_consts or "LEGACY_BLOCKED" in kt:
+        bad(f"{KT} 가 퇴역한 `{LEGACY}` 를 다시 다룬다(`LEGACY_BLOCKED`) — 접지 않는다")
 
     # 3) cancelled 는 completed 와 다른 종료이고 unknown 과도 다르다
     if kt_finished != ["completed", "cancelled"]:

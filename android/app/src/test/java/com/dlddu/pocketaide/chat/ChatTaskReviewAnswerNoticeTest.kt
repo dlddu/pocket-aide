@@ -81,15 +81,13 @@ class ChatTaskReviewAnswerNoticeTest {
         assertTrue(hint.contains("대화로는 보내지 않아요"))
     }
 
-    // 사람을 기다리는 상태는 하나(검토)로 모였고, 옛 이름으로 적힌 기록도 읽을 때
-    // 접혀 그 하나로 들어온다 — 둘만 답변 칸을 받고, 나머지는 받지 않는다.
+    // 사람을 기다리는 상태는 하나(검토)뿐이다 — 그것만 답변 칸을 받고, 옛 이름
+    // (`blocked`)을 포함한 나머지는 받지 않는다.
     @Test
     fun onlyATaskInReviewTakesAReviewAnswer() {
-        for (status in listOf(ChatTaskStatus.REVIEW, "blocked")) {
-            assertTrue(status, chatTaskTakesReviewAnswer(status))
-        }
+        assertTrue(chatTaskTakesReviewAnswer(ChatTaskStatus.REVIEW))
         for (status in listOf(
-            ChatTaskStatus.RUNNING, ChatTaskStatus.PLANNED,
+            "blocked", ChatTaskStatus.RUNNING, ChatTaskStatus.PLANNED,
             ChatTaskStatus.COMPLETED, ChatTaskStatus.CANCELLED, ChatTaskStatus.UNKNOWN,
         )) {
             assertFalse(status, chatTaskTakesReviewAnswer(status))
