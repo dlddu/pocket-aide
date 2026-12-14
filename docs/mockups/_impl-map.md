@@ -1,6 +1,6 @@
 ---
 type: mockup-impl-map
-last_updated: 2026-12-12
+last_updated: 2026-12-14
 ---
 
 # 구현 ↔ 목업 매핑

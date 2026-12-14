@@ -1,6 +1,6 @@
 ---
 type: mockup-copy-map
-last_updated: 2026-12-12
+last_updated: 2026-12-14
 ---
 
 # 카피 ↔ 구현 대응표
@@ -153,8 +153,8 @@ last_updated: 2026-12-12
 | `android/app/src/main/java/com/dlddu/pocketaide/approvals/ApprovalsScreen.kt` | `$count` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/approvals/ApprovalsScreen.kt` | `${item.requesterName} · $created` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/approvals/ApprovalsScreen.kt` | `폐기된 키로 생성됨 — 자동 처리되지 않음` | 일치 | `screen-approval` 에 같은 텍스트 |
-| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `app-` | 비표시 | 작업 요청 초안의 아이덴티티 키 접두사(`newTaskRequestKey()`) — 원장 요청의 idempotency key 로만 쓰이고 화면에 글자로 그려지지 않는다 |
-| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `-` | 비표시 | UUID 의 하이픈 제거용 문자열(`replace` 인수) — 위 키를 만들 때만 쓰이고 화면에 글자로 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `app-` | 비표시 | 작업 요청 초안의 아이덴티티 키 접두사(`newTaskReviewAnswerKey()`) — 원장(ledger) 요청의 idempotency key 로만 쓰이고 화면에 글자로 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `-` | 비표시 | UUID 의 하이픈 제거용 문자열(`replace` 인수) — 키 접두사(`app-`·`stop-`)를 만들 때만 쓰이고 화면에 글자로 그려지지 않는다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `AI 채팅` | 일치 | `screen-chat-text` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `새 대화` | 목업 대기 | 제목이 아직 없는 첫 대화(목업은 제목이 정해진 「목요일 오후」만 그린다) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `${state.messages.size}개의 메시지` | 일치 | `screen-chat-text` 에 같은 텍스트 |
