@@ -54,7 +54,6 @@ func TestDiagnosticsAgeOut(t *testing.T) {
 		t.Fatal("both events are fresh at first")
 	}
 
-	// Past the window for the first one only.
 	now = base.Add(chat.DiagnosticsRetention + time.Second)
 	left := d.Events(1)
 	if len(left) != 1 || left[0].Kind != "pointer_up" {
