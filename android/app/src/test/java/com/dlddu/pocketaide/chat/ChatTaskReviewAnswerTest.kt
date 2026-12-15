@@ -466,6 +466,41 @@ class ChatTaskReviewAnswerTest {
         assertEquals(ChatTaskStatus.COMPLETED, vm.tasks.value.tasks.single().status)
     }
 
+    // 검토를 벗어난(예정·진행) 작업은 답변을 받지 않는다(세션 플랫폼 AC-N7 보완).
+    // 앱은 같은 문장으로 말하고, 저장은 돌지 않아 초안은 남고, 작업을 다시
+    // 읽어 지금 상태를 보인다 — 끝난 작업과 같은 방식이다.
+    @Test
+    fun aTaskThatLeftReviewIsItsOwnRefusalAndReReadsTheTask() = runTest {
+        val vm = ChatViewModel(api())
+        server.enqueue(
+            MockResponse().setResponseCode(409)
+                .setBody("""{"error":"that task is no longer in review","code":"review_answer_not_in_review"}"""),
+        )
+        server.enqueue(
+            MockResponse().setBody(tasksJson(tasks = """{"id":"t-42","title":"작업","status":"running"}""")),
+        )
+        var storedRan = false
+        var staleRan = false
+
+        vm.runTaskReviewAnswer(
+            task = task(id = "t-42"),
+            requestID = "app-1",
+            request = "결과를 고쳐 줘.",
+            choiceTurnId = 0L,
+            onStored = { storedRan = true },
+            onChoiceStale = { staleRan = true },
+        )
+
+        assertFalse("저장되지 않았으므로 초안을 지우는 콜백은 돌지 않는다", storedRan)
+        assertFalse("낡은 선택지가 아니다", staleRan)
+        assertEquals(ChatTaskReviewAnswerError.NOT_IN_REVIEW, vm.taskReviewAnswer.value.error)
+        assertEquals(CHAT_TASK_NOT_IN_REVIEW_NOTE, ChatTaskReviewAnswerError.NOT_IN_REVIEW.message)
+        assertTrue(ChatTaskReviewAnswerError.NOT_IN_REVIEW.message != ChatTaskReviewAnswerError.CONFLICT.message)
+        assertEquals("/api/chat/tasks/t-42/review-answers", server.takeRequest().path)
+        assertEquals("거부 뒤에는 작업을 다시 읽는다", "/api/chat/tasks", server.takeRequest().path)
+        assertEquals(ChatTaskStatus.RUNNING, vm.tasks.value.tasks.single().status)
+    }
+
     // 화면이 저장 버튼에 매단 그 경로 그대로: 낡은 선택지로 거부되면 저장
     // 콜백은 돌지 않고(초안을 지우는 쪽이 그쪽이다) 출처만 떨어뜨리는 콜백이
     // 돌고, 작업을 **다시 읽어** 지금 유효한 선택지를 가져온다.
