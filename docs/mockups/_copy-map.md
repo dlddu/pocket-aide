@@ -1,6 +1,6 @@
 ---
 type: mockup-copy-map
-last_updated: 2026-11-09
+last_updated: 2026-12-13
 ---
 
 # 카피 ↔ 구현 대응표
@@ -42,7 +42,7 @@ last_updated: 2026-11-09
 |---|---|---|
 | A | 일치 | 211 |
 | A | 데이터 | 14 |
-| A | 비표시 | 44 |
+| A | 비표시 | 46 |
 | A | 기준 4 | 5 |
 | A | 구현 대기 | 5 |
 | A | 목업 대기 | 22 |
@@ -54,7 +54,7 @@ last_updated: 2026-11-09
 | B | 기준 4 | 4 |
 | B | 구현 대기 | 23 |
 
-## 표 A — 정방향 (구현 리터럴 → 목업) · 301행
+## 표 A — 정방향 (구현 리터럴 → 목업) · 303행
 
 | 구현 파일 | 리터럴 | 판정 | 근거 |
 |---|---|---|---|
@@ -169,6 +169,8 @@ last_updated: 2026-11-09
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `대기 중인 메시지가 있어요 — 답이 끝나면 보낼게요` | 목업 대기 | 대기 중인 메시지가 있을 때의 안내 줄 — 목업이 그리지 않는 상태 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `답을 쓰는 중이에요 — 보내면 끝난 뒤 바로 전달돼요` | 목업 대기 | 답을 기다리는 동안의 안내 줄 — 목업이 그리지 않는 상태 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `ChatGPT 계정의 Codex가 답해요` | 목업 대기 | 입력창 아래 안내 줄 — 목업의 음성 안내 자리(`_deviations.md` S11) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `stop-` | 비표시 | 그만두기 의사의 멱등 키 접두사(`newStopIntentKey()`) — 화면에 글자로 그려지지 않는다(PRD-1 AC12 「같은 의사를 두 번 전하지 않는다」) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `진행 중인 요청 그만두기` | 비표시 | 헤더 정지 버튼의 접근성 설명(`description =`) — 글자로 그려지지 않는다(헤더 원형 버튼 개수 차이는 `_deviations.md` S13) |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationDetailSheet.kt` | `닫기` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationDetailSheet.kt` | `보낸 호출자` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationDetailSheet.kt` | `caller` | 비표시 | `MetaRow`·`CallerChip` 의 태그 인자 — 테스트 식별자 접미사 |
