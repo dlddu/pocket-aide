@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit
 //
 // 저장 경로는 MockWebServer 로만 두드린다 — 실제 운영 세션으로는 아무것도
 // 가지 않는다.
-class ChatTaskRequestTest {
+class ChatTaskReviewAnswerTest {
     private val server = MockWebServer()
     private val now = 1_000_000L
 
@@ -45,6 +45,9 @@ class ChatTaskRequestTest {
         choiceTurnId: Long = 0,
     ) = ChatTask(id = id, title = title, status = status, choiceTurnId = choiceTurnId)
 
+    // 접수된 뒤 서버가 세는 개수.
+    private val plannedOneCount = """{"planned":1}"""
+
     /** One work task as the backend serialises it, for the read-side tests. */
     private fun taskJson(id: String, status: String, extra: String = "") =
         """{"id":"$id","title":"작업 $id","status":"$status"$extra}"""
@@ -52,7 +55,7 @@ class ChatTaskRequestTest {
     /** The answer to a store: the turn the request became. */
     private fun storedJson(text: String, turnId: Long = 1, replayed: Boolean = false) =
         """{"turn":{"id":$turnId,"request":"$text","requested_at":"2026-11-20T00:00:00Z",""" +
-            """"choices":[],"artifacts":[],"origin":"app_request"},"replayed":$replayed}"""
+            """"choices":[],"artifacts":[],"origin":"review_answer"},"replayed":$replayed}"""
 
     private fun chatJson(pending: String = "null") =
         """{"conversation":{"id":7,"title":"대화","created_at":1,"updated_at":2},"messages":[],"pending":$pending}"""
@@ -60,51 +63,74 @@ class ChatTaskRequestTest {
     private fun tasksJson(tasks: String = "", sessionId: String = "cx1", counts: String = "{}") =
         """{"session_id":"$sessionId","tasks":[$tasks],"counts":$counts,"truncated":false}"""
 
-    // ── 보는 방식: 칩 필터와 완료 숨김 ───────────────────────────────────────
+    // ── 보는 방식: 칩 필터와 끝난 작업 숨김 ──────────────────────────────────
 
     private val ledger = listOf(
-        task("t1", ChatTaskStatus.BLOCKED),
+        task("t1", ChatTaskStatus.PLANNED),
         task("t2", ChatTaskStatus.REVIEW),
         task("t3", ChatTaskStatus.RUNNING),
         task("t4", ChatTaskStatus.COMPLETED),
         task("t5", ChatTaskStatus.COMPLETED),
+        task("t6", ChatTaskStatus.CANCELLED),
     )
 
-    // 두 선택은 함께 걸린다 — 칩이 상태를 좁히고 완료 숨김이 그 안에서 또
+    // 두 선택은 함께 걸린다 — 칩이 상태를 좁히고 끝난 작업 숨김이 그 안에서 또
     // 덜어낸다. 어느 쪽도 다른 쪽을 대신 풀어 주지 않는다.
     @Test
     fun theChipAndTheHideCombineInsteadOfReplacingEachOther() {
         assertEquals(
-            listOf("t1", "t2", "t3", "t4", "t5"),
+            listOf("t1", "t2", "t3", "t4", "t5", "t6"),
             ChatTaskFilter().select(ledger).map { it.id },
         )
         assertEquals(
             listOf("t2"),
             ChatTaskFilter(status = ChatTaskStatus.REVIEW).select(ledger).map { it.id },
         )
+        // 숨김은 완료와 취소를 함께 덜어낸다 — 둘 다 끝난 일이다.
         assertEquals(
             listOf("t1", "t2", "t3"),
-            ChatTaskFilter(hideCompleted = true).select(ledger).map { it.id },
+            ChatTaskFilter(hideFinished = true).select(ledger).map { it.id },
         )
-        // 검토 칩 + 완료 숨김: 검토는 완료가 아니므로 숨김이 더 덜어낼 것이 없다.
+        // 검토 칩 + 숨김: 검토는 끝난 일이 아니므로 숨김이 더 덜어낼 것이 없다.
         assertEquals(
             listOf("t2"),
-            ChatTaskFilter(ChatTaskStatus.REVIEW, hideCompleted = true).select(ledger).map { it.id },
+            ChatTaskFilter(ChatTaskStatus.REVIEW, hideFinished = true).select(ledger).map { it.id },
         )
-        // 완료 칩 + 완료 숨김: 서로 어긋나는 선택이고, 결과는 빈 목록이다.
-        assertTrue(ChatTaskFilter(ChatTaskStatus.COMPLETED, hideCompleted = true).select(ledger).isEmpty())
+        // 완료 칩 + 숨김: 서로 어긋나는 선택이고, 결과는 빈 목록이다.
+        assertTrue(ChatTaskFilter(ChatTaskStatus.COMPLETED, hideFinished = true).select(ledger).isEmpty())
+        // 취소 칩 + 숨김도 같다 — 취소는 완료의 다른 이름이 아니지만 끝난 일이다.
+        assertTrue(ChatTaskFilter(ChatTaskStatus.CANCELLED, hideFinished = true).select(ledger).isEmpty())
     }
 
-    // 고른 칩을 다시 누르면 전체로 돌아간다 — 완료 숨김은 그대로 남는다.
+    // 취소는 완료와 섞이지 않는다 — 각 칩은 자기 상태의 행만 가져온다. 숨김을
+    // 걸지 않으면 취소한 일도 그대로 원장에 보인다.
+    @Test
+    fun cancelledIsItsOwnChipAndNotFoldedIntoCompleted() {
+        assertEquals(
+            listOf("t4", "t5"),
+            ChatTaskFilter(status = ChatTaskStatus.COMPLETED).select(ledger).map { it.id },
+        )
+        assertEquals(
+            listOf("t6"),
+            ChatTaskFilter(status = ChatTaskStatus.CANCELLED).select(ledger).map { it.id },
+        )
+        assertEquals("취소", ChatTaskStatus.label(ChatTaskStatus.CANCELLED))
+        assertTrue(ChatTaskStatus.isFinished(ChatTaskStatus.CANCELLED))
+        assertTrue(ChatTaskStatus.isFinished(ChatTaskStatus.COMPLETED))
+        assertFalse("취소는 사람이 손쓸 일로 올라오지 않는다", ChatTaskStatus.needsAttention(ChatTaskStatus.CANCELLED))
+        assertFalse(ChatTaskStatus.isFinished(ChatTaskStatus.RUNNING))
+    }
+
+    // 고른 칩을 다시 누르면 전체로 돌아간다 — 끝난 작업 숨김은 그대로 남는다.
     @Test
     fun tappingTheChosenChipAgainGoesBackToAllAndLeavesTheHideAlone() {
-        val chosen = ChatTaskFilter(hideCompleted = true).toggled(ChatTaskStatus.BLOCKED)
-        assertEquals(ChatTaskStatus.BLOCKED, chosen.status)
-        assertTrue(chosen.hideCompleted)
+        val chosen = ChatTaskFilter(hideFinished = true).toggled(ChatTaskStatus.PLANNED)
+        assertEquals(ChatTaskStatus.PLANNED, chosen.status)
+        assertTrue(chosen.hideFinished)
 
-        val back = chosen.toggled(ChatTaskStatus.BLOCKED)
+        val back = chosen.toggled(ChatTaskStatus.PLANNED)
         assertNull(back.status)
-        assertTrue("완료 숨김은 칩과 다른 선택이므로 함께 풀리지 않는다", back.hideCompleted)
+        assertTrue("끝난 작업 숨김은 칩과 다른 선택이므로 함께 풀리지 않는다", back.hideFinished)
 
         val other = chosen.toggled(ChatTaskStatus.REVIEW)
         assertEquals(ChatTaskStatus.REVIEW, other.status)
@@ -120,22 +146,31 @@ class ChatTaskRequestTest {
         // 원장에 없는 상태를 골랐다 — 숨김과는 무관하다.
         assertEquals(
             ChatTaskEmptiness.FILTERED,
-            ChatTaskFilter(ChatTaskStatus.PLANNED).emptiness(ledger),
+            ChatTaskFilter(ChatTaskStatus.UNKNOWN).emptiness(ledger),
         )
-        // 완료를 숨겨서 비었다. 완료 칩까지 함께 걸린 경우도 같은 이유다 —
+        // 끝난 일을 숨겨서 비었다. 완료 칩까지 함께 걸린 경우도 같은 이유다 —
         // 행은 원장에 그대로 있다.
         assertEquals(
-            ChatTaskEmptiness.COMPLETED_HIDDEN,
-            ChatTaskFilter(ChatTaskStatus.COMPLETED, hideCompleted = true).emptiness(ledger),
+            ChatTaskEmptiness.FINISHED_HIDDEN,
+            ChatTaskFilter(ChatTaskStatus.COMPLETED, hideFinished = true).emptiness(ledger),
         )
         assertEquals(
-            ChatTaskEmptiness.COMPLETED_HIDDEN,
-            ChatTaskFilter(hideCompleted = true).emptiness(ledger.filter { it.status == ChatTaskStatus.COMPLETED }),
+            ChatTaskEmptiness.FINISHED_HIDDEN,
+            ChatTaskFilter(hideFinished = true).emptiness(ledger.filter { it.status == ChatTaskStatus.COMPLETED }),
         )
-        // 없는 상태 + 완료 숨김은 숨김 탓이 아니다.
+        // 취소만 남은 원장을 숨긴 경우도 같다 — 「없다」가 아니라 「숨겼다」.
+        assertEquals(
+            ChatTaskEmptiness.FINISHED_HIDDEN,
+            ChatTaskFilter(ChatTaskStatus.CANCELLED, hideFinished = true).emptiness(ledger),
+        )
+        assertEquals(
+            ChatTaskEmptiness.FINISHED_HIDDEN,
+            ChatTaskFilter(hideFinished = true).emptiness(ledger.filter { it.status == ChatTaskStatus.CANCELLED }),
+        )
+        // 없는 상태 + 끝난 작업 숨김은 숨김 탓이 아니다.
         assertEquals(
             ChatTaskEmptiness.FILTERED,
-            ChatTaskFilter(ChatTaskStatus.PLANNED, hideCompleted = true).emptiness(ledger),
+            ChatTaskFilter(ChatTaskStatus.UNKNOWN, hideFinished = true).emptiness(ledger),
         )
     }
 
@@ -145,8 +180,8 @@ class ChatTaskRequestTest {
     // 바꾸지 않는다. 작업은 경로가 가리키므로 본문에 붙는 머리줄이 없다.
     @Test
     fun theStoredTextIsTheUsersOwnWords() {
-        assertEquals("이 작업 그냥 진행해 줘", chatTaskRequestText("  이 작업 그냥 진행해 줘  "))
-        assertEquals("", chatTaskRequestText("   "))
+        assertEquals("이 작업 그냥 진행해 줘", chatTaskReviewAnswerText("  이 작업 그냥 진행해 줘  "))
+        assertEquals("", chatTaskReviewAnswerText("   "))
     }
 
     // 요청은 그 작업의 원장 경로로 가고, 응답의 상태는 「저장됨 · 대기」다.
@@ -159,22 +194,22 @@ class ChatTaskRequestTest {
         server.takeRequest()
         server.enqueue(MockResponse().setResponseCode(201).setBody(storedJson("진행해 줘")))
 
-        assertTrue(vm.performTaskRequest(task(id = "t-42"), "app-1", "  진행해 줘  ", 7L))
+        assertTrue(vm.performTaskReviewAnswer(task(id = "t-42"), "app-1", "  진행해 줘  ", 7L))
 
         val request = server.takeRequest()
-        assertEquals("/api/chat/tasks/t-42/requests", request.path)
+        assertEquals("/api/chat/tasks/t-42/review-answers", request.path)
         val body = request.body.readUtf8()
         assertTrue("요청 번호가 본문에 있어야 한다: $body", body.contains("app-1"))
         assertTrue(body.contains("진행해 줘"))
         assertFalse("작성자는 서버가 정한다 — 앱이 보내지 않는다", body.contains("author"))
 
-        val stored = vm.taskRequest.value
+        val stored = vm.taskReviewAnswer.value
         assertEquals("t-42", stored.taskId)
         // 답은 요청 행이 아니라 그 요청이 된 turn 이다. 그 turn 이 아직 끝나지
         // 않았다는 것이 「저장됐고 기다린다」이고, 앱이 따로 상태를 추론하지
         // 않는다 — 폴링할 생애주기가 이제 없다.
         assertEquals("진행해 줘", stored.stored?.request)
-        assertEquals(ChatTaskTurn.ORIGIN_APP, stored.stored?.origin)
+        assertEquals(ChatTaskTurn.ORIGIN_REVIEW_ANSWER, stored.stored?.origin)
         assertFalse("끝나지 않은 turn 이다", stored.stored?.settled ?: true)
         assertFalse(stored.isStoring)
         assertFalse(stored.replayed)
@@ -197,9 +232,9 @@ class ChatTaskRequestTest {
         assertTrue("답이 오는 중이어야 한다", vm.state.value.isReplying)
 
         server.enqueue(MockResponse().setResponseCode(201).setBody(storedJson("진행해 줘")))
-        assertTrue(vm.performTaskRequest(task(id = "t-42"), "app-1", "진행해 줘", 0L))
-        assertEquals("/api/chat/tasks/t-42/requests", server.takeRequest().path)
-        assertNull(vm.taskRequest.value.error)
+        assertTrue(vm.performTaskReviewAnswer(task(id = "t-42"), "app-1", "진행해 줘", 0L))
+        assertEquals("/api/chat/tasks/t-42/review-answers", server.takeRequest().path)
+        assertNull(vm.taskReviewAnswer.value.error)
     }
 
     // 같은 요청 번호로 다시 보내면 서버가 이미 저장된 그 요청을 돌려준다 —
@@ -208,15 +243,15 @@ class ChatTaskRequestTest {
     fun resendingTheSameRequestKeyStoresOneRequest() = runTest {
         val vm = ChatViewModel(api())
         server.enqueue(MockResponse().setResponseCode(201).setBody(storedJson("진행해 줘")))
-        assertTrue(vm.performTaskRequest(task(id = "t-42"), "app-1", "진행해 줘", 0L))
+        assertTrue(vm.performTaskReviewAnswer(task(id = "t-42"), "app-1", "진행해 줘", 0L))
         server.takeRequest()
 
         server.enqueue(MockResponse().setResponseCode(200).setBody(storedJson("진행해 줘", replayed = true)))
-        assertTrue(vm.performTaskRequest(task(id = "t-42"), "app-1", "진행해 줘", 0L))
+        assertTrue(vm.performTaskReviewAnswer(task(id = "t-42"), "app-1", "진행해 줘", 0L))
         val second = server.takeRequest()
         assertTrue("같은 번호로 가야 한다", second.body.readUtf8().contains("app-1"))
 
-        val state = vm.taskRequest.value
+        val state = vm.taskReviewAnswer.value
         assertTrue("이미 저장된 요청임을 말해야 한다", state.replayed)
         assertNull(state.error)
     }
@@ -230,10 +265,10 @@ class ChatTaskRequestTest {
                 .setBodyDelay(300, TimeUnit.MILLISECONDS),
         )
         val first = launch(start = CoroutineStart.UNDISPATCHED) {
-            assertTrue(vm.performTaskRequest(task(id = "t-42"), "app-1", "진행해 줘", 0L))
+            assertTrue(vm.performTaskReviewAnswer(task(id = "t-42"), "app-1", "진행해 줘", 0L))
         }
-        assertTrue("첫 저장이 가는 중이어야 한다", vm.taskRequest.value.isStoring)
-        assertFalse(vm.performTaskRequest(task(id = "t-42"), "app-1", "진행해 줘", 0L))
+        assertTrue("첫 저장이 가는 중이어야 한다", vm.taskReviewAnswer.value.isStoring)
+        assertFalse(vm.performTaskReviewAnswer(task(id = "t-42"), "app-1", "진행해 줘", 0L))
         first.join()
         assertEquals("저장은 한 번만 간다", 1, server.requestCount)
     }
@@ -243,21 +278,25 @@ class ChatTaskRequestTest {
     @Test
     fun aRefusedRequestSaysWhyAndKeepsTheDraftAlive() = runTest {
         for ((status, body, want) in listOf(
-            Triple(404, """{"code":"task_not_found"}""", ChatTaskRequestError.NOT_FOUND),
-            Triple(409, """{"code":"task_request_unavailable"}""", ChatTaskRequestError.UNAVAILABLE),
-            Triple(409, """{"code":"task_request_conflict"}""", ChatTaskRequestError.CONFLICT),
-            Triple(501, """{"code":"task_request_unsupported"}""", ChatTaskRequestError.UNSUPPORTED),
-            Triple(400, """{"code":"task_request_invalid"}""", ChatTaskRequestError.INVALID),
-            Triple(502, """{"error":"platform"}""", ChatTaskRequestError.UNREACHABLE),
+            Triple(404, """{"code":"task_not_found"}""", ChatTaskReviewAnswerError.NOT_FOUND),
+            Triple(409, """{"code":"task_request_unavailable"}""", ChatTaskReviewAnswerError.UNAVAILABLE),
+            Triple(409, """{"code":"task_request_conflict"}""", ChatTaskReviewAnswerError.CONFLICT),
+            // The review answer route's own codes (2026-12-12).
+            Triple(409, """{"code":"review_answer_unavailable"}""", ChatTaskReviewAnswerError.UNAVAILABLE),
+            Triple(409, """{"code":"review_answer_not_in_review"}""", ChatTaskReviewAnswerError.NOT_IN_REVIEW),
+            Triple(409, """{"code":"review_answer_closed"}""", ChatTaskReviewAnswerError.CLOSED),
+            Triple(501, """{"code":"task_request_unsupported"}""", ChatTaskReviewAnswerError.UNSUPPORTED),
+            Triple(400, """{"code":"task_request_invalid"}""", ChatTaskReviewAnswerError.INVALID),
+            Triple(502, """{"error":"platform"}""", ChatTaskReviewAnswerError.UNREACHABLE),
         )) {
             val vm = ChatViewModel(api())
             server.enqueue(MockResponse().setResponseCode(status).setBody(body))
 
             // false 는 화면이 초안과 요청 번호를 그대로 둔다는 뜻이다.
-            assertFalse(vm.performTaskRequest(task(id = "t-42"), "app-1", "진행해 줘", 0L))
+            assertFalse(vm.performTaskReviewAnswer(task(id = "t-42"), "app-1", "진행해 줘", 0L))
             server.takeRequest()
 
-            val state = vm.taskRequest.value
+            val state = vm.taskReviewAnswer.value
             assertEquals("status $status", want, state.error)
             assertNull("실패가 저장된 것으로 보여선 안 된다", state.stored)
             assertFalse(state.isStoring)
@@ -270,27 +309,27 @@ class ChatTaskRequestTest {
     fun aFailedRequestCanBeRetriedUnderTheSameKey() = runTest {
         val vm = ChatViewModel(api())
         server.enqueue(MockResponse().setResponseCode(502).setBody("""{"error":"no"}"""))
-        assertFalse(vm.performTaskRequest(task(id = "t-42"), "app-1", "진행해 줘", 0L))
+        assertFalse(vm.performTaskReviewAnswer(task(id = "t-42"), "app-1", "진행해 줘", 0L))
         server.takeRequest()
 
         server.enqueue(MockResponse().setResponseCode(201).setBody(storedJson("진행해 줘")))
-        assertTrue(vm.performTaskRequest(task(id = "t-42"), "app-1", "진행해 줘", 0L))
+        assertTrue(vm.performTaskReviewAnswer(task(id = "t-42"), "app-1", "진행해 줘", 0L))
         assertTrue(server.takeRequest().body.readUtf8().contains("app-1"))
-        assertNull(vm.taskRequest.value.error)
-        assertFalse("끝나지 않은 turn 이다", vm.taskRequest.value.stored?.settled ?: true)
+        assertNull(vm.taskReviewAnswer.value.error)
+        assertFalse("끝나지 않은 turn 이다", vm.taskReviewAnswer.value.stored?.settled ?: true)
     }
 
     // 빈 요청과 너무 긴 요청은 서버까지 가지 않는다.
     @Test
     fun anEmptyOrOversizedRequestNeverLeavesTheApp() = runTest {
         val vm = ChatViewModel(api())
-        assertFalse(vm.performTaskRequest(task(), "app-1", "   ", 0L))
-        assertNull(vm.taskRequest.value.error)
+        assertFalse(vm.performTaskReviewAnswer(task(), "app-1", "   ", 0L))
+        assertNull(vm.taskReviewAnswer.value.error)
 
         assertFalse(
-            vm.performTaskRequest(task(id = "t-42"), "app-1", "가".repeat(ChatViewModel.CHAT_TASK_REQUEST_MAX_BYTES), 0L),
+            vm.performTaskReviewAnswer(task(id = "t-42"), "app-1", "가".repeat(ChatViewModel.CHAT_TASK_REVIEW_ANSWER_MAX_BYTES), 0L),
         )
-        assertEquals(ChatTaskRequestError.INVALID, vm.taskRequest.value.error)
+        assertEquals(ChatTaskReviewAnswerError.INVALID, vm.taskReviewAnswer.value.error)
         assertEquals(0, server.requestCount)
     }
 
@@ -302,11 +341,11 @@ class ChatTaskRequestTest {
             MockResponse().setBody(
                 tasksJson(
                     tasks = taskJson(
-                        "t1", "blocked",
+                        "t1", "review",
                         extra = ""","waiting":{"turn_id":7,"request":"이거 해 줘","question":"어디까지?"},""" +
                             """"turns_total":3""",
                     ),
-                    counts = """{"blocked":1}""",
+                    counts = """{"review":1}""",
                 ),
             ),
         )
@@ -334,14 +373,14 @@ class ChatTaskRequestTest {
     fun theOutcomeIsClearedOnceShown() = runTest {
         val vm = ChatViewModel(api())
         server.enqueue(MockResponse().setResponseCode(502).setBody("""{"error":"no"}"""))
-        vm.performTaskRequest(task(id = "t-42"), "app-1", "진행해 줘", 0L)
+        vm.performTaskReviewAnswer(task(id = "t-42"), "app-1", "진행해 줘", 0L)
         server.takeRequest()
-        assertEquals(ChatTaskRequestError.UNREACHABLE, vm.taskRequest.value.error)
+        assertEquals(ChatTaskReviewAnswerError.UNREACHABLE, vm.taskReviewAnswer.value.error)
 
-        vm.dismissTaskRequest()
+        vm.dismissTaskReviewAnswer()
 
-        assertNull(vm.taskRequest.value.error)
-        assertNull(vm.taskRequest.value.stored)
+        assertNull(vm.taskReviewAnswer.value.error)
+        assertNull(vm.taskReviewAnswer.value.stored)
     }
 
     // 고른 선택지는 **그것이 제시된 turn** 과 함께 간다 — 서버가 그 turn 이
@@ -352,7 +391,7 @@ class ChatTaskRequestTest {
     fun theChosenChoiceCarriesTheTurnItWasOfferedOn() = runTest {
         val vm = ChatViewModel(api())
         server.enqueue(MockResponse().setResponseCode(201).setBody(storedJson("진행해 줘")))
-        assertTrue(vm.performTaskRequest(task(id = "t-42"), "app-1", "진행해 줘", 7L))
+        assertTrue(vm.performTaskReviewAnswer(task(id = "t-42"), "app-1", "진행해 줘", 7L))
         val body = server.takeRequest().body.readUtf8()
         assertTrue("픽의 turn 이 본문에 있어야 한다: $body", body.contains("\"choice_turn_id\":7"))
         assertFalse("옛 짝은 더 보내지 않는다: $body", body.contains("choice_id"))
@@ -365,7 +404,7 @@ class ChatTaskRequestTest {
     fun freeTextCarriesNoTurn() = runTest {
         val vm = ChatViewModel(api())
         server.enqueue(MockResponse().setResponseCode(201).setBody(storedJson("제 말로 쓸게요")))
-        assertTrue(vm.performTaskRequest(task(id = "t-42"), "app-1", "제 말로 쓸게요", 0L))
+        assertTrue(vm.performTaskReviewAnswer(task(id = "t-42"), "app-1", "제 말로 쓸게요", 0L))
         val body = server.takeRequest().body.readUtf8()
         // 직렬화가 기본값도 싣기 때문에 칸은 있고 값이 0 이다. 0 은 플랫폼이
         // 「픽 없음」으로 읽는 값이므로, 없는 것과 같은 뜻이다 — 칸의 부재가
@@ -382,14 +421,49 @@ class ChatTaskRequestTest {
             MockResponse().setResponseCode(409)
                 .setBody("""{"error":"그 선택지는 더 이상 유효하지 않아요","code":"task_request_stale_choice"}"""),
         )
-        assertFalse(vm.performTaskRequest(task(id = "t-42"), "app-1", "CI 로그를 확인해 줘.", 7L))
-        assertEquals(ChatTaskRequestError.STALE_CHOICE, vm.taskRequest.value.error)
+        assertFalse(vm.performTaskReviewAnswer(task(id = "t-42"), "app-1", "CI 로그를 확인해 줘.", 7L))
+        assertEquals(ChatTaskReviewAnswerError.STALE_CHOICE, vm.taskReviewAnswer.value.error)
         // 저장된 것은 없다 — 저장 성공으로 오표시하지 않는다.
-        assertNull(vm.taskRequest.value.stored)
+        assertNull(vm.taskReviewAnswer.value.stored)
         // 같은 409 라도 요청 번호 충돌과는 다른 말을 한다.
         assertTrue(
-            ChatTaskRequestError.STALE_CHOICE.message != ChatTaskRequestError.CONFLICT.message,
+            ChatTaskReviewAnswerError.STALE_CHOICE.message != ChatTaskReviewAnswerError.CONFLICT.message,
         )
+    }
+
+    // 끝난(완료·취소) 작업은 요청을 받지 않는다(세션 플랫폼 AC-N7 보완). 앱은
+    // 요청 번호 충돌이라고 말하지 않고, 채팅에서 새 작업으로 맡기라고 말한다.
+    // 저장은 돌지 않아 초안은 남고, 작업을 다시 읽어 끝난 상태를 보인다.
+    @Test
+    fun aFinishedTaskIsItsOwnRefusalAndReReadsTheTask() = runTest {
+        val vm = ChatViewModel(api())
+        server.enqueue(
+            MockResponse().setResponseCode(409)
+                .setBody("""{"error":"that task is finished and takes no more requests","code":"task_request_closed"}"""),
+        )
+        server.enqueue(
+            MockResponse().setBody(tasksJson(tasks = """{"id":"t-42","title":"작업","status":"completed"}""")),
+        )
+        var storedRan = false
+        var staleRan = false
+
+        vm.runTaskReviewAnswer(
+            task = task(id = "t-42"),
+            requestID = "app-1",
+            request = "결과를 고쳐 줘.",
+            choiceTurnId = 0L,
+            onStored = { storedRan = true },
+            onChoiceStale = { staleRan = true },
+        )
+
+        assertFalse("저장되지 않았으므로 초안을 지우는 콜백은 돌지 않는다", storedRan)
+        assertFalse("낡은 선택지가 아니다", staleRan)
+        assertEquals(ChatTaskReviewAnswerError.CLOSED, vm.taskReviewAnswer.value.error)
+        assertEquals(CHAT_TASK_CLOSED_NOTE, ChatTaskReviewAnswerError.CLOSED.message)
+        assertTrue(ChatTaskReviewAnswerError.CLOSED.message != ChatTaskReviewAnswerError.CONFLICT.message)
+        assertEquals("/api/chat/tasks/t-42/review-answers", server.takeRequest().path)
+        assertEquals("거부 뒤에는 작업을 다시 읽는다", "/api/chat/tasks", server.takeRequest().path)
+        assertEquals(ChatTaskStatus.COMPLETED, vm.tasks.value.tasks.single().status)
     }
 
     // 화면이 저장 버튼에 매단 그 경로 그대로: 낡은 선택지로 거부되면 저장
@@ -405,7 +479,7 @@ class ChatTaskRequestTest {
         server.enqueue(
             MockResponse().setBody(
                 tasksJson(
-                    tasks = """{"id":"t-42","title":"작업","status":"blocked",""" +
+                    tasks = """{"id":"t-42","title":"작업","status":"review",""" +
                         """"choices":[{"label":"지금 유효한 선택","request_text":"지금 기준의 문장"}],""" +
                         """"choice_turn_id":9}""",
                 ),
@@ -414,7 +488,7 @@ class ChatTaskRequestTest {
         var storedRan = false
         var staleRan = false
 
-        vm.runTaskRequest(
+        vm.runTaskReviewAnswer(
             task = task(id = "t-42"),
             requestID = "app-1",
             request = "CI 로그를 확인해 줘.",
@@ -425,8 +499,8 @@ class ChatTaskRequestTest {
 
         assertFalse("저장되지 않았으므로 초안을 지우는 콜백은 돌지 않는다", storedRan)
         assertTrue("출처만 떨어뜨리는 콜백이 돈다", staleRan)
-        assertEquals(ChatTaskRequestError.STALE_CHOICE, vm.taskRequest.value.error)
-        assertEquals("/api/chat/tasks/t-42/requests", server.takeRequest().path)
+        assertEquals(ChatTaskReviewAnswerError.STALE_CHOICE, vm.taskReviewAnswer.value.error)
+        assertEquals("/api/chat/tasks/t-42/review-answers", server.takeRequest().path)
         assertEquals("거부 뒤에는 작업을 다시 읽는다", "/api/chat/tasks", server.takeRequest().path)
         // 다시 읽은 작업은 지금 유효한 선택지와 그것이 달린 turn 을 들고 온다.
         val reread = vm.tasks.value.tasks.single()
@@ -434,20 +508,114 @@ class ChatTaskRequestTest {
         assertEquals(9L, reread.choiceTurnId)
     }
 
-    // 저장에 성공하면 초안을 지우는 쪽만 돌고, 작업을 다시 읽지 않는다 —
-    // 성공과 거부가 같은 모습이 되지 않는다.
+    // 저장에 성공하면 초안을 지우는 쪽만 돌고, 출처만 떨어뜨리는 쪽은 돌지
+    // 않는다 — 성공과 거부가 같은 모습이 되지 않는다. 목록은 저장 뒤에 다시
+    // 읽는다(원장이 움직이므로 — 아래 접수 테스트들).
     @Test
     fun aStoredRequestRunsOnlyTheStoredCallback() = runTest {
         val vm = ChatViewModel(api())
         server.enqueue(MockResponse().setResponseCode(201).setBody(storedJson("진행해 줘")))
+        server.enqueue(MockResponse().setBody(tasksJson(tasks = taskJson("t-42", "planned"))))
         var storedRan = false
         var staleRan = false
 
-        vm.runTaskRequest(task(id = "t-42"), "app-1", "진행해 줘", 2L, { storedRan = true }, { staleRan = true })
+        vm.runTaskReviewAnswer(task(id = "t-42"), "app-1", "진행해 줘", 2L, { storedRan = true }, { staleRan = true })
 
         assertTrue(storedRan)
         assertFalse(staleRan)
-        assertEquals(1, server.requestCount)
+        assertEquals("저장 하나와 그 뒤의 재조회 하나", 2, server.requestCount)
+        assertEquals("/api/chat/tasks/t-42/review-answers", server.takeRequest().path)
+        assertEquals("/api/chat/tasks", server.takeRequest().path)
+    }
+
+    // ── 접수: 검토를 기다리던 작업이 「예정」으로 보인다 ──────────────────────
+
+    // 사용자가 검토 상태의 작업에 요청을 보내면, 플랫폼이 그것을 저장한 같은
+    // 커밋에서 그 작업을 「예정」으로 접수한다. 앱이 하는 일은 **다시 읽는
+    // 것**이다 — 상태를 스스로 고치지 않으므로 화면에 뜨는 값은 언제나 서버가
+    // 답한 값이다.
+    @Test
+    fun aRequestSentFromReviewShowsThePlannedStatusTheServerAnswers() = runTest {
+        val vm = ChatViewModel(api())
+        // 먼저 패널에 검토 작업이 하나 있다.
+        server.enqueue(MockResponse().setBody(tasksJson(tasks = taskJson("t-42", "review"))))
+        vm.loadTasks()
+        assertEquals(ChatTaskStatus.REVIEW, vm.tasks.value.tasks.single().status)
+        assertEquals("검토", ChatTaskStatus.label(vm.tasks.value.tasks.single().status))
+
+        server.enqueue(MockResponse().setResponseCode(201).setBody(storedJson("이 선택지로 해 주세요")))
+        server.enqueue(
+            MockResponse().setBody(
+                tasksJson(tasks = taskJson("t-42", "planned"), counts = """{"planned":1}"""),
+            ),
+        )
+        vm.runTaskReviewAnswer(task(id = "t-42"), "app-1", "이 선택지로 해 주세요", 0L, {})
+
+        val received = vm.tasks.value.tasks.single()
+        assertEquals(ChatTaskStatus.PLANNED, received.status)
+        assertEquals("예정", ChatTaskStatus.label(received.status))
+        // 개수는 그리는 상태를 0 으로도 키로 남긴다(「이 상태가 없음」과 「그런
+        // 상태가 없음」을 가르는 자리다). 접수된 뒤 검토는 0 이 되어 칩이 사라지고
+        // 「예정」만 선다 — 접수 전의 「검토 1」이 남아 있지 않다.
+        assertEquals(1, vm.tasks.value.counts[ChatTaskStatus.PLANNED])
+        assertEquals(0, vm.tasks.value.counts[ChatTaskStatus.REVIEW])
+        assertEquals(ChatTaskStatus.order.toSet(), vm.tasks.value.counts.keys)
+        // 「예정」은 접수 대기이고 착수가 아니다 — 손댈 것으로 올려 세우지 않는다.
+        assertFalse(ChatTaskStatus.needsAttention(received.status))
+    }
+
+    // 앱은 상태를 스스로 옮기지 않는다. 저장은 성공했지만 서버가 여전히
+    // 「검토」를 답하면 화면도 「검토」다 — 플랫폼이 접수하지 않은 전이를 앱이
+    // 지어내지 않는다.
+    @Test
+    fun theAppDoesNotMoveTheStatusItself() = runTest {
+        val vm = ChatViewModel(api())
+        server.enqueue(MockResponse().setResponseCode(201).setBody(storedJson("한마디 남길게요")))
+        server.enqueue(MockResponse().setBody(tasksJson(tasks = taskJson("t-42", "review"))))
+
+        vm.runTaskReviewAnswer(task(id = "t-42"), "app-1", "한마디 남길게요", 0L, {})
+
+        assertEquals(ChatTaskStatus.REVIEW, vm.tasks.value.tasks.single().status)
+        assertNull(vm.tasks.value.error)
+        // 저장 자체는 성공으로 남는다 — 상태가 안 움직인 것과는 별개다.
+        assertEquals("한마디 남길게요", vm.taskReviewAnswer.value.stored?.request)
+    }
+
+    // 늦은 응답이 앞선 상태를 덮지 않는다. 저장하는 사이에 모니터가 그 작업을
+    // 인수해 「진행」·「완료」가 되었으면, 저장 뒤의 재조회는 그 값을 그대로
+    // 보인다 — 「예정」으로 되돌리지 않는다.
+    @Test
+    fun aStoreDoesNotPullAnAlreadyTakenTaskBackToPlanned() = runTest {
+        for ((status, label) in listOf("running" to "진행", "completed" to "완료")) {
+            val vm = ChatViewModel(api())
+            server.enqueue(MockResponse().setResponseCode(201).setBody(storedJson("이어서 해 주세요")))
+            server.enqueue(MockResponse().setBody(tasksJson(tasks = taskJson("t-42", status))))
+
+            vm.runTaskReviewAnswer(task(id = "t-42"), "app-1", "이어서 해 주세요", 0L, {})
+
+            val shown = vm.tasks.value.tasks.single()
+            assertEquals(status, shown.status)
+            assertEquals(label, ChatTaskStatus.label(shown.status))
+        }
+    }
+
+    // 저장 뒤의 재조회가 실패해도 저장은 저장이다 — 앱이 상태를 지어내지
+    // 않으므로 목록은 읽을 수 없다고 말하고, 요청이 저장됐다는 사실은 남는다.
+    @Test
+    fun aFailedReReadDoesNotInventAStatusNorUnsayTheStore() = runTest {
+        val vm = ChatViewModel(api())
+        server.enqueue(MockResponse().setResponseCode(201).setBody(storedJson("이어서 해 주세요")))
+        server.enqueue(MockResponse().setResponseCode(502).setBody("""{"error":"no"}"""))
+        var storedRan = false
+
+        vm.runTaskReviewAnswer(task(id = "t-42"), "app-1", "이어서 해 주세요", 0L, { storedRan = true })
+
+        assertTrue("저장은 성공했다", storedRan)
+        assertEquals("이어서 해 주세요", vm.taskReviewAnswer.value.stored?.request)
+        assertNull("저장이 실패로 뒤집히지 않는다", vm.taskReviewAnswer.value.error)
+        // 읽을 수 없는 목록을 「예정」이 된 목록으로 꾸미지 않는다.
+        assertTrue(vm.tasks.value.tasks.isEmpty())
+        assertEquals(ChatTaskError.UNREACHABLE, vm.tasks.value.error)
     }
 
     // 선택지로 채운 초안을 사람이 **고치면** 그것은 더 이상 세션의 문장이
@@ -470,10 +638,10 @@ class ChatTaskRequestTest {
         server.enqueue(
             MockResponse().setBody(
                 tasksJson(
-                    tasks = """{"id":"t1","title":"작업","status":"blocked",""" +
+                    tasks = """{"id":"t1","title":"작업","status":"review",""" +
                         """"choices":[{"label":"CI 로그 확인","request_text":"CI 로그를 확인해 줘."}],""" +
                         """"choice_turn_id":4}""",
-                    counts = """{"blocked":1}""",
+                    counts = """{"review":1}""",
                 ),
             ),
         )

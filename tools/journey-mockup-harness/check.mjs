@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // 규칙 번호(`fail` 의 첫 인자)와 각 검사의 한계는 이 디렉터리 README.md 의 표가 정본이다 — 검사를 바꾸면 표도 같이 바꾼다.
 
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -14,6 +15,7 @@ const JOURNEY_DOCS = path.join(DOCS, 'user-journeys');
 const PAGES = path.join(DOCS, 'journeys');
 const INDEX_MD = path.join(DOCS, 'mockups', '_index.md');
 const HUB = path.join(DOCS, 'index.html');
+const PRODUCT = path.join(DOCS, 'product');
 
 const failures = [];
 const fail = (rule, where, msg) => failures.push(`[${rule}] ${where}: ${msg}`);
@@ -368,6 +370,28 @@ function checkIndexes(pages) {
   for (const id of linked) if (!pages.has(id)) fail('7', 'docs/index.html', `없는 페이지 journeys/${id}/ 로 링크한다`);
 }
 
+function checkHubPrds() {
+  const hub = fs.existsSync(HUB) ? fs.readFileSync(HUB, 'utf8') : '';
+  const files = fs.existsSync(PRODUCT) ? fs.readdirSync(PRODUCT).filter((n) => /^prd-.+\.md$/.test(n)).sort() : [];
+  const rowList = [...hub.matchAll(/<tr data-prd="([^"]*)">([\s\S]*?)<\/tr>/g)];
+  const rows = new Map(rowList.map((m) => [m[1], m[2]]));
+  checks++;
+  if (rows.size !== rowList.length) fail('7', 'docs/index.html', 'PRD 목록에 같은 문서의 행이 둘 이상 있다');
+  const hrefs = new Set([...hub.matchAll(/href="reader\.html\?doc=product\/(prd-[^"]*\.md)"/g)].map((m) => m[1]));
+  for (const f of files) {
+    checks++;
+    const row = rows.get(f);
+    if (row === undefined) fail('7', 'docs/index.html', `배포된 product/${f} 가 PRD 목록에 없다`);
+    else if (!row.includes(`href="reader.html?doc=product/${f}"`)) fail('7', 'docs/index.html', `${f} 행이 reader.html?doc=product/${f} 로 링크하지 않는다`);
+    else if (!row.includes(`<code>${f}</code>`)) fail('7', 'docs/index.html', `${f} 행의 파일명 표기가 data-prd 와 다르다`);
+  }
+  for (const f of new Set([...rows.keys(), ...hrefs])) {
+    checks++;
+    if (!files.includes(f)) fail('7', 'docs/index.html', `없는 문서 product/${f} 를 PRD 목록에 둔다`);
+  }
+  return files.length;
+}
+
 const journeys = readJourneys();
 const exceptions = readExceptions();
 const pageDirs = fs.existsSync(PAGES)
@@ -400,7 +424,27 @@ for (const dir of pageDirs) {
   if (info) pages.set(dir, info);
 }
 checkIndexes(pages);
+const prdCount = checkHubPrds();
 
-console.log(`journey-mockup-harness: 여정 ${journeys.size} · 판정 대상 ${judged.length} · 예외 ${exceptions.ids.size} · 페이지 ${pageDirs.length} · 검사 ${checks} · 위반 ${failures.length}`);
+// 문서가 제품 계약을 집행하는지 보는 검사가 하나 더 붙는다: 작업 상태도가
+// 가르치는 전이. 도표는 사람이 계약을 배우는 자리이므로, 설명이 맞아도 간선이
+// 틀리면 틀린 것을 가르친다. 판정은 전용 게이트가 하고 여기서는 그것을 돌린다 —
+// 이 잡은 경로 필터가 없어 모든 PR 에서 돌므로, 문서만 고친 변경도 걸린다.
+checks++;
+{
+  // 게이트는 이 하네스와 함께 있는 것을 쓰고, 읽는 트리는 ROOT 다 — 문서와
+  // 서버·앱 소스를 같은 ref 에서 함께 읽어 도메인이 어긋나면 빨개진다.
+  // --root 로 다른 트리를 가리키면 같은 판정을 그 트리의 커밋된 파일에 적용한다.
+  const gate = spawnSync('python3', [
+    path.join(here, '..', '..', 'scripts', 'doc-contract', 'check_task_state_contract.py'),
+    ROOT,
+  ], { encoding: 'utf8' });
+  if (gate.status !== 0) {
+    const detail = (gate.stdout || '').trim().split('\n').filter((l) => l.startsWith('  - ') || l.startsWith('FAIL'));
+    fail('8', 'docs/product/test-ai-chat.md', `작업 상태 도메인이 문서·서버·앱에서 어긋난다 — ${detail.join(' / ') || gate.stderr.trim()}`);
+  }
+}
+
+console.log(`journey-mockup-harness: 여정 ${journeys.size} · 판정 대상 ${judged.length} · 예외 ${exceptions.ids.size} · 페이지 ${pageDirs.length} · PRD ${prdCount} · 검사 ${checks} · 위반 ${failures.length}`);
 for (const f of failures) console.log('  ✗ ' + f);
 process.exit(failures.length ? 1 : 0);

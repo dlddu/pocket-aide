@@ -3,14 +3,16 @@ import PocketAideAPI
 import SwiftUI
 
 // docs/mockups/screen-chat-text.html — header, bubbles, composer. The header's
-// action refreshes plugin skills (one conversation, no "new chat"), and the
-// composer's round button sends (voice mode is not built yet).
+// two actions sync the conversation on demand and refresh plugin skills (one
+// conversation, no "new chat"), and the composer's round button sends (voice
+// mode is not built yet).
 struct ChatTab: View {
     @EnvironmentObject private var auth: AppAuthCoordinator
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var viewModel = ChatViewModel(api: nil)
     @State private var draft = ""
     @State private var followsLatest = true
+    @State private var showsListEnd = false
 
     private let area: DesignTokens.Area = .aiChat
     private static let bottomAnchor = "chat.messages.bottom"
@@ -30,7 +32,10 @@ struct ChatTab: View {
                 title: (viewModel.conversation?.title).flatMap { $0.isEmpty ? nil : $0 } ?? "새 대화",
                 subtitle: "\(viewModel.messages.count)개의 메시지"
             ) {
-                refreshButton
+                HStack(spacing: DesignTokens.Spacing.sm) {
+                    syncButton
+                    refreshButton
+                }
             }
             Rectangle().fill(DesignTokens.Color.rule(area)).frame(height: 1)
             if let notice = viewModel.notice {
@@ -51,15 +56,44 @@ struct ChatTab: View {
         }
     }
 
+    private var syncButton: some View {
+        headerIconButton(
+            systemImage: "arrow.triangle.2.circlepath",
+            isLoading: viewModel.isSyncing,
+            enabled: viewModel.canSync,
+            accessibilityLabel: "대화 동기화",
+            accessibilityIdentifier: "chat.sync.button"
+        ) {
+            Task { await viewModel.sync() }
+        }
+    }
+
     private var refreshButton: some View {
-        Button {
+        headerIconButton(
+            systemImage: "arrow.clockwise",
+            isLoading: viewModel.isRefreshing,
+            enabled: viewModel.canRefresh,
+            accessibilityLabel: "스킬 새로고침",
+            accessibilityIdentifier: "chat.refresh.button"
+        ) {
             Task { await viewModel.refreshPlugins() }
-        } label: {
+        }
+    }
+
+    private func headerIconButton(
+        systemImage: String,
+        isLoading: Bool,
+        enabled: Bool,
+        accessibilityLabel: String,
+        accessibilityIdentifier: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
             Group {
-                if viewModel.isRefreshing {
+                if isLoading {
                     ProgressView().tint(DesignTokens.Color.ink(area))
                 } else {
-                    Image(systemName: "arrow.clockwise")
+                    Image(systemName: systemImage)
                         .font(.system(size: 14, weight: .semibold))
                 }
             }
@@ -68,10 +102,10 @@ struct ChatTab: View {
             .foregroundStyle(DesignTokens.Color.ink(area))
         }
         .buttonStyle(.plain)
-        .disabled(!viewModel.canRefresh)
-        .opacity(viewModel.canRefresh ? 1 : 0.4)
-        .accessibilityLabel("스킬 새로고침")
-        .accessibilityIdentifier("chat.refresh.button")
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.4)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityIdentifier(accessibilityIdentifier)
     }
 
     private func banner(_ text: String, color: Color, identifier: String) -> some View {
@@ -107,6 +141,9 @@ struct ChatTab: View {
                         if let pending = viewModel.pending {
                             aiBubble(pending.content, pending: true)
                         }
+                        if let queued = viewModel.queued {
+                            queuedBubble(queued.content)
+                        }
                         Color.clear.frame(height: 1).id(Self.bottomAnchor)
                     }
                     .padding(.horizontal, DesignTokens.Spacing.xl)
@@ -123,11 +160,51 @@ struct ChatTab: View {
                         followsLatest = false
                     }
                 }
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    Self.isAtEnd(
+                        visibleMaxY: geometry.visibleRect.maxY,
+                        contentHeight: geometry.contentSize.height
+                    )
+                } action: { _, atEnd in
+                    showsListEnd = !atEnd
+                }
                 .onChange(of: viewModel.messages.count) { _, _ in follow(proxy) }
                 .onChange(of: viewModel.pending) { _, _ in follow(proxy) }
+                // A message held for after the reply is the newest thing on
+                // screen, so following the end (AC9) covers it too.
+                .onChange(of: viewModel.queued) { _, _ in follow(proxy) }
                 .onAppear { follow(proxy) }
+                .overlay(alignment: .bottomTrailing) {
+                    if showsListEnd {
+                        listEndButton(proxy).padding(DesignTokens.Spacing.lg)
+                    }
+                }
             }
         }
+    }
+
+    /// The way back to the newest message, over the list's bottom corner.
+    /// Filled with the card colour rather than left transparent like the
+    /// header's buttons: it sits on top of message bubbles, and an outline
+    /// alone would read as part of whichever bubble is behind it
+    /// (design-system components.md §3, `IconCircleButton.floating`). Taking it
+    /// hands following back to the list, so a reply that is still arriving is
+    /// followed again from here on.
+    private func listEndButton(_ proxy: ScrollViewProxy) -> some View {
+        Button {
+            followsLatest = true
+            proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+        } label: {
+            Image(systemName: "arrow.down")
+                .font(.system(size: 14, weight: .semibold))
+                .frame(width: Self.headerButtonSize, height: Self.headerButtonSize)
+                .background(Circle().fill(DesignTokens.Color.card(area)))
+                .overlay(Circle().stroke(DesignTokens.Color.rule(area), lineWidth: 1))
+                .foregroundStyle(DesignTokens.Color.ink(area))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("맨 아래로")
+        .accessibilityIdentifier("chat.listend.button")
     }
 
     /// Keeps the end of a streaming reply in view — instantly, because a reply
@@ -178,6 +255,51 @@ struct ChatTab: View {
             .padding(.trailing, Self.bubbleInset)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("chat.message.mine")
+    }
+
+    /// A message held for after the reply in progress (PRD-1 AC1, 2026-11-09
+    /// 개정) — dimmer than a sent bubble, with a cancel button while it waits.
+    private func queuedBubble(_ text: String) -> some View {
+        VStack(alignment: .trailing, spacing: DesignTokens.Spacing.xs) {
+            Text(text)
+                .font(DesignTokens.Typography.font(size: DesignTokens.Typography.bodyLg))
+                .foregroundStyle(DesignTokens.Color.card(area))
+                .textSelection(.enabled)
+                .padding(.horizontal, DesignTokens.Spacing.lg)
+                .padding(.vertical, 10)
+                .background(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: DesignTokens.Radius.bubble,
+                        bottomLeadingRadius: DesignTokens.Radius.bubble,
+                        bottomTrailingRadius: Self.tail,
+                        topTrailingRadius: DesignTokens.Radius.bubble,
+                        style: .continuous
+                    )
+                    .fill(DesignTokens.Color.ink(area).opacity(Self.mutedOpacity))
+                )
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: DesignTokens.Spacing.xs) {
+                Text("대기 중")
+                    .font(DesignTokens.Typography.font(size: DesignTokens.Typography.captionSm))
+                    .foregroundStyle(DesignTokens.Color.ink(area).opacity(Self.mutedOpacity))
+                Button {
+                    Task { await viewModel.cancelQueued() }
+                } label: {
+                    Text("취소")
+                        .font(DesignTokens.Typography.font(size: DesignTokens.Typography.captionSm))
+                        .foregroundStyle(DesignTokens.Color.ink(area).opacity(0.75))
+                        .padding(.horizontal, DesignTokens.Spacing.md)
+                        .padding(.vertical, DesignTokens.Spacing.xs)
+                        .background(Capsule().fill(DesignTokens.Color.card(area)))
+                        .overlay(Capsule().stroke(DesignTokens.Color.rule(area), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("chat.queued.cancel")
+            }
+        }
+        .padding(.leading, Self.bubbleInset)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .accessibilityIdentifier("chat.message.queued")
     }
 
     private func aiBubble(_ text: String, pending: Bool) -> some View {
@@ -243,6 +365,16 @@ struct ChatTab: View {
         .accessibilityIdentifier(pending ? "chat.message.pending" : "chat.message.ai")
     }
 
+    private var composerHint: String {
+        if viewModel.queued != nil {
+            return "대기 중인 메시지가 있어요 — 답이 끝나면 보낼게요"
+        }
+        if viewModel.isReplying {
+            return "답을 쓰는 중이에요 — 보내면 끝난 뒤 바로 전달돼요"
+        }
+        return "ChatGPT 계정의 Codex가 답해요"
+    }
+
     private var composer: some View {
         let canSend = viewModel.canSend && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return VStack(spacing: DesignTokens.Spacing.xs) {
@@ -286,7 +418,7 @@ struct ChatTab: View {
                 .accessibilityLabel("보내기")
                 .accessibilityIdentifier("chat.composer.send")
             }
-            Text(viewModel.isReplying ? "답을 쓰는 중이에요 — 끝나면 이어서 보낼 수 있어요" : "ChatGPT 계정의 Codex가 답해요")
+            Text(composerHint)
                 .font(DesignTokens.Typography.font(size: DesignTokens.Typography.caption2xs))
                 .foregroundStyle(DesignTokens.Color.ink(area).opacity(Self.mutedOpacity))
                 .accessibilityIdentifier("chat.composer.hint")

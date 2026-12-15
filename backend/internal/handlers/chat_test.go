@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -30,7 +31,67 @@ type chatPlatform struct {
 	// workStatus forces the read-only work task route's status; work is the
 	// page it answers otherwise.
 	workStatus int
-	work       string
+	// workError is the body of that forced status, when a test needs the
+	// platform's own sentence rather than a placeholder.
+	workError string
+	work      string
+	// workQueries is every query string the work routes were asked with, so a
+	// test can show what the app's page request became on the way out.
+	workQueries []string
+	// running is the platform's own receipt book as the targeted mid-turn path
+	// reads it (session-platform AC-N11·AC-J9): which receipts this run reports
+	// as the turn that is up. It is set by a test rather than derived from the
+	// transcript above, because this fake finishes every turn as it is written —
+	// the book and the transcript are two surfaces of the same platform here,
+	// and the routes under test read only the book.
+	running map[string]bool
+	// steerStatus, when set, is answered for every targeted steer instead of
+	// resolving the receipt.
+	steerStatus int
+	// steeredTickets is every receipt a steer named, so a test can show the one
+	// the route sent and that a refusal sent nothing.
+	steeredTickets []string
+	// monitor is the work monitor view this session answers with, in the
+	// platform's own wire shape. Empty means the route is not there, which the
+	// engine reads as "cannot be asked" rather than "no monitor".
+	monitor string
+}
+
+// seq of a receipt this fake issued, or 0 when it issued no such receipt.
+func (p *chatPlatform) ticketSeq(ticket string) int {
+	var run string
+	var seq int
+	if n, err := fmt.Sscanf(ticket, "%1s-%d", &run, &seq); n != 2 || err != nil {
+		return 0
+	}
+	return seq
+}
+
+// turnOf is the run's answer about one receipt, in the platform's own words.
+func (p *chatPlatform) turnOf(ticket string) map[string]any {
+	out := map[string]any{"ticket": ticket, "epoch": "r", "seq": p.ticketSeq(ticket)}
+	if p.running[ticket] {
+		out["state"] = "running"
+		return out
+	}
+	if p.ticketSeq(ticket) == 0 {
+		out["state"] = "absent"
+		return out
+	}
+	out["state"], out["endStatus"] = "done", "ok"
+	return out
+}
+
+func (p *chatPlatform) setRunning(ticket string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.running[ticket] = true
+}
+
+func (p *chatPlatform) steered() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.steeredTickets...)
 }
 
 func (p *chatPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -52,21 +113,68 @@ func (p *chatPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.transcript[id] = ""
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]string{"id": id, "workloadType": body["workloadType"].(string)})
+	case r.Method == http.MethodGet && strings.Count(path, "/") == 2 && strings.HasPrefix(path, "/sessions/"):
+		if _, ok := p.transcript[strings.Split(path, "/")[2]]; !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"state":"active"}`))
 	case strings.HasSuffix(path, "/write"):
 		id := strings.Split(path, "/")[2]
 		seq := strings.Count(p.transcript[id], "input seq=") + 1
 		p.transcript[id] += fmt.Sprintf("\x1esession-platform input seq=%d\n%s\n\x1esession-platform output seq=%d\nre: %s\n\x1esession-platform end seq=%d status=ok\n",
 			seq, body["payload"], seq, body["payload"], seq)
-		_, _ = w.Write([]byte(`{}`))
+		// The receipt that names *this* request, which the app's later intent
+		// is resolved against.
+		_ = json.NewEncoder(w).Encode(map[string]any{"ticket": fmt.Sprintf("r-%d", seq), "accepted_seq": seq})
 	case strings.HasSuffix(path, "/read"):
 		id := strings.Split(path, "/")[2]
 		t := p.transcript[id]
 		offset := int(body["offset"].(float64))
-		_ = json.NewEncoder(w).Encode(map[string]any{"payload": t[min(offset, len(t)):], "nextOffset": len(t)})
+		page := map[string]any{"payload": t[min(offset, len(t)):], "nextOffset": len(t)}
+		if ticket, named := body["ticket"].(string); named && ticket != "" {
+			page["turn"] = p.turnOf(ticket)
+		}
+		_ = json.NewEncoder(w).Encode(page)
+	case strings.HasSuffix(path, "/steer"):
+		if p.steerStatus != 0 {
+			w.WriteHeader(p.steerStatus)
+			_, _ = w.Write([]byte(`{"status":"rejected","reason":"forced"}`))
+			return
+		}
+		ticket, _ := body["ticket"].(string)
+		if ticket == "" {
+			// The untargeted path an ordinary send uses; these tests never
+			// assert on it, and it must stay refusable without affecting them.
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"status":"rejected","reason":"no turn"}`))
+			return
+		}
+		answer := map[string]any{"ticket": ticket, "target": p.turnOf(ticket)}
+		if !p.running[ticket] {
+			answer["status"], answer["reason"] = "rejected", "the receipt is not the running turn"
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(answer)
+			return
+		}
+		p.steeredTickets = append(p.steeredTickets, ticket)
+		answer["status"] = "applied"
+		_ = json.NewEncoder(w).Encode(answer)
+	case strings.HasSuffix(path, "/work/monitor"):
+		if p.monitor == "" {
+			w.WriteHeader(http.StatusNotImplemented)
+			return
+		}
+		_, _ = w.Write([]byte(p.monitor))
 	case strings.Contains(path, "/work/tasks"):
+		p.workQueries = append(p.workQueries, r.URL.RawQuery)
 		if p.workStatus != 0 {
 			w.WriteHeader(p.workStatus)
-			_, _ = w.Write([]byte(`{"code":"x","error":"no"}`))
+			refusal := `{"code":"x","error":"no"}`
+			if p.workError != "" {
+				refusal = p.workError
+			}
+			_, _ = w.Write([]byte(refusal))
 			return
 		}
 		_, _ = w.Write([]byte(p.work))
@@ -91,7 +199,10 @@ func newChatRouter(t *testing.T) (http.Handler, *chatPlatform, *chat.Engine) {
 	if _, err := conn.Exec(`INSERT INTO users (id, oidc_sub) VALUES (1, 'u1'), (2, 'u2')`); err != nil {
 		t.Fatalf("seed users: %v", err)
 	}
-	platform := &chatPlatform{transcript: map[string]string{}, work: `{"tasks":[],"next_cursor":""}`}
+	platform := &chatPlatform{
+		transcript: map[string]string{}, work: `{"tasks":[],"next_cursor":""}`,
+		running: map[string]bool{},
+	}
 	srv := httptest.NewServer(platform)
 	t.Cleanup(srv.Close)
 	store := chat.New(conn)
@@ -100,8 +211,13 @@ func newChatRouter(t *testing.T) (http.Handler, *chatPlatform, *chat.Engine) {
 	r := chi.NewRouter()
 	r.Get("/api/chat", handlers.GetChat(store, engine, chat.NewPresence()))
 	r.Get("/api/chat/tasks", handlers.GetChatTasks(engine))
+	r.Get("/api/chat/tasks/{taskID}/turns", handlers.GetChatTaskTurns(engine))
+	r.Post("/api/chat/tasks/{taskID}/review-answers", handlers.PostChatTaskReviewAnswer(engine))
 	r.Post("/api/chat/messages", handlers.SendChatMessage(engine))
+	r.Delete("/api/chat/queue", handlers.CancelQueuedChatMessage(engine))
 	r.Post("/api/chat/refresh-plugins", handlers.RefreshChatPlugins(engine))
+	r.Get("/api/chat/requests", handlers.GetChatRequests(engine))
+	r.Post("/api/chat/requests/{messageID}/stop", handlers.PostChatStopRequest(engine))
 	return r, platform, engine
 }
 
@@ -131,6 +247,10 @@ type chatView struct {
 	Pending *struct {
 		Content string `json:"content"`
 	} `json:"pending"`
+	Queued *struct {
+		ID      string `json:"id"`
+		Content string `json:"content"`
+	} `json:"queued"`
 }
 
 func getChat(t *testing.T, router http.Handler, userID int64) chatView {
@@ -164,6 +284,110 @@ func TestChat_SendThenPoll(t *testing.T) {
 	}
 	if other := getChat(t, router, 2); len(other.Messages) != 0 {
 		t.Fatalf("user 2 sees %+v", other.Messages)
+	}
+}
+
+// PRD-1 AC1 (2026-11-27 개정): ?after returns only the newer messages, a
+// repeat with the last ETag is an empty 304, and a change in the conversation
+// changes the tag.
+func TestChat_IncrementalReadAndETag(t *testing.T) {
+	router, _, engine := newChatRouter(t)
+	chatDo(t, router, http.MethodPost, "/api/chat/messages", map[string]string{"content": "하나"}, 1)
+	engine.Wait()
+
+	full := chatDo(t, router, http.MethodGet, "/api/chat", nil, 1)
+	var all struct {
+		Messages []struct {
+			ID int64 `json:"id"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(full.Body.Bytes(), &all); err != nil || len(all.Messages) != 2 {
+		t.Fatalf("full read = %s (%v)", full.Body, err)
+	}
+	last := all.Messages[1].ID
+	afterLast := "/api/chat?after=" + strconv.FormatInt(last, 10)
+
+	rec := chatDo(t, router, http.MethodGet, afterLast, nil, 1)
+	var v chatView
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil || rec.Code != http.StatusOK || len(v.Messages) != 0 || v.Conversation.ID == 0 {
+		t.Fatalf("after last = %d %s", rec.Code, rec.Body)
+	}
+	etag := rec.Header().Get("ETag")
+	if etag == "" || rec.Header().Get("Cache-Control") != "private, no-cache" {
+		t.Fatalf("headers = %v", rec.Header())
+	}
+
+	req := authedRequest(http.MethodGet, afterLast, nil, 1)
+	req.Header.Set("If-None-Match", etag)
+	notModified := httptest.NewRecorder()
+	router.ServeHTTP(notModified, req)
+	if notModified.Code != http.StatusNotModified || notModified.Body.Len() != 0 || notModified.Header().Get("ETag") != etag {
+		t.Fatalf("conditional repeat = %d %q %v", notModified.Code, notModified.Body, notModified.Header())
+	}
+
+	chatDo(t, router, http.MethodPost, "/api/chat/messages", map[string]string{"content": "둘"}, 1)
+	engine.Wait()
+	req = authedRequest(http.MethodGet, afterLast, nil, 1)
+	req.Header.Set("If-None-Match", etag)
+	changed := httptest.NewRecorder()
+	router.ServeHTTP(changed, req)
+	if err := json.Unmarshal(changed.Body.Bytes(), &v); err != nil || changed.Code != http.StatusOK || changed.Header().Get("ETag") == etag {
+		t.Fatalf("after change = %d %s", changed.Code, changed.Body)
+	}
+	if len(v.Messages) != 2 || v.Messages[0].Content != "둘" || v.Messages[1].Content != "re: 둘" {
+		t.Fatalf("only the newer messages = %+v", v.Messages)
+	}
+}
+
+// PRD-1 AC1 (2026-12-03 개정): a re-read shows the turns the session ran on
+// its own — a scheduled loop's report — and not only replies to sends. Until
+// then they stayed out of the history until the user next sent something,
+// and a poll answered 304 over them.
+func TestChat_ReReadShowsTheSessionsOwnTurns(t *testing.T) {
+	router, platform, engine := newChatRouter(t)
+	chatDo(t, router, http.MethodPost, "/api/chat/messages", map[string]string{"content": "하나"}, 1)
+	engine.Wait()
+	engine.WithCatchUpEvery(0)
+	v := getChat(t, router, 1)
+	if len(v.Messages) != 2 {
+		t.Fatalf("chat after the reply = %+v", v)
+	}
+
+	platform.mu.Lock()
+	platform.transcript["cx1"] += "\x1esession-platform input seq=9\nloop tick\n\x1esession-platform output seq=9\n22:59 보고\n\x1esession-platform end seq=9 status=ok\n"
+	platform.mu.Unlock()
+	v = getChat(t, router, 1)
+	engine.Wait()
+	if len(v.Messages) != 3 || v.Messages[2].Role != "assistant" || v.Messages[2].Content != "22:59 보고" {
+		t.Fatalf("re-read after the session's own turn = %+v", v.Messages)
+	}
+	if again := getChat(t, router, 1); len(again.Messages) != 3 {
+		t.Fatalf("a second re-read stored the turn again: %+v", again.Messages)
+	}
+}
+
+func TestChat_AfterMustBeAMessageID(t *testing.T) {
+	router, _, _ := newChatRouter(t)
+	for _, q := range []string{"abc", "-1", "1.5"} {
+		if rec := chatDo(t, router, http.MethodGet, "/api/chat?after="+q, nil, 1); rec.Code != http.StatusBadRequest {
+			t.Fatalf("after=%s = %d", q, rec.Code)
+		}
+	}
+}
+
+// PRD-1 AC1 (2026-11-09 개정): cancelling with nothing queued is a 404, and
+// GET /api/chat reports no queued message while idle. The id says which
+// message the cancel means, so a cancel without one is a 400.
+func TestChat_CancelQueuedWithNothingQueued(t *testing.T) {
+	router, _, _ := newChatRouter(t)
+	if v := getChat(t, router, 1); v.Queued != nil {
+		t.Fatalf("fresh chat queued = %+v, want nil", v.Queued)
+	}
+	if rec := chatDo(t, router, http.MethodDelete, "/api/chat/queue?id=whatever", nil, 1); rec.Code != http.StatusNotFound {
+		t.Fatalf("cancel with nothing queued = %d %s", rec.Code, rec.Body)
+	}
+	if rec := chatDo(t, router, http.MethodDelete, "/api/chat/queue", nil, 1); rec.Code != http.StatusBadRequest {
+		t.Fatalf("cancel without an id = %d %s", rec.Code, rec.Body)
 	}
 }
 
