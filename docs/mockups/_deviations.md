@@ -1,6 +1,6 @@
 ---
 type: mockup-deviations
-last_updated: 2026-11-27
+last_updated: 2026-12-16
 ---
 
 # 허용목록 (문서화된 목업 이탈)
