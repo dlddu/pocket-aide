@@ -30,6 +30,7 @@
 | Q-18 | `update notification_history \| eq(id, user_id) \| - \| -` | PK(notification_history) | `backend/internal/notificationhistory/store.go::Store::Acknowledge` |
 | Q-19 | `insert notification_history \| - \| - \| -` | — | `backend/internal/notificationhistory/store.go::Store::InsertBatchTx` |
 | Q-20 | `select notification_history \| eq(id, user_id) \| - \| -` | PK(notification_history) | `backend/internal/notificationhistory/store.go::Store::Get` |
+| Q-106 | `select notification_history \| eq(pr_number, repo_full_name, user_id) \| - \| order(id desc)` | idx_notif_history_user_acked | `backend/internal/notificationhistory/store.go::Store::PRTitle` |
 | Q-21 | `select user_notification_settings \| eq(user_id) \| - \| -` | PK(user_notification_settings) | `backend/internal/notificationsettings/store.go::Store::Get` |
 | Q-22 | `upsert user_notification_settings \| eq(user_id) \| - \| -` | — | `backend/internal/notificationsettings/store.go::Store::Update` |
 | Q-23 | `select routines \| eq(user_id) \| - \| order(id asc)` | idx_routines_user_id | `backend/internal/routines/store.go::load` |
@@ -95,7 +96,9 @@
 | Q-95 | `select chat_messages \| eq(id) \| - \| -` | PK(chat_messages) | `backend/internal/chat/store.go::Store::appendMessage` |
 | Q-96 | `select chat_messages \| eq(session_id) \| - \| order(id asc)` | idx_chat_messages_session | `backend/internal/chat/store.go::Store::Messages` |
 | Q-105 | `select chat_messages \| eq(session_id) \| range(id) \| order(id asc)` | idx_chat_messages_session | `backend/internal/chat/store.go::Store::MessagesAfter` |
-| Q-97 | `update chat_sessions \| eq(id, user_id) \| - \| -` | PK(chat_sessions) | `backend/internal/chat/store.go::Store::SetPlatform`, `backend/internal/chat/store.go::Store::SetQueued`, `backend/internal/chat/store.go::Store::TakeQueued` |
+| Q-107 | `select chat_messages \| eq(id, session_id) \| - \| -` | PK(chat_messages) | `backend/internal/chat/store.go::Store::Request` |
+| Q-108 | `select chat_messages \| eq(role, session_id) \| - \| order(id desc)` | idx_chat_messages_session | `backend/internal/chat/store.go::Store::RequestsWithReceipt` |
+| Q-97 | `update chat_sessions \| eq(id, user_id) \| - \| -` | PK(chat_sessions) | `backend/internal/chat/store.go::Store::SetQueued`, `backend/internal/chat/store.go::Store::TakeQueued`, `backend/internal/chat/store.go::Store::setPlatform` |
 | Q-98 | `insert commit_status_requests \| - \| - \| -` | — | `backend/internal/commitstatus/store.go::Store::Create` |
 | Q-99 | `select approval_caller_keys,commit_status_requests \| eq(approval_caller_keys.id=commit_status_requests.caller_key_id, commit_status_requests.id, commit_status_requests.user_id) \| - \| -` | approval_caller_keys: PK(approval_caller_keys); commit_status_requests: PK(commit_status_requests) | `backend/internal/commitstatus/store.go::Store::Get` |
 | Q-100 | `select approval_caller_keys,commit_status_requests \| eq(approval_caller_keys.id=commit_status_requests.caller_key_id, commit_status_requests.status, commit_status_requests.user_id) \| - \| order(commit_status_requests.created_at desc, commit_status_requests.id desc)` | approval_caller_keys: PK(approval_caller_keys); commit_status_requests: idx_commit_status_requests_user_status_created | `backend/internal/commitstatus/store.go::Store::ListPending` |

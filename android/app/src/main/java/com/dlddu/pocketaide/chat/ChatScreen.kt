@@ -26,18 +26,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,7 +52,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -62,6 +72,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -72,6 +83,7 @@ import com.dlddu.pocketaide.api.ApiClient
 import com.dlddu.pocketaide.designsystem.Area
 import com.dlddu.pocketaide.designsystem.DesignTokens
 import com.dlddu.pocketaide.designsystem.components.AreaLabel
+import com.dlddu.pocketaide.designsystem.components.Sheet
 import com.dlddu.pocketaide.designsystem.components.PlainTextField
 
 // docs/mockups/screen-chat-text.html — header, bubbles, composer. The header's
@@ -106,8 +118,9 @@ fun ChatScreen(api: ApiClient) {
     val viewModel: ChatViewModel = viewModel(key = "chat") { ChatViewModel(api) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
-    val taskRequest by viewModel.taskRequest.collectAsStateWithLifecycle()
+    val taskReviewAnswer by viewModel.taskReviewAnswer.collectAsStateWithLifecycle()
     val taskTurns by viewModel.taskTurns.collectAsStateWithLifecycle()
+    val taskMaterials by viewModel.taskMaterials.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     // The draft and the panel's open/closed choice survive a fold, a rotation
     // and a trip through the back stack, so neither is lost by the layout
@@ -118,15 +131,21 @@ fun ChatScreen(api: ApiClient) {
     // way for the same reason: a fold or a rotation must not silently widen a
     // narrowed list or close a task the user was working on.
     var filterStatus by rememberSaveable { mutableStateOf<String?>(null) }
-    var hideCompleted by rememberSaveable { mutableStateOf(false) }
+    var hideFinished by rememberSaveable { mutableStateOf(false) }
     var openTaskId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Whether the open task's exchanges are open. It is not saved across a
+    // fold or a rotation on purpose: reopening them is one tap, and restoring
+    // them open would read a long exchange that nobody asked for again. Closed
+    // is also what stepping into a task and switching tasks give, which is set
+    // beside the draft below.
+    var turnsOpen by remember { mutableStateOf(false) }
     // The request being written is its own draft, separate from the chat
     // composer's — storing one never touches the other. The key beside it is
     // this draft's identity on the ledger: the backend stores one row per key,
     // so a retry after an answer the app never saw cannot leave two requests,
     // and a new key is drawn only once a request has actually been stored.
     var requestDraft by rememberSaveable { mutableStateOf("") }
-    var requestKey by rememberSaveable { mutableStateOf(newTaskRequestKey()) }
+    var requestKey by rememberSaveable { mutableStateOf(newTaskReviewAnswerKey()) }
     // The turn the draft's sentence was offered on, so the stored request can
     // name it — that turn still being the task's latest is what the platform
     // checks a pick against. The provenance holds only while the draft is
@@ -141,6 +160,30 @@ fun ChatScreen(api: ApiClient) {
     // collapsing the panel and stepping into a task and back.
     val messageList = rememberLazyListState()
     val taskList = rememberLazyListState()
+    // The monitor panel's own reading position and its open/closed choice, held
+    // here for the same reason the task panel's are: opening one turn's log on
+    // top of the panel, or folding the device under it, must not scroll it back
+    // to the start or close it.
+    val monitorList = rememberLazyListState()
+    val monitor by viewModel.monitor.collectAsStateWithLifecycle()
+    val monitorLog by viewModel.monitorLog.collectAsStateWithLifecycle()
+    var monitorOpen by rememberSaveable { mutableStateOf(false) }
+
+    // Which request the stop sheet has named and the words for it. Held here
+    // beside the composer's draft and the task request's, because the three are
+    // three different sentences and writing one must never touch another.
+    //
+    // The key beside them is this intent's identity: the same id with the same
+    // words is answered from the first delivery, so a retry after an answer the
+    // app never saw cannot tell the turn twice. It is drawn when the sheet
+    // opens, when a different request is named, and after a delivery — never
+    // when the send button is tapped, which is what makes a retry of those same
+    // words one intent rather than two.
+    val requests by viewModel.requests.collectAsStateWithLifecycle()
+    val stop by viewModel.stop.collectAsStateWithLifecycle()
+    var stopPickedKey by rememberSaveable { mutableStateOf("") }
+    var stopDraft by rememberSaveable { mutableStateOf("") }
+    var stopKey by rememberSaveable { mutableStateOf(newStopIntentKey()) }
 
     LaunchedEffect(viewModel, lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { viewModel.pollWhileVisible() }
@@ -155,14 +198,30 @@ fun ChatScreen(api: ApiClient) {
         if (openTaskId != null && openTask == null && tasks.hasLoaded) {
             openTaskId = null
             requestDraft = ""
-            requestKey = newTaskRequestKey()
+            requestKey = newTaskReviewAnswerKey()
             requestChoiceTurnId = 0L
             requestChoiceText = ""
-            viewModel.dismissTaskRequest()
+            turnsOpen = false
+            viewModel.dismissTaskReviewAnswer()
             viewModel.clearTaskTurns()
+        viewModel.clearTaskMaterials()
+            viewModel.clearTaskMaterials()
         }
     }
 
+    // Diagnostics for the reported fault: a tap or a long press on a long AI
+    // bubble does nothing while the same gesture on a short one works. The
+    // recorder and the wrapped URI handler are provided here so the screen's
+    // own functions keep their signatures, and both are no-ops as far as the
+    // gesture is concerned — they watch and write down, never consume.
+    val diagnosticsScope = rememberCoroutineScope()
+    val diagnostics = remember(viewModel) { ApiChatDiagnostics(api, diagnosticsScope) }
+    DisposableEffect(diagnostics) { onDispose { diagnostics.flush() } }
+
+    CompositionLocalProvider(
+        LocalChatDiagnostics provides diagnostics,
+        LocalUriHandler provides RecordingUriHandler(LocalUriHandler.current, diagnostics),
+    ) {
     ChatPanes(
         state = state,
         tasks = tasks,
@@ -174,6 +233,7 @@ fun ChatScreen(api: ApiClient) {
         onDismissNotice = viewModel::dismissNotice,
         onCancelQueued = viewModel::cancelQueued,
         listState = messageList,
+        memory = viewModel.scrollMemory,
         panelOpen = panelOpen,
         onTogglePanel = { panelOpen = !panelOpen },
         pollTasks = {
@@ -182,10 +242,76 @@ fun ChatScreen(api: ApiClient) {
             }
         },
         taskListState = taskList,
-        filter = ChatTaskFilter(filterStatus, hideCompleted),
+        monitor = monitor,
+        monitorLog = monitorLog,
+        monitorOpen = monitorOpen,
+        onToggleMonitor = { monitorOpen = !monitorOpen },
+        monitorListState = monitorList,
+        // The summary line is on screen whenever the chat tab is, and the read
+        // behind it is passive on the platform's side — it restores nothing and
+        // asks the monitor for nothing. The log read is not polled at all: it
+        // reaches the monitor's own conversation, which can wake the session.
+        pollMonitor = {
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                viewModel.pollMonitorWhileVisible()
+            }
+        },
+        onRetryMonitor = viewModel::retryMonitor,
+        onOpenMonitorLog = viewModel::openMonitorLog,
+        onCloseMonitorLog = viewModel::closeMonitorLog,
+        onRetryMonitorLog = viewModel::retryMonitorLog,
+        requests = requests,
+        stop = stop,
+        stopPickedKey = stopPickedKey,
+        // Naming a different request drops the words written for the one
+        // before it: a sentence about one request is not an instruction about
+        // another, and carrying it over would be exactly the mix-up this path
+        // exists to prevent. The key goes with them.
+        onPickRequest = { picked ->
+            if (picked != stopPickedKey) {
+                stopPickedKey = picked
+                stopDraft = ""
+                stopKey = newStopIntentKey()
+            }
+        },
+        stopDraft = stopDraft,
+        onStopDraftChange = { stopDraft = it },
+        // The words are cleared only once the running turn was handed them, and
+        // the next intent gets a new key then. A refusal leaves them exactly as
+        // written — the request they were for had moved on, and the person may
+        // want to aim the same sentence at one that is actually running.
+        onSendStop = {
+            viewModel.stopRequest(
+                key = stopPickedKey,
+                intentId = stopKey,
+                text = stopDraft,
+                onDelivered = {
+                    stopDraft = ""
+                    stopKey = newStopIntentKey()
+                    stopPickedKey = ""
+                },
+            )
+        },
+        onOpenRequests = {
+            stopPickedKey = ""
+            stopDraft = ""
+            stopKey = newStopIntentKey()
+            viewModel.openRequests()
+        },
+        onRetryRequests = viewModel::retryRequests,
+        onCloseRequests = {
+            stopPickedKey = ""
+            stopDraft = ""
+            viewModel.closeRequests()
+        },
+        // The saved status is read through the fold, because what a phone has
+        // saved was written by whichever build last ran here: a status this one
+        // no longer draws a chip for would narrow the list with no chip to
+        // press to widen it again.
+        filter = ChatTaskFilter(ChatTaskStatus.normaliseFilter(filterStatus), hideFinished),
         onFilterChange = {
             filterStatus = it.status
-            hideCompleted = it.hideCompleted
+            hideFinished = it.hideFinished
         },
         openTask = openTask,
         onOpenTask = { task ->
@@ -194,17 +320,28 @@ fun ChatScreen(api: ApiClient) {
             // one's words, which belonged to a different task — and with its
             // own key, so the two are never stored as one.
             requestDraft = ""
-            requestKey = newTaskRequestKey()
+            requestKey = newTaskReviewAnswerKey()
             requestChoiceTurnId = 0L
             requestChoiceText = ""
-            viewModel.dismissTaskRequest()
+            // And with its exchanges closed, so stepping into a task reads
+            // none of them — what is being asked is what the person came for.
+            // Switching from another task closes them for the same reason, and
+            // drops the page that was read for that other task.
+            turnsOpen = false
+            viewModel.dismissTaskReviewAnswer()
+            viewModel.clearTaskTurns()
+        viewModel.clearTaskMaterials()
+            viewModel.clearTaskMaterials()
         },
         onCloseTask = {
             openTaskId = null
-            viewModel.dismissTaskRequest()
+            turnsOpen = false
+            viewModel.dismissTaskReviewAnswer()
             viewModel.clearTaskTurns()
+        viewModel.clearTaskMaterials()
+            viewModel.clearTaskMaterials()
         },
-        taskRequest = taskRequest,
+        taskReviewAnswer = taskReviewAnswer,
         requestDraft = requestDraft,
         onRequestDraftChange = {
             requestDraft = it
@@ -226,21 +363,33 @@ fun ChatScreen(api: ApiClient) {
             requestChoiceText = choice.requestText
         },
         turns = taskTurns,
-        onLoadTurns = { openTask?.let { viewModel.loadTaskTurns(it.id) } },
+        turnsOpen = turnsOpen,
+        onToggleTurns = { turnsOpen = !turnsOpen },
+        // Reads one page of this one task's exchanges, and only when the pane
+        // is not already holding them — the view model compares the task row's
+        // own exchange signal, so reopening after nothing happened asks for
+        // nothing. Retry is the one that reads regardless.
+        onLoadTurns = { openTask?.let { viewModel.loadTaskTurns(it) } },
+        onRetryTurns = { openTask?.let { viewModel.reloadTaskTurns(it) } },
         onLoadMoreTurns = viewModel::loadMoreTaskTurns,
+        materials = taskMaterials,
+        // One read for the one open task, skipped when the pane already holds
+        // this task's answer for the same exchange signal. Retry reads anyway.
+        onLoadMaterials = { openTask?.let { viewModel.loadTaskMaterials(it) } },
+        onRetryMaterials = { openTask?.let { viewModel.reloadTaskMaterials(it) } },
         // The draft is cleared only once the backend has stored the request,
         // and the next request gets a new key then; a failure leaves both as
         // they are, so the same words retry as the same request.
         onStoreRequest = {
             openTask?.let { task ->
-                viewModel.storeTaskRequest(
+                viewModel.storeTaskReviewAnswer(
                     task = task,
                     requestID = requestKey,
                     request = requestDraft,
                     choiceTurnId = requestChoiceTurnId,
                     onStored = {
                         requestDraft = ""
-                        requestKey = newTaskRequestKey()
+                        requestKey = newTaskReviewAnswerKey()
                         requestChoiceTurnId = 0L
                         requestChoiceText = ""
                     },
@@ -255,6 +404,7 @@ fun ChatScreen(api: ApiClient) {
             }
         },
     )
+    }
 }
 
 /**
@@ -277,11 +427,44 @@ internal fun ChatPanes(
     onDismissNotice: () -> Unit,
     onCancelQueued: () -> Unit,
     listState: androidx.compose.foundation.lazy.LazyListState,
+    // Defaulted so a caller that only exercises the panes' layout gets a memory
+    // of its own, which reads as "nothing remembered" and lands at the end.
+    memory: ChatScrollMemory = remember { ChatScrollMemory() },
     panelOpen: Boolean,
     onTogglePanel: () -> Unit,
     // Runs for exactly as long as the panel is on screen.
     pollTasks: suspend () -> Unit,
     taskListState: androidx.compose.foundation.lazy.LazyListState,
+    // Where the separate monitor stands, and one of its turns. The summary line
+    // is on screen in both layouts; the panel is the bottom sheet in a narrow
+    // window and the side pane in a wide one.
+    monitor: ChatMonitorUiState = ChatMonitorUiState(),
+    monitorLog: ChatMonitorLogUiState = ChatMonitorLogUiState(),
+    monitorOpen: Boolean = false,
+    onToggleMonitor: () -> Unit = {},
+    monitorListState: androidx.compose.foundation.lazy.LazyListState =
+        androidx.compose.foundation.lazy.rememberLazyListState(),
+    // Runs for as long as the summary line is on screen, which is the whole
+    // time the chat tab is.
+    pollMonitor: suspend () -> Unit = {},
+    onRetryMonitor: () -> Unit = {},
+    onOpenMonitorLog: (String) -> Unit = {},
+    onCloseMonitorLog: () -> Unit = {},
+    onRetryMonitorLog: () -> Unit = {},
+    // The picker of in-flight requests and the one intent being conveyed
+    // (AC12). The picked request and the words are held by the caller, beside
+    // the composer's own draft, so opening and closing the sheet does not lose
+    // either and the two drafts never touch.
+    requests: ChatRequestsUiState = ChatRequestsUiState(),
+    stop: ChatStopUiState = ChatStopUiState(),
+    stopPickedKey: String = "",
+    onPickRequest: (String) -> Unit = {},
+    stopDraft: String = "",
+    onStopDraftChange: (String) -> Unit = {},
+    onSendStop: () -> Unit = {},
+    onOpenRequests: () -> Unit = {},
+    onRetryRequests: () -> Unit = {},
+    onCloseRequests: () -> Unit = {},
     filter: ChatTaskFilter,
     onFilterChange: (ChatTaskFilter) -> Unit,
     // The task whose detail the right pane is showing, or null for the list.
@@ -290,15 +473,27 @@ internal fun ChatPanes(
     openTask: ChatTask?,
     onOpenTask: (ChatTask) -> Unit,
     onCloseTask: () -> Unit,
-    taskRequest: ChatTaskRequestUiState,
+    taskReviewAnswer: ChatTaskReviewAnswerUiState,
     requestDraft: String,
     onRequestDraftChange: (String) -> Unit,
     onChoicePicked: (ChatTaskChoice) -> Unit,
     turns: ChatTaskTurnsUiState,
+    // Whether the open task's exchanges are open. Closed is where a task
+    // starts, and closed means nothing of them has been read.
+    turnsOpen: Boolean,
+    onToggleTurns: () -> Unit,
     onLoadTurns: () -> Unit,
+    onRetryTurns: () -> Unit,
     onLoadMoreTurns: () -> Unit,
+    // What there is to review on the open task, read once for that task.
+    materials: ChatTaskMaterialsUiState,
+    onLoadMaterials: () -> Unit,
+    onRetryMaterials: () -> Unit,
     onStoreRequest: () -> Unit,
 ) {
+    // Opening a recorded address is the platform's own browser handoff — the
+    // app shows pull requests, it does not render them.
+    val uriHandler = LocalUriHandler.current
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -307,7 +502,11 @@ internal fun ChatPanes(
             .testTag("chat.screen"),
     ) {
         val wide = isWideChatWindow(maxWidth)
-        val panelShown = wide && panelOpen
+        // In a wide window the monitor takes the side pane, which the task list
+        // and a task's detail share: the three are steps in one pane, never two
+        // panels stacked, so the conversation keeps its half either way.
+        val monitorInPane = wide && monitorOpen
+        val panelShown = wide && panelOpen && !monitorInPane
 
         // Polling follows what is on screen: this effect exists only while the
         // panel does, so a narrow window or a collapsed panel costs no requests
@@ -315,8 +514,13 @@ internal fun ChatPanes(
         if (panelShown) {
             LaunchedEffect(Unit) { pollTasks() }
         }
+        // The summary line is on screen in both layouts, so its read runs with
+        // the tab. It is the passive one.
+        LaunchedEffect(Unit) { pollMonitor() }
 
-        Row(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+        ChatMonitorSummaryLine(state = monitor, onOpen = onToggleMonitor)
+        Row(Modifier.fillMaxWidth().weight(1f)) {
             Conversation(
                 state = state,
                 draft = draft,
@@ -327,12 +531,33 @@ internal fun ChatPanes(
                 onDismissNotice = onDismissNotice,
                 onCancelQueued = onCancelQueued,
                 listState = listState,
+                memory = memory,
                 // The toggle belongs to the wide layout only; a narrow window
                 // has no second pane to open.
                 panelOpen = if (wide) panelOpen else null,
                 onTogglePanel = onTogglePanel,
+                onOpenRequests = onOpenRequests,
                 modifier = Modifier.weight(DesignTokens.Split.paneWeight),
             )
+            if (monitorInPane) {
+                Box(
+                    Modifier
+                        .fillMaxHeight()
+                        .width(DesignTokens.Split.rule)
+                        .background(DesignTokens.Colors.rule(CHAT_AREA)),
+                )
+                Box(Modifier.weight(DesignTokens.Split.paneWeight).fillMaxHeight()) {
+                    // Back belongs to the step the person took, so it returns to
+                    // the task pane rather than leaving the chat tab.
+                    BackHandler(onBack = onToggleMonitor)
+                    ChatMonitorPanel(
+                        state = monitor,
+                        listState = monitorListState,
+                        onOpenLog = onOpenMonitorLog,
+                        onRetry = onRetryMonitor,
+                    )
+                }
+            }
             if (panelShown) {
                 Box(
                     Modifier
@@ -361,10 +586,22 @@ internal fun ChatPanes(
                             draft = requestDraft,
                             onDraftChange = onRequestDraftChange,
                             onChoicePicked = onChoicePicked,
-                            request = taskRequest,
+                            request = taskReviewAnswer,
                             turns = turns,
+                            turnsOpen = turnsOpen,
+                            onToggleTurns = onToggleTurns,
                             onLoadTurns = onLoadTurns,
+                            onRetryTurns = onRetryTurns,
                             onLoadMoreTurns = onLoadMoreTurns,
+                            materials = materials,
+                            onLoadMaterials = onLoadMaterials,
+                            onRetryMaterials = onRetryMaterials,
+                            // A recorded address opens in the browser. A row
+                            // without one is not a tap at all, so nothing here
+                            // can navigate to a guessed address.
+                            onOpenArtifact = { artifact ->
+                                if (artifact.openable) uriHandler.openUri(artifact.url)
+                            },
                             // No reply gate: the request becomes the task's next
                             // turn, not part of the reply being written.
                             onStore = onStoreRequest,
@@ -374,15 +611,69 @@ internal fun ChatPanes(
                 }
             }
         }
+        }
+
+        // A narrow window has no second pane, so the monitor panel comes up from
+        // the bottom over the conversation. It is a sheet rather than a tab of
+        // its own because it is a step out of the conversation and back: closing
+        // it leaves the composer's draft and both reading positions where they
+        // were.
+        if (!wide && monitorOpen) {
+            Sheet(area = CHAT_AREA, onClose = onToggleMonitor) {
+                Box(Modifier.fillMaxWidth().height(MONITOR_SHEET_HEIGHT)) {
+                    ChatMonitorPanel(
+                        state = monitor,
+                        listState = monitorListState,
+                        onOpenLog = onOpenMonitorLog,
+                        onRetry = onRetryMonitor,
+                    )
+                }
+            }
+        }
+        // One turn's log, in both layouts: it is a step out of whichever surface
+        // asked for it, and the only read here that reaches the monitor's own
+        // conversation.
+        ChatMonitorLogSheet(
+            state = monitorLog,
+            onClose = onCloseMonitorLog,
+            onRetry = onRetryMonitorLog,
+        )
+        // Which request to wind down, in both layouts: naming one is a step out
+        // of the conversation and back, and closing it leaves the composer's
+        // draft and both reading positions where they were.
+        ChatStopSheet(
+            state = requests,
+            stop = stop,
+            pickedKey = stopPickedKey,
+            onPick = onPickRequest,
+            draft = stopDraft,
+            onDraftChange = onStopDraftChange,
+            onSend = onSendStop,
+            onRetry = onRetryRequests,
+            onClose = onCloseRequests,
+        )
     }
 }
+
+// The monitor sheet's height in a narrow window. Bounded so the conversation
+// behind it stays visible — the sheet is a glance at the monitor, not a screen
+// the person has left the chat for.
+private val MONITOR_SHEET_HEIGHT = 420.dp
 
 /**
  * A fresh key for one request draft. It is the app's idempotency key on the
  * ledger, so it has to be unique per request and stable across a retry — which
  * is why it is drawn when a draft starts, not when the store button is tapped.
  */
-private fun newTaskRequestKey(): String = "app-" + java.util.UUID.randomUUID().toString().replace("-", "")
+private fun newTaskReviewAnswerKey(): String = "app-" + java.util.UUID.randomUUID().toString().replace("-", "")
+
+/**
+ * A fresh key for one stop intent. It is the idempotency key the backend and
+ * the platform both hold the intent to, so it has to be unique per intent and
+ * stable across a retry — drawn when the sheet opens or the named request
+ * changes, never when the send button is tapped.
+ */
+private fun newStopIntentKey(): String = "stop-" + java.util.UUID.randomUUID().toString().replace("-", "")
 
 /** The conversation pane: the whole chat screen in a narrow window, the left half in a wide one. */
 @Composable
@@ -396,18 +687,27 @@ private fun Conversation(
     onDismissNotice: () -> Unit,
     onCancelQueued: () -> Unit,
     listState: androidx.compose.foundation.lazy.LazyListState,
+    memory: ChatScrollMemory,
     panelOpen: Boolean?,
     onTogglePanel: () -> Unit,
+    onOpenRequests: () -> Unit = {},
     modifier: Modifier,
 ) {
     Column(modifier.fillMaxHeight().testTag("chat.messages.pane")) {
-        Header(state, onSync = onSync, onRefresh = onRefresh, panelOpen = panelOpen, onTogglePanel = onTogglePanel)
+        Header(
+            state,
+            onSync = onSync,
+            onRefresh = onRefresh,
+            panelOpen = panelOpen,
+            onTogglePanel = onTogglePanel,
+            onOpenRequests = onOpenRequests,
+        )
         Box(Modifier.fillMaxWidth().height(RULE_WIDTH).background(DesignTokens.Colors.rule(CHAT_AREA)))
         state.notice?.let {
             Banner(it, DesignTokens.Colors.ink(CHAT_AREA), tag = "chat.notice", onDismiss = onDismissNotice)
         }
         state.error?.let { Banner(it.message, DesignTokens.StatusColors.failure(), tag = "chat.error", onDismiss = null) }
-        Messages(state, Modifier.weight(1f), listState, onCancelQueued = onCancelQueued)
+        Messages(state, Modifier.weight(1f), listState, onCancelQueued = onCancelQueued, memory = memory)
         Composer(draft = draft, onDraftChange = onDraftChange, state = state, onSend = onSend)
     }
 }
@@ -421,6 +721,7 @@ private fun Header(
     // so no toggle is drawn there at all.
     panelOpen: Boolean? = null,
     onTogglePanel: () -> Unit = {},
+    onOpenRequests: () -> Unit = {},
 ) {
     val ink = DesignTokens.Colors.ink(CHAT_AREA)
     Row(
@@ -459,6 +760,19 @@ private fun Header(
         // 동기화·스킬 새로고침 두 아이콘 버튼을 간격으로 묶는다
         // (docs/design-system/components.md ScreenHeader action 슬롯).
         Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)) {
+            // Always pressable, unlike the two beside it: what it opens is a
+            // read that answers which of this person's requests are running,
+            // and "none, the session is not awake" is one of its answers. A
+            // button disabled while a reply is in progress would be dark
+            // exactly when somebody wants to stop that reply.
+            HeaderIconButton(
+                enabled = true,
+                isLoading = false,
+                icon = Icons.Outlined.StopCircle,
+                description = "진행 중인 요청 그만두기",
+                tag = "chat.stop.button",
+                onClick = onOpenRequests,
+            )
             HeaderIconButton(
                 enabled = state.canSync,
                 isLoading = state.isSyncing,
@@ -553,12 +867,18 @@ internal fun Messages(
     // layout changing — folding, unfolding, or collapsing the task panel.
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
     onCancelQueued: () -> Unit = {},
+    // The default is a memory of its own, which reads as "nothing remembered"
+    // and lands at the end — what a caller without a conversation to return to
+    // wants. The screen passes the view model's, which outlives the tab.
+    memory: ChatScrollMemory = remember { ChatScrollMemory() },
 ) {
     // The queued bubble is one more item, so following the list end (AC9)
     // reaches it too — a message held for after the reply is the newest thing
     // on screen and must not sit below the fold.
     val count = state.messages.size + (if (state.isReplying) 1 else 0) + (if (state.queued != null) 1 else 0)
-    FollowLatestMessage(listState, count, state.pending?.content)
+    val follows = rememberFollowsListEnd(memory)
+    FollowLatestMessage(listState, count, state.pending?.content, follows)
+    KeepReadingPosition(listState, state.messages, memory, follows)
     if (state.hasLoaded && count == 0) {
         Box(modifier.fillMaxWidth().padding(DesignTokens.Spacing.xl), contentAlignment = Alignment.Center) {
             Text(
@@ -572,9 +892,19 @@ internal fun Messages(
     }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val width = maxWidth
+        // The viewport the bubbles are measured against, so a diagnostic event
+        // can say whether the bubble under the finger was taller than it.
+        CompositionLocalProvider(LocalChatViewportHeight provides maxHeight) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().testTag("chat.messages"),
+            modifier = Modifier
+                .fillMaxSize()
+                .chatDiagnosticPointer(
+                    surface = ChatDiagnosticSurface.LIST,
+                    scrolling = { listState.isScrollInProgress },
+                    streaming = { state.isReplying },
+                )
+                .testTag("chat.messages"),
             verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.md),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(
                 horizontal = DesignTokens.Spacing.xl,
@@ -599,6 +929,46 @@ internal fun Messages(
                 }
             }
         }
+        }
+        // Outside the CompositionLocalProvider on purpose: `align` is a
+        // BoxScope extension and that provider's body is not BoxScope.
+        val showsListEnd by rememberShowsListEndButton(listState)
+        if (showsListEnd) {
+            ListEndButton(
+                onClick = { follows.value = true },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(DesignTokens.Spacing.lg),
+            )
+        }
+    }
+}
+
+/**
+ * The way back to the newest message, over the list's bottom corner. Filled
+ * with the card colour rather than left transparent like the header's buttons:
+ * it sits on top of message bubbles, and an outline alone would read as part
+ * of whichever bubble happens to be behind it (design-system components.md §3,
+ * `IconCircleButton.floating`). Taking it hands following back to the list, so
+ * a reply that is still arriving is followed again from here on.
+ */
+@Composable
+private fun ListEndButton(onClick: () -> Unit, modifier: Modifier) {
+    Box(
+        modifier
+            .size(HEADER_BUTTON_SIZE)
+            .clip(CircleShape)
+            .background(DesignTokens.Colors.card(CHAT_AREA))
+            .border(RULE_WIDTH, DesignTokens.Colors.rule(CHAT_AREA), CircleShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "맨 아래로" }
+            .testTag("chat.listend.button"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            Icons.Filled.ArrowDownward,
+            contentDescription = null,
+            tint = DesignTokens.Colors.ink(CHAT_AREA),
+            modifier = Modifier.size(HEADER_ICON_SIZE),
+        )
     }
 }
 
@@ -670,6 +1040,14 @@ private fun AiBubble(text: String, pending: Boolean, modifier: Modifier) {
         bottomStart = BUBBLE_TAIL,
     )
     val clipboard = LocalClipboardManager.current
+    // The bubble's own height against the list's viewport. This is the only
+    // thing meant to differ between the gesture that works and the one that
+    // does not, so every event from this bubble carries it.
+    val diagnostics = LocalChatDiagnostics.current
+    val viewport = LocalChatViewportHeight.current
+    val density = LocalDensity.current
+    var ownHeight by remember { mutableStateOf(Dp.Unspecified) }
+    val heightBucket: () -> String? = { chatBubbleBucketOrNull(ownHeight, viewport) }
     Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm), verticalAlignment = Alignment.Bottom) {
         Avatar()
         Column(
@@ -677,24 +1055,47 @@ private fun AiBubble(text: String, pending: Boolean, modifier: Modifier) {
                 .clip(shape)
                 .background(DesignTokens.Colors.card(CHAT_AREA))
                 .border(RULE_WIDTH, rule, shape)
+                .onSizeChanged { ownHeight = with(density) { it.height.toDp() } }
+                .chatDiagnosticPointer(surface = ChatDiagnosticSurface.BUBBLE, bubbleHeight = heightBucket)
                 .padding(horizontal = DesignTokens.Spacing.lg, vertical = DesignTokens.Spacing.md)
                 .then(if (pending) Modifier.testTag("chat.message.pending") else Modifier.testTag("chat.message.ai")),
             verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
         ) {
             if (text.isNotBlank()) {
-                SelectionContainer {
-                    Text(
-                        withLinks(text.trim(), DesignTokens.Colors.accent(CHAT_AREA)),
-                        style = DesignTokens.Typography.style(DesignTokens.Typography.bodyLg),
-                        color = ink,
-                    )
+                // The selection toolbar appearing is what says the text could
+                // be selected at all; nothing about the selection itself is read.
+                CompositionLocalProvider(
+                    LocalTextToolbar provides RecordingTextToolbar(LocalTextToolbar.current, diagnostics, heightBucket),
+                ) {
+                    SelectionContainer(
+                        Modifier.chatDiagnosticPointer(
+                            surface = ChatDiagnosticSurface.TEXT,
+                            bubbleHeight = heightBucket,
+                        ),
+                    ) {
+                        Text(
+                            withLinks(text.trim(), DesignTokens.Colors.accent(CHAT_AREA)),
+                            style = DesignTokens.Typography.style(DesignTokens.Typography.bodyLg),
+                            color = ink,
+                        )
+                    }
                 }
             }
             if (pending) {
                 Typing()
             } else {
                 Box(Modifier.fillMaxWidth().height(RULE_WIDTH).background(rule))
-                Chip("복사") { clipboard.setText(AnnotatedString(text)) }
+                Chip("복사") {
+                    diagnostics.record(
+                        ChatDiagnosticEvent(
+                            at = System.currentTimeMillis(),
+                            kind = ChatDiagnosticKind.COPY_HANDLER,
+                            surface = ChatDiagnosticSurface.CHIP,
+                            bubbleHeight = heightBucket(),
+                        ),
+                    )
+                    clipboard.setText(AnnotatedString(text))
+                }
             }
         }
     }

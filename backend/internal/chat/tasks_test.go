@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -36,6 +38,7 @@ type workPlatform struct {
 // workRow is one task as the platform's page carries it: the agreed task, its
 // turn count, its latest turn and whether it came from the retired ledger.
 type workRow struct {
+	Observation        *chat.TaskObservation
 	ID                 string
 	Title              string
 	Status             string
@@ -47,12 +50,13 @@ type workRow struct {
 }
 
 type workLatest struct {
-	ID        int64
-	Request   *string
-	Question  *string
-	Choices   []chat.TaskChoice
-	StartedAt *string
-	EndedAt   *string
+	ID          int64
+	Request     *string
+	Explanation *string
+	Question    *string
+	Choices     []chat.TaskChoice
+	StartedAt   *string
+	EndedAt     *string
 }
 
 func newWorkPlatform() *workPlatform {
@@ -78,13 +82,19 @@ func (p *workPlatform) Do(_ context.Context, method, path string, _ []byte) (int
 	}
 	after := values.Get("after_id")
 
+	// The platform's page carries the whole latest turn, so the fixture does
+	// too — including the long response, which is exactly the field the panel
+	// must not start shipping to the app.
 	type outTurn struct {
-		ID        int64             `json:"id"`
-		Request   *string           `json:"request"`
-		Question  *string           `json:"question"`
-		Choices   []chat.TaskChoice `json:"choices"`
-		StartedAt *string           `json:"started_at"`
-		EndedAt   *string           `json:"ended_at"`
+		ID          int64             `json:"id"`
+		Request     *string           `json:"request"`
+		Instruction *string           `json:"instruction"`
+		Response    *string           `json:"response"`
+		Explanation *string           `json:"explanation"`
+		Question    *string           `json:"question"`
+		Choices     []chat.TaskChoice `json:"choices"`
+		StartedAt   *string           `json:"started_at"`
+		EndedAt     *string           `json:"ended_at"`
 	}
 	type outTask struct {
 		ID                 string  `json:"id"`
@@ -94,10 +104,11 @@ func (p *workPlatform) Do(_ context.Context, method, path string, _ []byte) (int
 		Status             string  `json:"status"`
 	}
 	type outRow struct {
-		Task       outTask  `json:"task"`
-		TurnsTotal int64    `json:"turns_total"`
-		LatestTurn *outTurn `json:"latest_turn,omitempty"`
-		Migrated   bool     `json:"migrated,omitempty"`
+		Observation *chat.TaskObservation `json:"monitor_observation,omitempty"`
+		Task        outTask               `json:"task"`
+		TurnsTotal  int64                 `json:"turns_total"`
+		LatestTurn  *outTurn              `json:"latest_turn,omitempty"`
+		Migrated    bool                  `json:"migrated,omitempty"`
 	}
 	page := struct {
 		Tasks      []outRow `json:"tasks"`
@@ -114,6 +125,7 @@ func (p *workPlatform) Do(_ context.Context, method, path string, _ []byte) (int
 			break
 		}
 		out := outRow{
+			Observation: row.Observation,
 			Task: outTask{
 				ID: row.ID, Title: row.Title, Status: row.Status,
 				Description: row.Description, CompletionCriteria: row.CompletionCriteria,
@@ -122,7 +134,10 @@ func (p *workPlatform) Do(_ context.Context, method, path string, _ []byte) (int
 		}
 		if row.Latest != nil {
 			out.LatestTurn = &outTurn{
-				ID: row.Latest.ID, Request: row.Latest.Request, Question: row.Latest.Question,
+				ID: row.Latest.ID, Request: row.Latest.Request,
+				Instruction: str("세션에 전달한 지시 " + row.ID),
+				Response:    str(strings.Repeat("세션이 스스로 쓴 아주 긴 원문 답 ", 200)),
+				Explanation: row.Latest.Explanation, Question: row.Latest.Question,
 				Choices: row.Latest.Choices, StartedAt: row.Latest.StartedAt, EndedAt: row.Latest.EndedAt,
 			}
 		}
@@ -171,6 +186,12 @@ func bindSession(t *testing.T, store *chat.Store, userID int64, sessionID string
 
 func str(s string) *string { return &s }
 
+// legacyBlockedStatus is what a work record written before "blocked" and
+// "review" became one judgment status holds. The platform retired the word
+// (dlddu/session-platform#385) and this route no longer reads it as anything
+// but a status it does not know, so the tests spell the wire value out.
+const legacyBlockedStatus = "blocked"
+
 func row(id, status string) workRow {
 	return workRow{ID: id, Title: "작업 " + id, Status: status}
 }
@@ -198,11 +219,13 @@ func TestTasks_CarryTheAgreedModelAndWalkEveryPage(t *testing.T) {
 	for i := 0; i < 150; i++ {
 		rows = append(rows, row(fmt.Sprintf("t%03d", i), chat.TaskStatusRunning))
 	}
+	rows[0].Observation = &chat.TaskObservation{TurnID: 42, Owner: "worker", Evidence: "CI 접수 확인", Next: "CI 종료 뒤 결과 확인", ObservedAt: "2026-12-01T00:00:00Z"}
 	rows[0].Description = str("무엇을 why")
 	rows[0].CompletionCriteria = str("머지되면 끝")
 	rows[0].TurnsTotal = 3
 	rows[0].Migrated = true
-	rows[1].Status = chat.TaskStatusBlocked
+	// A task waiting on the person.
+	rows[1].Status = chat.TaskStatusReview
 	platform.rows["sess-1"] = rows
 
 	list, err := engine.Tasks(context.Background(), 1)
@@ -211,6 +234,9 @@ func TestTasks_CarryTheAgreedModelAndWalkEveryPage(t *testing.T) {
 	}
 	if len(list.Tasks) != 150 || list.Truncated {
 		t.Fatalf("tasks = %d truncated=%v, want the whole walk", len(list.Tasks), list.Truncated)
+	}
+	if list.Tasks[0].Observation == nil || *list.Tasks[0].Observation != *rows[0].Observation || list.Tasks[1].Observation != nil {
+		t.Fatal("monitor evidence lost or crossed tasks")
 	}
 	if platform.pages < 2 {
 		t.Fatalf("pages = %d, want more than one page walked", platform.pages)
@@ -224,13 +250,14 @@ func TestTasks_CarryTheAgreedModelAndWalkEveryPage(t *testing.T) {
 	if first.TurnsTotal != 3 || !first.Migrated {
 		t.Fatalf("task = %+v, want the turn count and the carried-over flag", first)
 	}
-	if list.Counts[chat.TaskStatusBlocked] != 1 || list.Counts[chat.TaskStatusRunning] != 149 {
+	if list.Counts[chat.TaskStatusReview] != 1 || list.Counts[chat.TaskStatusRunning] != 149 {
 		t.Fatalf("counts = %v", list.Counts)
 	}
 	// Every status is a key even at zero, so the panel's filter chips do not
 	// have to decide between "no such status" and "none of these".
 	for _, s := range []string{chat.TaskStatusPlanned, chat.TaskStatusReview,
-		chat.TaskStatusCompleted, chat.TaskStatusUnknown} {
+		chat.TaskStatusCompleted, chat.TaskStatusCancelled,
+		chat.TaskStatusUnknown, chat.TaskStatusRunning} {
 		if _, ok := list.Counts[s]; !ok {
 			t.Fatalf("counts = %v, want %s present at zero", list.Counts, s)
 		}
@@ -271,7 +298,7 @@ func TestTasks_DeduplicatesByTaskID(t *testing.T) {
 func TestTasks_WaitingComesFromTheLatestTurn(t *testing.T) {
 	store, engine, platform := workEngine(t)
 	bindSession(t, store, 1, "sess-1")
-	waiting := row("t-waiting", chat.TaskStatusBlocked)
+	waiting := row("t-waiting", chat.TaskStatusReview)
 	waiting.Latest = &workLatest{ID: 7, Request: str("이거 해 줘"), Question: str("어디까지 할까요?")}
 	running := row("t-running", chat.TaskStatusRunning)
 	running.Latest = &workLatest{ID: 8, Request: str("저것도"), StartedAt: str("2026-11-20T00:00:00Z")}
@@ -342,6 +369,123 @@ func TestTasks_OfferedChoicesCarryTheirTurn(t *testing.T) {
 	// choices would let a screen send a pick nothing offered.
 	if bareTask := taskByID(t, list, "t-bare"); len(bareTask.Choices) != 0 || bareTask.ChoiceTurnID != 0 {
 		t.Fatalf("a turn with no choices = %+v", bareTask)
+	}
+}
+
+// The words shown above a set of choices are the words of the turn that
+// offered them, projected from the page the panel already reads — no second
+// call, no history page, and never another turn's.
+//
+// A choice means nothing on its own: a person reading "전부 반영해 줘" needs the
+// request that went, what came of it, and what is being asked. The exchanges
+// that hold all three start closed at the bottom of the pane, so the panel's
+// own poll has to carry them.
+func TestTasks_ChoiceTurnWordsComeFromTheTurnThatOfferedThem(t *testing.T) {
+	store, engine, platform := workEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	// A turn that offered sentences and said all three things, with the
+	// padding the platform's own column can carry.
+	offered := row("t-offer", chat.TaskStatusReview)
+	offered.Latest = &workLatest{
+		ID: 42, Request: str("  리뷰 반영해 줘  "),
+		Explanation: str("  필수 코멘트 3건을 반영했고 2건은 의견이 갈려요.  "),
+		Question:    str("  남은 2건은 어떻게 할까요?  "),
+		Choices:     []chat.TaskChoice{{Label: "전부", RequestText: "둘 다 반영해 줘"}},
+	}
+	// A turn that offered sentences without saying anything itself. Nothing to
+	// draw is not an empty frame.
+	mute := row("t-mute", chat.TaskStatusReview)
+	mute.Latest = &workLatest{
+		ID: 50, Request: str("   "), Explanation: str(""),
+		Choices: []chat.TaskChoice{{Label: "그대로", RequestText: "그대로 진행해 줘"}},
+	}
+	// A turn that said plenty and offered nothing. Its words have nothing on
+	// screen to sit above, so they are not sent as a choice turn.
+	quiet := row("t-quiet", chat.TaskStatusRunning)
+	quiet.Latest = &workLatest{ID: 60, Request: str("이거 해 줘"), Question: str("되나요?")}
+	platform.rows["sess-1"] = []workRow{offered, mute, quiet}
+
+	list, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := taskByID(t, list, "t-offer")
+	if got.ChoiceTurn == nil {
+		t.Fatal("the turn that offered the choices said nothing to the pane")
+	}
+	// The same turn as the choices, and its own three words.
+	if got.ChoiceTurnID != 42 {
+		t.Fatalf("choice_turn_id = %d", got.ChoiceTurnID)
+	}
+	if got.ChoiceTurn.Request != "리뷰 반영해 줘" {
+		t.Fatalf("request = %q", got.ChoiceTurn.Request)
+	}
+	if got.ChoiceTurn.Explanation != "필수 코멘트 3건을 반영했고 2건은 의견이 갈려요." {
+		t.Fatalf("explanation = %q", got.ChoiceTurn.Explanation)
+	}
+	if got.ChoiceTurn.Question != "남은 2건은 어떻게 할까요?" {
+		t.Fatalf("question = %q", got.ChoiceTurn.Question)
+	}
+	if muted := taskByID(t, list, "t-mute"); muted.ChoiceTurn != nil {
+		t.Fatalf("a turn with nothing to say sent an empty frame: %+v", muted.ChoiceTurn)
+	}
+	if q := taskByID(t, list, "t-quiet"); q.ChoiceTurn != nil {
+		t.Fatalf("words with no choices under them were sent anyway: %+v", q.ChoiceTurn)
+	}
+	// One page, which is the one the panel polls anyway. Reading these three
+	// words must not cost a turns route or a second task read.
+	for _, path := range platform.paths {
+		if strings.Contains(path, "/turns") {
+			t.Fatalf("the panel read a task's turns to show the words above its choices: %v", platform.paths)
+		}
+	}
+	// And the session's verbatim answer stays out of the answer entirely: it is
+	// the long field, it is on screen when somebody opens the exchanges, and
+	// shipping it per poll per task is what this projection exists to avoid.
+	encoded, err := json.Marshal(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "세션이 스스로 쓴 아주 긴 원문 답") {
+		t.Fatal("the task list carried the session's verbatim response")
+	}
+	if strings.Contains(string(encoded), "세션에 전달한 지시") {
+		t.Fatal("the task list carried the instruction, which nothing on the pane shows")
+	}
+}
+
+// A turn can be finished and still be the one offering sentences. Nothing is
+// then "waiting", and the words above the choices must come from that turn all
+// the same — the pane used to have only the open turn to read them from, so a
+// finished one left a person choosing with the question blank.
+func TestTasks_ChoiceTurnSurvivesAFinishedTurn(t *testing.T) {
+	store, engine, platform := workEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	done := row("t-done", chat.TaskStatusReview)
+	done.Latest = &workLatest{
+		ID: 77, Request: str("고쳐 줘"), Question: str("이대로 머지할까요?"),
+		Explanation: str("고쳤고 CI 는 초록이에요."),
+		Choices:     []chat.TaskChoice{{Label: "머지", RequestText: "머지해 줘"}},
+		StartedAt:   str("2026-11-26T00:00:00Z"), EndedAt: str("2026-11-26T00:10:00Z"),
+	}
+	platform.rows["sess-1"] = []workRow{done}
+
+	list, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := taskByID(t, list, "t-done")
+	// Nothing is waiting — the turn ended.
+	if got.Waiting != nil {
+		t.Fatalf("a finished turn is shown as waiting: %+v", got.Waiting)
+	}
+	// And the choices still carry their turn's own words.
+	if got.ChoiceTurn == nil || got.ChoiceTurn.Question != "이대로 머지할까요?" {
+		t.Fatalf("choice turn = %+v", got.ChoiceTurn)
+	}
+	if got.ChoiceTurn.Explanation != "고쳤고 CI 는 초록이에요." || got.ChoiceTurn.Request != "고쳐 줘" {
+		t.Fatalf("choice turn = %+v", got.ChoiceTurn)
 	}
 }
 
@@ -473,6 +617,46 @@ func TestTasks_UnknownStatusIsNotGuessed(t *testing.T) {
 	}
 }
 
+// Cancelled is carried through as itself. Only the explicit word converts —
+// nothing near it does, and nothing is folded into completed, because the panel
+// hides the two together and would otherwise be reporting abandoned work as
+// delivered.
+func TestTasks_CancelledIsItsOwnStatusAndOnlyTheExplicitWordConverts(t *testing.T) {
+	store, engine, platform := workEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	platform.rows["sess-1"] = []workRow{
+		row("t1", "cancelled"), row("t2", "  CANCELLED  "), row("t3", "canceled"),
+		row("t4", "cancelling"), row("t5", "completed"),
+	}
+	list, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if taskByID(t, list, "t1").Status != chat.TaskStatusCancelled {
+		t.Fatalf("an explicit cancellation was not carried: %+v", list.Tasks)
+	}
+	// Case and padding are the platform's to write however it likes.
+	if taskByID(t, list, "t2").Status != chat.TaskStatusCancelled {
+		t.Fatalf("a padded cancellation was not normalised: %+v", list.Tasks)
+	}
+	// Neither the one-l American spelling nor the in-progress word is the
+	// agreed status, and guessing either would put a task in an ending it was
+	// never written into.
+	for _, id := range []string{"t3", "t4"} {
+		if got := taskByID(t, list, id).Status; got != chat.TaskStatusUnknown {
+			t.Fatalf("%s status = %q, want unknown rather than a guessed cancellation", id, got)
+		}
+	}
+	if taskByID(t, list, "t5").Status != chat.TaskStatusCompleted {
+		t.Fatalf("completed was not left alone: %+v", list.Tasks)
+	}
+	// The two endings are counted apart, which is what lets the panel offer
+	// either one back after hiding both.
+	if list.Counts[chat.TaskStatusCancelled] != 2 || list.Counts[chat.TaskStatusCompleted] != 1 {
+		t.Fatalf("counts = %v, want cancelled and completed counted separately", list.Counts)
+	}
+}
+
 // A monitoring loop is not a task and never arrives as one: the parent's loops
 // are a record of their own on the slot (platform AC-N10). The panel therefore
 // has no kind filter, and a task whose details once said "monitor" is just a
@@ -489,5 +673,128 @@ func TestTasks_NoMonitoringRowsArriveAsTasks(t *testing.T) {
 	}
 	if len(list.Tasks) != 2 {
 		t.Fatalf("tasks = %+v, want both — the platform sends no monitoring rows here", list.Tasks)
+	}
+}
+
+// The records' retired name for a judgment is not folded any more: a record
+// still holding it is a status this route does not know, counted once under
+// unknown, and what it was waiting on still reaches the person.
+func TestTasks_TheRetiredBlockedIsUnknown(t *testing.T) {
+	store, engine, platform := workEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	old := row("t-old", legacyBlockedStatus)
+	old.CompletionCriteria = str("권한이 생기면 끝")
+	old.Latest = &workLatest{ID: 7, Request: str("권한을 줘"), Question: str("이 저장소 읽기를 열어 줄까요?")}
+	platform.rows["sess-1"] = []workRow{
+		old,
+		row("t-pad", "  BLOCKED  "),
+		row("t-new", "  REVIEW  "),
+		row("t-future", "awaiting_something"),
+		row("t-empty", ""),
+		// Work that is not anybody's decision stays where it is.
+		row("t-waiting-for-a-slot", chat.TaskStatusPlanned),
+		row("t-under-way", chat.TaskStatusRunning),
+	}
+
+	list, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{
+		"t-old": chat.TaskStatusUnknown, "t-pad": chat.TaskStatusUnknown,
+		"t-new": chat.TaskStatusReview, "t-future": chat.TaskStatusUnknown, "t-empty": chat.TaskStatusUnknown,
+		"t-waiting-for-a-slot": chat.TaskStatusPlanned, "t-under-way": chat.TaskStatusRunning,
+	} {
+		if got := taskByID(t, list, id).Status; got != want {
+			t.Fatalf("%s status = %q, want %q", id, got, want)
+		}
+	}
+	if list.Counts[chat.TaskStatusReview] != 1 || list.Counts[chat.TaskStatusUnknown] != 4 ||
+		list.Counts[chat.TaskStatusPlanned] != 1 || list.Counts[chat.TaskStatusRunning] != 1 {
+		t.Fatalf("counts = %v", list.Counts)
+	}
+	if _, ok := list.Counts[legacyBlockedStatus]; ok {
+		t.Fatalf("counts = %v, want no %q key", list.Counts, legacyBlockedStatus)
+	}
+	// What the old record was waiting on is still on it.
+	carried := taskByID(t, list, "t-old")
+	if carried.CompletionCriteria != "권한이 생기면 끝" ||
+		carried.Waiting == nil || carried.Waiting.Question != "이 저장소 읽기를 열어 줄까요?" {
+		t.Fatalf("the old record lost what it was waiting on: %+v", carried)
+	}
+}
+
+// The state diagram in the product test document and the statuses this route
+// answers are one fact, so they are compared rather than kept in step by hand.
+// A diagram node this route cannot answer would be a status the panel is told
+// to draw and never gets; a status this route answers that the diagram does not
+// declare would be a chip nobody agreed to.
+//
+// Only the node set is pinned here. Which arrows the diagram draws is the
+// product owner's to revise, and a test that froze them would fail every time
+// that document is edited for a reason this package has no part in.
+func TestTasks_TheProductStateDiagramDeclaresExactlyTheStatusesWeAnswer(t *testing.T) {
+	const doc = "../../../docs/product/test-ai-chat.md"
+	raw, err := os.ReadFile(doc)
+	if err != nil {
+		t.Fatalf("read %s: %v", doc, err)
+	}
+	body := string(raw)
+	open := strings.Index(body, "```mermaid")
+	if open < 0 {
+		t.Fatalf("%s has no mermaid block — the diagram is the contract this compares against", doc)
+	}
+	diagram := body[open:]
+	if end := strings.Index(diagram[len("```mermaid"):], "```"); end >= 0 {
+		diagram = diagram[:len("```mermaid")+end]
+	}
+
+	// state "planned 「예정」" as planned
+	declared := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^\s*state\s+"[^"]*"\s+as\s+(\w+)\s*$`).
+		FindAllStringSubmatch(diagram, -1) {
+		declared[m[1]] = true
+	}
+	// 기대 집합은 손으로 적지 않는다 — 대시보드가 실제로 쓰는 경로를 불러
+	// 그 응답의 `counts` 키를 읽는다. 작업이 하나도 없어도 도메인마다 0 이
+	// 시드되므로(`emptyTaskList`), 이 키 집합이 곧 이 라우트가 답하는 상태
+	// 전부다. 여기에 이름을 다시 적으면 명단이 둘이 되고, 둘은 갈라진다.
+	store, engine, _ := workEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	list, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatalf("tasks: %v", err)
+	}
+	answered := map[string]bool{}
+	for status := range list.Counts {
+		answered[status] = true
+	}
+	if len(answered) == 0 {
+		t.Fatal("the route answered no status counts — the comparison would pass on nothing")
+	}
+	for node := range declared {
+		if !answered[node] {
+			t.Fatalf("the diagram declares %q but this route never answers it", node)
+		}
+	}
+	for status := range answered {
+		if !declared[status] {
+			t.Fatalf("this route answers %q but the diagram declares no such state", status)
+		}
+	}
+	// The retired name is not a state of its own anywhere in the diagram.
+	if declared[legacyBlockedStatus] {
+		t.Fatalf("the diagram still declares a %q state", legacyBlockedStatus)
+	}
+	// Every arrow has to land on a declared state, or the diagram would promise
+	// a place the panel cannot show.
+	for _, m := range regexp.MustCompile(`(?m)^\s*(\w+)\s*-->\s*(\w+)\s*:`).
+		FindAllStringSubmatch(diagram, -1) {
+		for _, side := range []string{m[1], m[2]} {
+			if side == "[*]" || declared[side] {
+				continue
+			}
+			t.Fatalf("an arrow names %q, which is not a declared state", side)
+		}
 	}
 }

@@ -50,6 +50,17 @@ type fakePlatform struct {
 	// answers 500 — a follow that loses the transcript part way through.
 	readsOK int
 	reads   int
+	// failReads, when > 0, is how many of the next reads answer 500 before
+	// reads succeed again — a platform that is briefly unreadable.
+	failReads int
+	// boundedReads counts the transcript reads whose context carried a
+	// deadline, and firstBound is how far out the first of them was. This is
+	// where an overall limit on receiving a reply shows up: the follow does
+	// nothing but read, so a limit on the follow is a deadline on its reads.
+	boundedReads int
+	firstBound   time.Duration
+	// stateReads counts GET /sessions/{id}, the passive look at a session.
+	stateReads int
 }
 
 type fakeSession struct {
@@ -59,6 +70,8 @@ type fakeSession struct {
 	transcript     []byte
 	turns          int
 	prompts        []string
+	// state is what GET /sessions/{id} reports; empty reads as active.
+	state string
 }
 
 func newFakePlatform() *fakePlatform {
@@ -78,7 +91,7 @@ func marker(kind string, seq int, extra string) string {
 	return fmt.Sprintf("\x1esession-platform %s seq=%d%s\n", kind, seq, extra)
 }
 
-func (f *fakePlatform) Do(_ context.Context, method, path string, body []byte) (int, []byte, error) {
+func (f *fakePlatform) Do(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	parts := strings.Split(strings.TrimPrefix(path, "/sessions"), "/")
@@ -104,6 +117,18 @@ func (f *fakePlatform) Do(_ context.Context, method, path string, body []byte) (
 			list = append(list, map[string]string{"id": id, "name": s.name, "workloadType": s.workload, "createdAt": s.createdAt})
 		}
 		raw, _ := json.Marshal(map[string]any{"sessions": list})
+		return http.StatusOK, raw, nil
+	case method == http.MethodGet && len(parts) == 2:
+		s, ok := f.sessions[parts[1]]
+		if !ok {
+			return http.StatusNotFound, nil, nil
+		}
+		f.stateReads++
+		state := s.state
+		if state == "" {
+			state = "active"
+		}
+		raw, _ := json.Marshal(map[string]string{"id": parts[1], "name": s.name, "workloadType": s.workload, "state": state})
 		return http.StatusOK, raw, nil
 	case len(parts) == 3 && parts[2] == "steer":
 		if _, ok := f.sessions[parts[1]]; !ok {
@@ -156,7 +181,17 @@ func (f *fakePlatform) Do(_ context.Context, method, path string, body []byte) (
 			return http.StatusNotFound, nil, nil
 		}
 		f.reads++
+		if deadline, ok := ctx.Deadline(); ok {
+			if f.boundedReads == 0 {
+				f.firstBound = time.Until(deadline)
+			}
+			f.boundedReads++
+		}
 		if f.readsOK > 0 && f.reads > f.readsOK {
+			return http.StatusInternalServerError, nil, nil
+		}
+		if f.failReads > 0 {
+			f.failReads--
 			return http.StatusInternalServerError, nil, nil
 		}
 		var req struct {
@@ -199,7 +234,9 @@ func newEngine(t *testing.T) (*chat.Store, *chat.Engine, *fakePlatform) {
 	}
 	store := chat.New(conn)
 	platform := newFakePlatform()
-	engine := chat.NewEngine(store, platform, nil).WithPoll(5 * time.Millisecond)
+	// A follow rides out an unreadable platform for ten minutes in production;
+	// the tests that make the platform fail for good want it to give up fast.
+	engine := chat.NewEngine(store, platform, nil).WithPoll(5 * time.Millisecond).WithFollowOutage(50 * time.Millisecond)
 	t.Cleanup(engine.Wait)
 	return store, engine, platform
 }
@@ -818,6 +855,25 @@ func (f *fakePlatform) appendTranscript(id, text string) {
 	f.sessions[id].transcript = append(f.sessions[id].transcript, text...)
 }
 
+// readBound is how many transcript reads were given a deadline, and how far
+// out the first one was — counted since the last forgetReads.
+func (f *fakePlatform) readBound() (int, time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.boundedReads, f.firstBound
+}
+
+// forgetReads starts the read counters over, so a test that follows a second
+// turn measures that turn and not the one before it. The counters belong to
+// the fake, not to a turn: an earlier turn's reads would otherwise satisfy
+// awaitReads on their own and readBound would answer for a turn that has not
+// read anything yet.
+func (f *fakePlatform) forgetReads() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reads, f.boundedReads, f.firstBound = 0, 0, 0
+}
+
 func lastReply(t *testing.T, msgs []chat.Message) chat.Message {
 	t.Helper()
 	for i := len(msgs) - 1; i >= 0; i-- {
@@ -1062,10 +1118,10 @@ func TestEngine_CatchUpStoresAFinishedTurnOnceWhenTheHandOffFails(t *testing.T) 
 // offset is still a turn boundary for everything after it.
 func TestEngine_AbandonedTurnIsNotStoredAgainAfterReconnect(t *testing.T) {
 	store, engine, platform := newEngine(t)
-	seedCodexSession(t, store, platform,
+	id := seedCodexSession(t, store, platform,
 		marker("input", 1, " at=x")+"hi\n"+marker("output", 1, "")+"partial answer\n")
-	// The catch-up read and the follow's first read land; the follow's next
-	// one does not, so it gives up holding a partial answer.
+	// The catch-up read and the follow's first read land; every later one
+	// fails until the follow gives up holding a partial answer.
 	platform.setReadsOK(2)
 	ctx := context.Background()
 	if _, err := engine.Send(ctx, 1, "next"); !errors.Is(err, chat.ErrBusy) {
@@ -1076,7 +1132,9 @@ func TestEngine_AbandonedTurnIsNotStoredAgainAfterReconnect(t *testing.T) {
 		t.Fatalf("abandoned turn = %q interrupted=%v", got.Content, got.Interrupted)
 	}
 
+	// The platform was only unreadable: the turn went on and then ended.
 	platform.setReadsOK(0)
+	platform.appendTranscript(id, "rest of it\n"+marker("end", 1, " status=ok at=x"))
 	if _, err := engine.Send(ctx, 1, "after"); err != nil {
 		t.Fatalf("send after the abandoned turn = %v, want the new turn to go out", err)
 	}
@@ -1085,7 +1143,371 @@ func TestEngine_AbandonedTurnIsNotStoredAgainAfterReconnect(t *testing.T) {
 	if n := countReplies(msgs, "partial answer"+interruptedJoin); n != 1 {
 		t.Fatalf("the abandoned turn was stored %d times: %v", n, transcriptOf(msgs))
 	}
+	// What the turn wrote after the follow gave up is not lost, and is not
+	// stored together with what the user already has.
+	if n := countReplies(msgs, "rest of it"); n != 1 {
+		t.Fatalf("the rest of the abandoned turn was stored %d times: %v", n, transcriptOf(msgs))
+	}
 	if got := lastReply(t, msgs); got.Content != "re: after" || got.Interrupted {
 		t.Fatalf("the new turn = %q interrupted=%v", got.Content, got.Interrupted)
+	}
+}
+
+// PRD-1 AC1 (2026-12-01 개정): a read that fails is not the end of a turn.
+// One 500 from the platform used to end the follow, store what had arrived as
+// an interrupted answer, and leave the turn — still running for hours — off
+// the screen. The follow now reads again until the platform answers.
+func TestEngine_FollowRidesOutABrieflyUnreadablePlatform(t *testing.T) {
+	store, engine, platform := newEngine(t)
+	engine.WithFollowOutage(time.Minute)
+	release := holdReplies(t, platform)
+	ctx := context.Background()
+	if _, err := engine.Send(ctx, 1, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	awaitReads(t, platform, 2)
+	platform.mu.Lock()
+	platform.failReads = 4
+	platform.mu.Unlock()
+	awaitFailuresSpent(t, platform)
+	if engine.Pending(1) == nil {
+		t.Fatal("the reply stopped being in progress while the platform was unreadable")
+	}
+
+	release()
+	engine.Wait()
+	msgs := messages(t, store, 1)
+	if got := lastReply(t, msgs); got.Content != "re: hi" || got.Interrupted {
+		t.Fatalf("reply after an unreadable spell = %q interrupted=%v, want the whole answer", got.Content, got.Interrupted)
+	}
+	if n := countReplies(msgs, "re: hi"); n != 1 {
+		t.Fatalf("the answer was stored %d times: %v", n, transcriptOf(msgs))
+	}
+}
+
+// A session that is gone will not come back by asking again: the follow does
+// not sit out the outage window on a 404.
+func TestEngine_FollowStopsAtOnceWhenTheSessionIsGone(t *testing.T) {
+	store, engine, platform := newEngine(t)
+	engine.WithFollowOutage(time.Hour)
+	holdReplies(t, platform)
+	ctx := context.Background()
+	if _, err := engine.Send(ctx, 1, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	awaitReads(t, platform, 2)
+	platform.mu.Lock()
+	for id := range platform.sessions {
+		delete(platform.sessions, id)
+	}
+	platform.mu.Unlock()
+	done := make(chan struct{})
+	go func() { engine.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the follow kept retrying a session that no longer exists")
+	}
+	if got := lastReply(t, messages(t, store, 1)); !got.Interrupted {
+		t.Fatalf("reply of a vanished session = %q, want it marked as cut short", got.Content)
+	}
+}
+
+// PRD-1 AC1 (2026-12-01 개정): when a follow did give up on a turn that is
+// still running, the next message the user sends does not queue a new turn
+// behind it with nothing on screen. It goes into that turn (or waits for it),
+// and the turn is followed again — showing only what the user has not had.
+func TestEngine_PicksUpAGivenUpTurnThatIsStillRunning(t *testing.T) {
+	store, engine, platform := newEngine(t)
+	id := seedCodexSession(t, store, platform,
+		marker("input", 1, " at=x")+"hi\n"+marker("output", 1, "")+"partial answer\n")
+	platform.setReadsOK(2)
+	ctx := context.Background()
+	if _, err := engine.Send(ctx, 1, "next"); !errors.Is(err, chat.ErrBusy) {
+		t.Fatalf("send while the lost turn runs = %v, want ErrBusy", err)
+	}
+	engine.Wait()
+	if engine.Pending(1) != nil {
+		t.Fatal("a given-up turn still shows as in progress")
+	}
+
+	// The platform is readable again and the turn is still writing.
+	platform.setReadsOK(0)
+	platform.appendTranscript(id, "more\n")
+	platform.steerApplies = true
+	answer := endsTheTurn(t, func() {
+		platform.appendTranscript(id, "done\n"+marker("end", 1, " status=ok at=x"))
+	})
+	sent, queued, err := engine.Queue(ctx, 1, "status?")
+	if err != nil || queued != nil {
+		t.Fatalf("queue into the running turn = sent %+v queued %+v err %v", sent, queued, err)
+	}
+	if got := platform.session(id).prompts; len(got) != 0 {
+		t.Fatalf("a new turn was written behind the running one: %q", got)
+	}
+	if got := platform.steered; len(got) != 1 || got[0] != "status?" {
+		t.Fatalf("mid-turn messages = %q, want the one sent", got)
+	}
+	awaitPending(t, engine, "more")
+	if p := engine.Pending(1); strings.Contains(p.Content, "partial answer") {
+		t.Fatalf("the picked-up turn repeats what was already stored: %q", p.Content)
+	}
+
+	answer()
+	engine.Wait()
+	msgs := messages(t, store, 1)
+	if n := countReplies(msgs, "partial answer"+interruptedJoin); n != 1 {
+		t.Fatalf("the given-up part was stored %d times: %v", n, transcriptOf(msgs))
+	}
+	if got := lastReply(t, msgs); got.Content != "more\ndone" || got.Interrupted {
+		t.Fatalf("the rest of the turn = %q interrupted=%v", got.Content, got.Interrupted)
+	}
+}
+
+// A message already waiting when a follow gave up stays behind the turn that
+// is still running: the queue is drained by that turn's end, not sent on top.
+func TestEngine_QueuedMessageWaitsForAGivenUpTurn(t *testing.T) {
+	store, engine, platform := newEngine(t)
+	id := seedCodexSession(t, store, platform,
+		marker("input", 1, " at=x")+"hi\n"+marker("output", 1, "")+"partial answer\n")
+	platform.setReadsOK(2)
+	ctx := context.Background()
+	if _, err := engine.Send(ctx, 1, "next"); !errors.Is(err, chat.ErrBusy) {
+		t.Fatalf("send while the lost turn runs = %v, want ErrBusy", err)
+	}
+	engine.Wait()
+	conv := convID(t, store, 1)
+	if _, err := store.SetQueued(ctx, 1, conv, "q-1", "waiting", 5); err != nil {
+		t.Fatal(err)
+	}
+
+	platform.setReadsOK(0)
+	answer := endsTheTurn(t, func() {
+		platform.appendTranscript(id, "rest\n"+marker("end", 1, " status=ok at=x"))
+	})
+	engine.ResumeQueued(ctx, 1, conv)
+	awaitReads(t, platform, 3)
+	if got := platform.session(id).prompts; len(got) != 0 {
+		t.Fatalf("the queued message was sent on top of the running turn: %q", got)
+	}
+
+	answer()
+	engine.Wait()
+	msgs := messages(t, store, 1)
+	if got := platform.session(id).prompts; len(got) != 1 || got[0] != "waiting" {
+		t.Fatalf("prompts after the turn ended = %q, want the queued message", got)
+	}
+	if n := countReplies(msgs, "rest"); n != 1 {
+		t.Fatalf("the rest of the given-up turn was stored %d times: %v", n, transcriptOf(msgs))
+	}
+	if got := lastReply(t, msgs); got.Content != "re: waiting" {
+		t.Fatalf("the queued message's reply = %q", got.Content)
+	}
+}
+
+// A turn picked back up that loses the platform again before writing anything
+// new stores nothing — and what the user already has is not stored again when
+// the turn is finally read to its end.
+func TestEngine_PickedUpTurnThatFailsAgainStoresNothingTwice(t *testing.T) {
+	store, engine, platform := newEngine(t)
+	prefix := marker("input", 1, " at=x") + "hi\n" + marker("output", 1, "") + "partial answer\n"
+	id := seedCodexSession(t, store, platform, prefix)
+	ctx := context.Background()
+	// What a follow that gave this turn up leaves: its marker, and everything
+	// up to here delivered as an interrupted answer.
+	if err := store.SetAbandoned(ctx, 1, convID(t, store, 1), id, 0, int64(len(prefix))); err != nil {
+		t.Fatal(err)
+	}
+	// The catch-up read lands; the follow picking the turn up does not.
+	platform.setReadsOK(1)
+	if _, err := engine.Send(ctx, 1, "next"); !errors.Is(err, chat.ErrBusy) {
+		t.Fatalf("send while the given-up turn runs = %v, want ErrBusy", err)
+	}
+	engine.Wait()
+	if msgs := messages(t, store, 1); len(msgs) != 0 {
+		t.Fatalf("a pick-up that failed before anything new stored %v", transcriptOf(msgs))
+	}
+
+	platform.setReadsOK(0)
+	platform.appendTranscript(id, "rest\n"+marker("end", 1, " status=ok at=x"))
+	if _, err := engine.Send(ctx, 1, "after"); err != nil {
+		t.Fatalf("send after the turn ended = %v", err)
+	}
+	engine.Wait()
+	msgs := messages(t, store, 1)
+	if strings.Contains(transcriptOf(msgs), "partial answer") {
+		t.Fatalf("the delivered part was stored again: %v", transcriptOf(msgs))
+	}
+	if n := countReplies(msgs, "rest"); n != 1 {
+		t.Fatalf("the rest was stored %d times: %v", n, transcriptOf(msgs))
+	}
+	if got := lastReply(t, msgs); got.Content != "re: after" {
+		t.Fatalf("the new turn = %q", got.Content)
+	}
+}
+
+// awaitFailuresSpent waits until the platform has answered every read it was
+// told to fail.
+func awaitFailuresSpent(t *testing.T, platform *fakePlatform) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		platform.mu.Lock()
+		left := platform.failReads
+		platform.mu.Unlock()
+		if left == 0 {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("the follow stopped reading while the platform was unreadable")
+}
+
+// awaitPending waits for the reply in progress to show text.
+func awaitPending(t *testing.T, engine *chat.Engine, text string) {
+	t.Helper()
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
+		if p := engine.Pending(1); p != nil && strings.Contains(p.Content, text) {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("the reply in progress never showed %q", text)
+}
+
+// endsTheTurn hands back fn and registers it as a cleanup, so a test that
+// leaves a turn running on purpose ends it at the point it means to — and ends
+// it anyway if an assertion fails first. A follow has no limit of its own now,
+// so a turn left running is a test that never returns. Register these after
+// the engine, whose own cleanup waits for the follow: cleanups run last-first.
+func endsTheTurn(t *testing.T, fn func()) func() {
+	t.Helper()
+	var once sync.Once
+	run := func() { once.Do(fn) }
+	t.Cleanup(run)
+	return run
+}
+
+// holdReplies keeps every turn the platform takes in progress until the
+// returned release is called.
+func holdReplies(t *testing.T, platform *fakePlatform) func() {
+	t.Helper()
+	hold := make(chan struct{})
+	platform.hold = hold
+	return endsTheTurn(t, func() { close(hold) })
+}
+
+// awaitReads waits for the follow in progress to have polled the transcript n
+// times, so the turn is observed while it is genuinely still running. The wait
+// is the short boundary that stands in for a long turn: a follow under an
+// overall limit carries that limit on its very first read, whatever it is.
+func awaitReads(t *testing.T, platform *fakePlatform, n int) {
+	t.Helper()
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
+		platform.mu.Lock()
+		reads := platform.reads
+		platform.mu.Unlock()
+		if reads >= n {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("the transcript was not read %d times while the turn ran", n)
+}
+
+// Receiving a reply has no overall limit (2026-11-27 결정). Following a turn
+// was capped at 40 minutes, and reaching the cap stored whatever had arrived
+// as an interrupted answer — so a session still working past it had its answer
+// replaced by a cut-off one, and the real answer, arriving later, was dropped
+// on an abandoned turn. A turn now runs as long as the platform takes.
+//
+// The three places a follow starts each get this check: a new send, a turn
+// picked up again on reconnect, and a queued message resumed by a poll.
+func TestEngine_FollowingANewTurnHasNoOverallLimit(t *testing.T) {
+	store, engine, platform := newEngine(t)
+	release := holdReplies(t, platform)
+	ctx := context.Background()
+	if _, err := engine.Send(ctx, 1, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	awaitReads(t, platform, 3)
+	if n, within := platform.readBound(); n > 0 {
+		t.Fatalf("%d reads of a running turn were given a deadline (the first %s out), want a follow with no limit of its own", n, within)
+	}
+
+	// The answer the platform finally writes is the one the user gets, once.
+	release()
+	engine.Wait()
+	msgs := messages(t, store, 1)
+	if got := lastReply(t, msgs); got.Content != "re: hi" || got.Interrupted {
+		t.Fatalf("the long turn = %q interrupted=%v, want its normal answer", got.Content, got.Interrupted)
+	}
+	if n := countReplies(msgs, "re: hi"); n != 1 {
+		t.Fatalf("the answer was stored %d times: %v", n, transcriptOf(msgs))
+	}
+}
+
+func TestEngine_FollowingAReconnectedTurnHasNoOverallLimit(t *testing.T) {
+	store, engine, platform := newEngine(t)
+	// A turn still running when this server lost track of it: the next send
+	// hands it to a background follow and the caller is told it is busy.
+	id := seedCodexSession(t, store, platform,
+		marker("input", 1, " at=x")+"hi\n"+marker("output", 1, "")+"partial")
+	answer := endsTheTurn(t, func() {
+		platform.appendTranscript(id, " answer\n"+marker("end", 1, " status=ok at=x"))
+	})
+	ctx := context.Background()
+	if _, err := engine.Send(ctx, 1, "next"); !errors.Is(err, chat.ErrBusy) {
+		t.Fatalf("send while the reconnected turn runs = %v, want ErrBusy", err)
+	}
+	awaitReads(t, platform, 3)
+	if n, within := platform.readBound(); n > 0 {
+		t.Fatalf("%d reads of a reconnected turn were given a deadline (the first %s out), want a follow with no limit of its own", n, within)
+	}
+
+	answer()
+	engine.Wait()
+	msgs := messages(t, store, 1)
+	if got := lastReply(t, msgs); got.Content != "partial answer" || got.Interrupted {
+		t.Fatalf("the reconnected turn = %q interrupted=%v, want its whole answer", got.Content, got.Interrupted)
+	}
+	if n := countReplies(msgs, "partial answer"); n != 1 {
+		t.Fatalf("the answer was stored %d times: %v", n, transcriptOf(msgs))
+	}
+}
+
+func TestEngine_FollowingAResumedQueuedTurnHasNoOverallLimit(t *testing.T) {
+	store, engine, platform := newEngine(t)
+	ctx := context.Background()
+	if _, err := engine.Send(ctx, 1, "first"); err != nil {
+		t.Fatal(err)
+	}
+	engine.Wait()
+	// What a restart mid-reply leaves: a waiting message with no turn behind
+	// it. The apps' poll resumes it, and that turn is followed the same way.
+	id := convID(t, store, 1)
+	if _, err := store.SetQueued(ctx, 1, id, "q-1", "left over", 5); err != nil {
+		t.Fatal(err)
+	}
+	resumed := restart(t, store, platform)
+	release := holdReplies(t, platform)
+	// Only the resumed turn is under test, and the first send above already
+	// read the transcript: without this the reads waited for and the deadlines
+	// checked could be that send's, and a limit put back on this turn alone
+	// would go unseen.
+	platform.forgetReads()
+	resumed.ResumeQueued(ctx, 1, id)
+	awaitReads(t, platform, 3)
+	if n, within := platform.readBound(); n > 0 {
+		t.Fatalf("%d reads of a resumed turn were given a deadline (the first %s out), want a follow with no limit of its own", n, within)
+	}
+
+	release()
+	resumed.Wait()
+	msgs := messages(t, store, 1)
+	if got := lastReply(t, msgs); got.Content != "re: left over" || got.Interrupted {
+		t.Fatalf("the resumed turn = %q interrupted=%v, want its normal answer", got.Content, got.Interrupted)
+	}
+	if n := countReplies(msgs, "re: left over"); n != 1 {
+		t.Fatalf("the answer was stored %d times: %v", n, transcriptOf(msgs))
 	}
 }
