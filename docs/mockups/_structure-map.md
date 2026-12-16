@@ -1,6 +1,6 @@
 ---
 type: mockup-structure-map
-last_updated: 2026-11-27
+last_updated: 2026-12-16
 ---
 
 > **2026-11-04 — 안드로이드(Compose) 기준 재작성의 세 번째 슬라이스.** 렌더링 소스가 `android/` 로 옮겨간 뒤에도 이 표는 `ios/**/*.swift` 를 가리켰다.
@@ -999,9 +999,9 @@ last_updated: 2026-11-27
 | 입력 카드 | `p-4` | 16 | `android/app/src/main/java/com/dlddu/pocketaide/ui/DeviceNameSheet.kt` · `android/app/src/main/java/com/dlddu/pocketaide/designsystem/components/Card.kt` | `Card(area = area, padding = CardPadding.Medium, modifier = Modifier.fillMaxWidth())` · `Medium(DesignTokens.Spacing.lg, DesignTokens.Radius.card)` · `.padding(padding.value)` | 16 | 일치 | 카드 안쪽 여백 = `CardPadding.Medium` |
 | 입력 행 | `text-[15px]` | 15 | `android/app/src/main/java/com/dlddu/pocketaide/ui/DeviceNameSheet.kt` | `textStyle = DesignTokens.Typography.style(DesignTokens.Typography.bodyLg)` | 15 | 일치 | 입력 글자 크기 = `Typography.bodyLg` |
 | 캐럿(텍스트 뒤) | `bg-[var(--sheet-accent)]` | #5B4DB8 | `android/app/src/main/java/com/dlddu/pocketaide/designsystem/components/PlainTextField.kt` · `android/app/src/main/java/com/dlddu/pocketaide/ui/DeviceNameSheet.kt` | `cursorBrush = SolidColor(cursorColor)` · `cursorColor = DesignTokens.Colors.accent(area)` | #5B4DB8 | 일치 | 캐럿 색 = 영역 accent(목업 `--sheet-accent`) |
-| 캐럿(텍스트 뒤) | `w-[1.5px]` | 1.5 | — | — | — | 허용 S13 | 구현(`BasicTextField` 기본 커서)이 커서 폭 수식을 갖고 있지 않다 — Compose 커서 폭은 플랫폼 고정 |
-| 캐럿(텍스트 뒤) | `h-[18px]` | 18 | — | — | — | 허용 S13 | 구현이 커서 높이 수식을 갖고 있지 않다 — Compose 커서 높이는 글자 줄 높이를 따라 정해진다 |
-| 캐럿(텍스트 뒤) | `ml-0.5` | 2 | — | — | — | 허용 S13 | 캐럿 앞 여백 — Compose 커서는 텍스트 바로 뒤에 그려 여백 인자가 없다 |
+| 캐럿(텍스트 뒤) | `w-[1.5px]` | 1.5 | — | — | — | 허용 S20 | 구현(`BasicTextField` 기본 커서)이 커서 폭 수식을 갖고 있지 않다 — Compose 커서 폭은 플랫폼 고정 |
+| 캐럿(텍스트 뒤) | `h-[18px]` | 18 | — | — | — | 허용 S20 | 구현이 커서 높이 수식을 갖고 있지 않다 — Compose 커서 높이는 글자 줄 높이를 따라 정해진다 |
+| 캐럿(텍스트 뒤) | `ml-0.5` | 2 | — | — | — | 허용 S20 | 캐럿 앞 여백 — Compose 커서는 텍스트 바로 뒤에 그려 여백 인자가 없다 |
 | SheetActions | `pt-2` | 8 | `android/app/src/main/java/com/dlddu/pocketaide/ui/DeviceNameSheet.kt` | `Modifier.padding(top = DesignTokens.Spacing.sm, bottom = ACTIONS_BOTTOM)` | 8 | 일치 | 액션 묶음 위 여백 = `Spacing.sm` |
 | SheetActions | `pb-8` | 32 | `android/app/src/main/java/com/dlddu/pocketaide/ui/DeviceNameSheet.kt` | `Modifier.padding(top = DesignTokens.Spacing.sm, bottom = ACTIONS_BOTTOM)` · `private val ACTIONS_BOTTOM = DesignTokens.Spacing.xxl + DesignTokens.Spacing.sm` | 24+8 | 불일치 | 액션 아래 여백 = `Spacing.xxl`(24) + `Spacing.sm`(8) = 32 — 값은 목업과 같지만 단일 수식이 아닌 합이다 |
 | SheetActions | `gap-1` | 4 | `android/app/src/main/java/com/dlddu/pocketaide/ui/DeviceNameSheet.kt` | `verticalArrangement = Arrangement.spacedBy(ACTIONS_GAP)` · `private val ACTIONS_GAP = DesignTokens.Spacing.xs` | 4 | 일치 | 액션 간격 = `Spacing.xs` |
@@ -1015,9 +1015,9 @@ last_updated: 2026-11-27
 | 건너뛰기 버튼 | `text-[13px]` | 13 | `android/app/src/main/java/com/dlddu/pocketaide/designsystem/components/Sheet.kt` | `style = DesignTokens.Typography.style(DesignTokens.Typography.bodySm)` | 13 | 일치 | 2차 액션 라벨 크기 = `Typography.bodySm` |
 | 건너뛰기 버튼 | `text-[var(--sheet-ink)]/55` | #221F33/0.55 | `android/app/src/main/java/com/dlddu/pocketaide/designsystem/components/Sheet.kt` | `color = DesignTokens.Colors.ink(area).copy(alpha = 0.55f)` | #221F33/0.55 | 일치 | 2차 액션 라벨 색 = 영역 ink 55% |
 | 캐럿(placeholder 앞) | `bg-[var(--sheet-accent)]` | #5B4DB8 | `android/app/src/main/java/com/dlddu/pocketaide/designsystem/components/PlainTextField.kt` · `android/app/src/main/java/com/dlddu/pocketaide/ui/DeviceNameSheet.kt` | `cursorBrush = SolidColor(cursorColor)` · `cursorColor = DesignTokens.Colors.accent(area)` | #5B4DB8 | 일치 | 캐럿 색 = 영역 accent(목업 `--sheet-accent`) |
-| 캐럿(placeholder 앞) | `w-[1.5px]` | 1.5 | — | — | — | 허용 S13 | 구현(`BasicTextField` 기본 커서)이 커서 폭 수식을 갖고 있지 않다 — Compose 커서 폭은 플랫폼 고정 |
-| 캐럿(placeholder 앞) | `h-[18px]` | 18 | — | — | — | 허용 S13 | 구현이 커서 높이 수식을 갖고 있지 않다 — Compose 커서 높이는 글자 줄 높이를 따라 정해진다 |
-| 캐럿(placeholder 앞) | `mr-0.5` | 2 | — | — | — | 허용 S13 | 캐럿 뒤 여백 — Compose 커서는 텍스트와 이어 그려 여백 인자가 없다 |
+| 캐럿(placeholder 앞) | `w-[1.5px]` | 1.5 | — | — | — | 허용 S20 | 구현(`BasicTextField` 기본 커서)이 커서 폭 수식을 갖고 있지 않다 — Compose 커서 폭은 플랫폼 고정 |
+| 캐럿(placeholder 앞) | `h-[18px]` | 18 | — | — | — | 허용 S20 | 구현이 커서 높이 수식을 갖고 있지 않다 — Compose 커서 높이는 글자 줄 높이를 따라 정해진다 |
+| 캐럿(placeholder 앞) | `mr-0.5` | 2 | — | — | — | 허용 S20 | 캐럿 뒤 여백 — Compose 커서는 텍스트와 이어 그려 여백 인자가 없다 |
 | placeholder | `text-[var(--sheet-ink)]/45` | #221F33/0.45 | `android/app/src/main/java/com/dlddu/pocketaide/ui/DeviceNameSheet.kt` | `placeholderColor = ink.copy(alpha = 0.45f)` · `val ink = DesignTokens.Colors.ink(area)` | #221F33/0.45 | 일치 | placeholder 색 = 영역 ink 45% |
 | 저장 버튼(비활성) | `bg-[var(--sheet-ink)]` | #221F33 | `android/app/src/main/java/com/dlddu/pocketaide/designsystem/components/Sheet.kt` | `.background(DesignTokens.Colors.ink(area))` | #221F33 | 일치 | 1차 액션 배경 = 영역 ink |
 | 저장 버튼(비활성) | `text-[var(--sheet)]` | #EEEDF5 | `android/app/src/main/java/com/dlddu/pocketaide/designsystem/components/Sheet.kt` | `color = DesignTokens.Colors.surface(area)` | #EEEDF5 | 일치 | 1차 액션 라벨 색 = 영역 surface |
