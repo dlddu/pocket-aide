@@ -104,7 +104,7 @@ internal fun chatRailAnnouncement(stage: ChatRailStage, wide: Boolean): String {
         .sortedBy { it.ordinal }
         .joinToString(", ") { chatRailName(it) }
     val step = stage.ordinal + 1
-    return "$step단계 ${chatRailName(stage)} · 보이는 칸 $names"
+    return "${step}단계 ${chatRailName(stage)} · 보이는 칸 $names"
 }
 
 private fun chatRailName(stage: ChatRailStage): String = when (stage) {

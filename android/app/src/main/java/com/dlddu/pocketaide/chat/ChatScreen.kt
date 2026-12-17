@@ -514,7 +514,10 @@ internal fun ChatPanes(
             .imePadding()
             .testTag("chat.screen"),
     ) {
-        val wide = isWideChatWindow(maxWidth)
+        // 중첩된 Column/Box 안에서는 BoxWithConstraints 의 maxWidth 가 암시적
+        // 수신자로 잡히지 않는다. 창 폭은 여기서 한 번 집어 두고 그 값을 쓴다.
+        val windowWidth = maxWidth
+        val wide = isWideChatWindow(windowWidth)
         // In a wide window the monitor takes the side pane, which the task list
         // and a task's detail share: the three are steps in one pane, never two
         // panels stacked, so the conversation keeps its half either way.
@@ -554,7 +557,7 @@ internal fun ChatPanes(
             ChatRailPanes(
                 stage = stage,
                 wide = wide,
-                window = maxWidth,
+                window = windowWidth,
                 reduceMotion = reduceMotion,
                 chat = {
                     Conversation(
