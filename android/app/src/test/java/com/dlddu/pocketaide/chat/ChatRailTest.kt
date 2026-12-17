@@ -102,6 +102,7 @@ class ChatRailTest {
         assertEquals(-(window / 2), ChatRail.offset(ChatRailStage.Detail, wide = true, window = window))
 
         val narrow = 393.dp
+        // 0dp 여야 한다 — -0dp 가 아니다. Dp 의 같음은 비트 단위라 둘이 다르다.
         assertEquals(0.dp, ChatRail.offset(ChatRailStage.Chat, wide = false, window = narrow))
         assertEquals(-narrow, ChatRail.offset(ChatRailStage.List, wide = false, window = narrow))
         assertEquals(-(narrow * 2f), ChatRail.offset(ChatRailStage.Detail, wide = false, window = narrow))

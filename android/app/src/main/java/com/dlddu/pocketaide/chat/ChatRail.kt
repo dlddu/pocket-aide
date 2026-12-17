@@ -83,6 +83,10 @@ object ChatRail {
      * 절반 칸 밀린다 — ② 는 대화와 목록이 창을 꽉 채우므로 밀 필요가 없다.
      */
     fun offset(stage: ChatRailStage, wide: Boolean, window: Dp): Dp = when {
+        // 첫 칸은 밀지 않는다. 곱셈으로 0 을 만들면 -0dp 가 나오는데, Dp 는 Float
+        // 을 감싼 값 클래스라 같음 비교가 비트 단위다 — -0dp 와 0dp 가 서로
+        // 다르다고 나온다.
+        stage == ChatRailStage.Chat -> 0.dp
         !wide -> -(window * stage.ordinal.toFloat())
         stage == ChatRailStage.Detail -> -(window / 2)
         else -> 0.dp
