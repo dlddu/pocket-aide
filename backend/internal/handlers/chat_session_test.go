@@ -29,12 +29,12 @@ type chatPowerPlatform struct {
 	names    map[string]string
 	created  int
 	switches []string
-	// status and body force every call's answer when status is non-zero.
-	status int
-	body   string
 	// switchStatus and switchBody force only the restore's answer.
 	switchStatus int
 	switchBody   string
+	// getStatus and getBody force only the session record read's answer.
+	getStatus int
+	getBody   string
 	// transcript is each session's output, framed in the platform's turn
 	// markers so a sent message's turn finishes and the follow ends.
 	transcript map[string]string
@@ -44,11 +44,6 @@ type chatPowerPlatform struct {
 func (p *chatPowerPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.status != 0 {
-		w.WriteHeader(p.status)
-		_, _ = w.Write([]byte(p.body))
-		return
-	}
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1")
 	var body map[string]any
 	_ = json.NewDecoder(r.Body).Decode(&body)
@@ -68,6 +63,11 @@ func (p *chatPowerPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 		_, _ = fmt.Fprintf(w, `{"id":%q}`, id)
 	case r.Method == http.MethodGet && len(parts) == 2:
+		if p.getStatus != 0 {
+			w.WriteHeader(p.getStatus)
+			_, _ = w.Write([]byte(p.getBody))
+			return
+		}
 		if _, ok := p.states[parts[1]]; !ok {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -101,20 +101,23 @@ func (p *chatPowerPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// fail makes every later call answer with this status and body. It goes
-// through the mutex because the server reads these fields on its own
-// goroutine while the test is still setting them up.
-func (p *chatPowerPlatform) fail(status int, body string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.status, p.body = status, body
-}
-
-// failSwitch does the same for the restore alone, leaving the record readable.
+// failSwitch forces the restore's answer, leaving the record readable. It goes
+// through the mutex because the server reads these fields on its own goroutine
+// while the test is still setting them up.
 func (p *chatPowerPlatform) failSwitch(status int, body string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.switchStatus, p.switchBody = status, body
+}
+
+// failGet fails only the session record read. The whole-platform `fail` cannot
+// stand in for it: a transcript read that keeps failing is retried rather than
+// abandoned (PRD-1 AC1), so a follow started by an earlier send would never
+// finish and the engine's Wait would hang the test.
+func (p *chatPowerPlatform) failGet(status int, body string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.getStatus, p.getBody = status, body
 }
 
 func (p *chatPowerPlatform) archive(id string) {
@@ -216,7 +219,7 @@ func openChatSession(t *testing.T, router http.Handler, platform *chatPowerPlatf
 	return platform.sessionOf(t, userID)
 }
 
-// PRD-1 AC12: the tab asks one route whether its conversation's session is on,
+// PRD-1 AC15: the tab asks one route whether its conversation's session is on,
 // and the answer carries the detail shown beside it.
 func TestChat_SessionPowerShowsWhetherTheSessionIsOn(t *testing.T) {
 	router, platform := newChatPowerRouter(t)
@@ -245,7 +248,7 @@ func TestChat_SessionPowerShowsWhetherTheSessionIsOn(t *testing.T) {
 	}
 }
 
-// PRD-1 AC12 · PRD-11 AC9: the button restores that one session and says it
+// PRD-1 AC15 · PRD-11 AC9: the button restores that one session and says it
 // did; a session already on is answered without a restore.
 func TestChat_PowerOnRestoresTheConversationsSession(t *testing.T) {
 	router, platform := newChatPowerRouter(t)
@@ -269,7 +272,7 @@ func TestChat_PowerOnRestoresTheConversationsSession(t *testing.T) {
 	}
 }
 
-// PRD-1 AC12: the refusals the app explains differently each have their own
+// PRD-1 AC15: the refusals the app explains differently each have their own
 // status and code.
 func TestChat_PowerOnRefusals(t *testing.T) {
 	t.Run("no session yet", func(t *testing.T) {
@@ -319,14 +322,14 @@ func TestChat_PowerOnRefusals(t *testing.T) {
 	t.Run("status read refused", func(t *testing.T) {
 		router, platform := newChatPowerRouter(t)
 		openChatSession(t, router, platform, 1)
-		platform.fail(http.StatusInternalServerError, "")
+		platform.failGet(http.StatusInternalServerError, "")
 		if rec := chatDo(t, router, http.MethodGet, "/api/chat/session", nil, 1); rec.Code == http.StatusOK {
 			t.Fatalf("a refused status read answered 200: %s", rec.Body)
 		}
 	})
 }
 
-// PRD-1 AC12: the session comes from the signed in user's own conversation, so
+// PRD-1 AC15: the session comes from the signed in user's own conversation, so
 // one user's button never reaches another user's session.
 func TestChat_PowerOnStaysWithTheSignedInUser(t *testing.T) {
 	router, platform := newChatPowerRouter(t)

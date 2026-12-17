@@ -228,7 +228,7 @@ func openSession(t *testing.T, engine *chat.Engine, platform *powerPlatform, use
 	return platform.sessionOf(t, userID)
 }
 
-// PRD-1 AC12: before the first message there is no session to report on, and
+// PRD-1 AC15: before the first message there is no session to report on, and
 // the tab says that rather than showing a session that is off.
 func TestEngine_SessionPowerWithNoSessionYet(t *testing.T) {
 	_, engine, platform := newPowerEngine(t)
@@ -244,7 +244,7 @@ func TestEngine_SessionPowerWithNoSessionYet(t *testing.T) {
 	}
 }
 
-// PRD-1 AC12 · PRD-11 AC5: a session whose workload is up reads as on, whether
+// PRD-1 AC15 · PRD-11 AC5: a session whose workload is up reads as on, whether
 // it is answering right now or idling, and the status read never touches the
 // transcript — a transcript read would restore an archived session.
 func TestEngine_SessionPowerReportsTheStateWithoutTouchingTheTranscript(t *testing.T) {
@@ -286,7 +286,7 @@ func TestEngine_SessionPowerReportsTheStateWithoutTouchingTheTranscript(t *testi
 	}
 }
 
-// PRD-1 AC12: a platform state this server does not know is shown as unknown,
+// PRD-1 AC15: a platform state this server does not know is shown as unknown,
 // with the platform's own word kept — not guessed into on or off.
 func TestEngine_SessionPowerKeepsAnUnknownStateUnknown(t *testing.T) {
 	_, engine, platform := newPowerEngine(t)
@@ -301,7 +301,7 @@ func TestEngine_SessionPowerKeepsAnUnknownStateUnknown(t *testing.T) {
 	}
 }
 
-// PRD-1 AC12 · AC4: a session the platform no longer has is its own answer —
+// PRD-1 AC15 · AC4: a session the platform no longer has is its own answer —
 // nothing is lost, and the next message opens a new one.
 func TestEngine_SessionPowerOfASessionThePlatformNoLongerHas(t *testing.T) {
 	store, engine, platform := newPowerEngine(t)
@@ -319,7 +319,7 @@ func TestEngine_SessionPowerOfASessionThePlatformNoLongerHas(t *testing.T) {
 	}
 }
 
-// PRD-1 AC12: the platform refusing the status read is a failure the caller
+// PRD-1 AC15: the platform refusing the status read is a failure the caller
 // hears about, not a session reported as off.
 func TestEngine_SessionPowerRelaysAFailedRead(t *testing.T) {
 	_, engine, platform := newPowerEngine(t)
@@ -330,7 +330,7 @@ func TestEngine_SessionPowerRelaysAFailedRead(t *testing.T) {
 	}
 }
 
-// PRD-1 AC12 · PRD-11 AC9: the one archived session the conversation points at
+// PRD-1 AC15 · PRD-11 AC9: the one archived session the conversation points at
 // is the one restored, and the conversation carries on in it — no second
 // session is made, however the button is pressed.
 func TestEngine_PowerOnRestoresTheSameSession(t *testing.T) {
@@ -367,7 +367,7 @@ func TestEngine_PowerOnRestoresTheSameSession(t *testing.T) {
 	}
 }
 
-// PRD-1 AC12: a session that is already on is left alone — the restore is not
+// PRD-1 AC15: a session that is already on is left alone — the restore is not
 // sent at all, so a second tap (or a second screen) cannot disturb it.
 func TestEngine_PowerOnLeavesALiveSessionAlone(t *testing.T) {
 	_, engine, platform := newPowerEngine(t)
@@ -385,7 +385,7 @@ func TestEngine_PowerOnLeavesALiveSessionAlone(t *testing.T) {
 	}
 }
 
-// PRD-1 AC12 · AC4: with no session yet there is nothing to turn on, and the
+// PRD-1 AC15 · AC4: with no session yet there is nothing to turn on, and the
 // button must not invent one — the first message is what opens a session.
 func TestEngine_PowerOnWithNoSessionYet(t *testing.T) {
 	_, engine, platform := newPowerEngine(t)
@@ -397,7 +397,7 @@ func TestEngine_PowerOnWithNoSessionYet(t *testing.T) {
 	}
 }
 
-// PRD-1 AC12: a session the platform lost cannot be turned back on, and saying
+// PRD-1 AC15: a session the platform lost cannot be turned back on, and saying
 // so is not the same as losing the conversation.
 func TestEngine_PowerOnOfASessionThePlatformNoLongerHas(t *testing.T) {
 	store, engine, platform := newPowerEngine(t)
@@ -411,7 +411,7 @@ func TestEngine_PowerOnOfASessionThePlatformNoLongerHas(t *testing.T) {
 	}
 }
 
-// PRD-1 AC12 · PRD-11 AC11: the platform holding the session for another
+// PRD-1 AC15 · PRD-11 AC11: the platform holding the session for another
 // lifecycle operation is its own refusal — try again shortly.
 func TestEngine_PowerOnWhileThePlatformHoldsTheSession(t *testing.T) {
 	_, engine, platform := newPowerEngine(t)
@@ -443,7 +443,7 @@ func TestEngine_PowerOnWithNoLoginSlotFree(t *testing.T) {
 	}
 }
 
-// PRD-1 AC12: a restore the platform took but whose state could not be read
+// PRD-1 AC15: a restore the platform took but whose state could not be read
 // back is reported as accepted and unconfirmed — never as a session that is
 // now on.
 func TestEngine_PowerOnReportsAcceptedWhenTheStateCannotBeReadBack(t *testing.T) {
@@ -473,7 +473,7 @@ func TestEngine_PowerOnReportsAcceptedWhenTheStateCannotBeReadBack(t *testing.T)
 	}
 }
 
-// PRD-1 AC12: one user's button never reaches another user's session — both
+// PRD-1 AC15: one user's button never reaches another user's session — both
 // the conversation and the session come from the signed in user's own row.
 func TestEngine_PowerOnStaysInTheCallersConversation(t *testing.T) {
 	_, engine, platform := newPowerEngine(t)

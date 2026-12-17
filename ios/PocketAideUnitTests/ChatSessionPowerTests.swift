@@ -1,7 +1,7 @@
 import XCTest
 @testable import PocketAideAPI
 
-// PRD-1 AC12: the chat tab shows whether the session answering this
+// PRD-1 AC15: the chat tab shows whether the session answering this
 // conversation is on, and turns it back on when it is not. These cover the
 // decoding and the words, which is where this feature can quietly lie.
 final class ChatSessionPowerTests: XCTestCase {
@@ -74,7 +74,7 @@ final class ChatSessionPowerTests: XCTestCase {
         XCTAssertFalse(accepted.powerOnNotice.contains("켰어요"), accepted.powerOnNotice)
     }
 
-    // PRD-1 AC12 · PRD-11 AC11: the refusals the tab explains differently are
+    // PRD-1 AC15 · PRD-11 AC11: the refusals the tab explains differently are
     // told apart by the backend's code and status, so a session the platform
     // is busy with never reads as "send a message first".
     func testRefusalsAreToldApart() {

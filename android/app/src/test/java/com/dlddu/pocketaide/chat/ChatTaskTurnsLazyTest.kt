@@ -63,7 +63,7 @@ class ChatTaskTurnsLazyTest {
         id: String = "t1",
         turnsTotal: Long = 3,
         waiting: ChatTaskWaiting? = null,
-        status: String = ChatTaskStatus.BLOCKED,
+        status: String = ChatTaskStatus.RUNNING,
         choiceTurnId: Long = 0,
     ) = ChatTask(
         id = id,
@@ -86,13 +86,13 @@ class ChatTaskTurnsLazyTest {
         val vm = ChatViewModel(api())
         server.enqueue(
             json(
-                """{"session_id":"cx1","tasks":[{"id":"t1","title":"작업","status":"blocked",""" +
+                """{"session_id":"cx1","tasks":[{"id":"t1","title":"작업","status":"review",""" +
                     """"description":"무엇을 why","completion_criteria":"머지되면 끝","turns_total":9,""" +
                     """"waiting":{"turn_id":7,"question":"어디까지?"},""" +
                     """"choices":[{"label":"전부","request_text":"전부 해 줘"}],"choice_turn_id":7,""" +
                     """"choice_turn":{"request":"리뷰 반영해 줘","explanation":"절반 했어요.",""" +
                     """"question":"어디까지?"}}],""" +
-                    """"counts":{"blocked":1},"truncated":false}""",
+                    """"counts":{"review":1},"truncated":false}""",
             ),
         )
 
@@ -239,8 +239,8 @@ class ChatTaskTurnsLazyTest {
         repeat(3) {
             server.enqueue(
                 json(
-                    """{"session_id":"cx1","tasks":[{"id":"t1","title":"작업","status":"blocked",""" +
-                        """"turns_total":${it + 1}}],"counts":{"blocked":1},"truncated":false}""",
+                    """{"session_id":"cx1","tasks":[{"id":"t1","title":"작업","status":"review",""" +
+                        """"turns_total":${it + 1}}],"counts":{"review":1},"truncated":false}""",
                 ),
             )
             vm.loadTasks()

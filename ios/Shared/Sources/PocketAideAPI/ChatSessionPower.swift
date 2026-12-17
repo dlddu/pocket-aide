@@ -1,6 +1,6 @@
 import Foundation
 
-// PRD-1 AC12: whether the codex session answering this conversation is on, and
+// PRD-1 AC15: whether the codex session answering this conversation is on, and
 // turning it back on when it is not. The backend asks the platform about that
 // one session — the one the user's own conversation points at — and never
 // reads its transcript, so this can be polled without restoring an archived

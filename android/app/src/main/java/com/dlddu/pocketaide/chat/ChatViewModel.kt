@@ -26,7 +26,7 @@ data class ChatUiState(
     val isSyncing: Boolean = false,
     val notice: String? = null,
     val error: ChatError? = null,
-    // Whether the session answering this conversation is on (PRD-1 AC12), and
+    // Whether the session answering this conversation is on (PRD-1 AC15), and
     // the turn-on's own in-flight flag and failure — kept apart from the
     // conversation's so a failed status read never looks like a failed send,
     // and neither hides the other. Null is "not read yet", which the screen
@@ -47,7 +47,7 @@ data class ChatUiState(
 
     /**
      * Only an archived session is turned on from here, and only one tap at a
-     * time (PRD-1 AC12).
+     * time (PRD-1 AC15).
      */
     val canPowerOn: Boolean get() = sessionPower?.powerState?.canPowerOn == true && !isPoweringOn
 }
@@ -67,6 +67,37 @@ data class ChatTasksUiState(
 ) {
     val isLoading: Boolean get() = !hasLoaded && error == null
     val isEmpty: Boolean get() = hasLoaded && error == null && tasks.isEmpty()
+}
+
+/**
+ * Where the separate monitor stands, as the summary line and the panel read it.
+ *
+ * [view] keeps the last answer that arrived. An error does **not** clear it the
+ * way a failed task read clears the list: the monitor's queue is on the
+ * session's own volume and did not stop existing because this read failed, and
+ * blanking it would turn one failed request into "there is nothing there".
+ * [error] beside it is what says the reading is stale.
+ */
+data class ChatMonitorUiState(
+    val view: ChatMonitor? = null,
+    val hasLoaded: Boolean = false,
+    val error: ChatMonitorError? = null,
+) {
+    val isLoading: Boolean get() = !hasLoaded && error == null
+    val summary: ChatMonitorSummary? get() = view?.summary()
+}
+
+/**
+ * One turn's log, which is its own read because it reaches the monitor's own
+ * conversation and so can wake the session. [receipt] is which turn is open;
+ * null is the sheet being closed.
+ */
+data class ChatMonitorLogUiState(
+    val receipt: String? = null,
+    val log: ChatMonitorLog? = null,
+    val error: ChatMonitorLogError? = null,
+) {
+    val isLoading: Boolean get() = receipt != null && log == null && error == null
 }
 
 /**
@@ -160,16 +191,44 @@ data class ChatTaskMaterialsUiState(
         this.taskId == taskId && signal == want && error == null && (hasLoaded || isLoading)
 }
 
-data class ChatTaskRequestUiState(
+data class ChatTaskReviewAnswerUiState(
     val taskId: String = "",
     val isStoring: Boolean = false,
     val stored: ChatTaskTurnRef? = null,
     val replayed: Boolean = false,
-    // What became of telling the monitor, when there was something to tell.
-    // Null is "nothing to tell", which the pane says as neither success nor
-    // failure of a handover — because there was none.
-    val relay: ChatTaskRequestRelay? = null,
-    val error: ChatTaskRequestError? = null,
+    val error: ChatTaskReviewAnswerError? = null,
+)
+
+/**
+ * The picker of in-flight requests, as a person opened it (AC12).
+ *
+ * [open] is separate from [list] being null because the three are three
+ * different screens: not open, open and reading, open with an answer. Folding
+ * them together would draw an empty list while the read is still out, which
+ * says "nothing of yours is running" before anybody asked.
+ */
+data class ChatRequestsUiState(
+    val open: Boolean = false,
+    val list: ChatRequestList? = null,
+    val error: ChatRequestsError? = null,
+) {
+    val isLoading: Boolean get() = open && list == null && error == null
+}
+
+/**
+ * One intent being conveyed, and what became of it.
+ *
+ * [outcome] holds a refusal too — a refusal is an answer about the request, with
+ * its own state and the platform's reason, and [error] is only for an intent
+ * that could not be answered at all.
+ */
+data class ChatStopUiState(
+    /** Which request is being named — the server's key, so it is stable across
+     * this session's two conversations. */
+    val key: String = "",
+    val isSending: Boolean = false,
+    val outcome: ChatStopOutcome? = null,
+    val error: ChatStopError? = null,
 )
 
 class ChatViewModel(
@@ -181,17 +240,49 @@ class ChatViewModel(
     private val _state = MutableStateFlow(ChatUiState())
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
 
+    // The reading position of the message list lives here because this view
+    // model is what survives the user moving to another tab — the screen and
+    // its LazyListState do not.
+    internal val scrollMemory = ChatScrollMemory()
+
+    private val _requests = MutableStateFlow(ChatRequestsUiState())
+    val requests: StateFlow<ChatRequestsUiState> = _requests.asStateFlow()
+
+    private val _stop = MutableStateFlow(ChatStopUiState())
+    val stop: StateFlow<ChatStopUiState> = _stop.asStateFlow()
+
+    // requestsReadSeq orders the picker's reads the way the other read
+    // sequences order theirs: closing and reopening moves it, so an answer for
+    // a picker nobody has open lands nowhere.
+    private var requestsReadSeq = 0L
+
     private val _tasks = MutableStateFlow(ChatTasksUiState())
     val tasks: StateFlow<ChatTasksUiState> = _tasks.asStateFlow()
 
-    private val _taskRequest = MutableStateFlow(ChatTaskRequestUiState())
-    val taskRequest: StateFlow<ChatTaskRequestUiState> = _taskRequest.asStateFlow()
+    private val _monitor = MutableStateFlow(ChatMonitorUiState())
+    val monitor: StateFlow<ChatMonitorUiState> = _monitor.asStateFlow()
+
+    private val _monitorLog = MutableStateFlow(ChatMonitorLogUiState())
+    val monitorLog: StateFlow<ChatMonitorLogUiState> = _monitorLog.asStateFlow()
+
+    private var monitorReadSeq = 0L
+
+    private val _taskReviewAnswer = MutableStateFlow(ChatTaskReviewAnswerUiState())
+    val taskReviewAnswer: StateFlow<ChatTaskReviewAnswerUiState> = _taskReviewAnswer.asStateFlow()
 
     private val _taskTurns = MutableStateFlow(ChatTaskTurnsUiState())
     val taskTurns: StateFlow<ChatTaskTurnsUiState> = _taskTurns.asStateFlow()
 
     private val _taskMaterials = MutableStateFlow(ChatTaskMaterialsUiState())
     val taskMaterials: StateFlow<ChatTaskMaterialsUiState> = _taskMaterials.asStateFlow()
+
+    // The composer's unsent words. They live here, not on the screen, because
+    // this view model outlives the chat tab's composable and the screen does
+    // not (PRD-AI채팅.AC14). It is the task panel's request draft's opposite
+    // number and never the same storage: one is per task, this one is per
+    // conversation.
+    private val _draft = MutableStateFlow(ChatDraft())
+    val draft: StateFlow<ChatDraft> = _draft.asStateFlow()
 
     // The newest message id a read has delivered — not one appended by send,
     // which could be newer than a reply the polls have not fetched yet.
@@ -246,8 +337,192 @@ class ChatViewModel(
         }
     }
 
-    fun send(content: String, onSent: () -> Unit) {
-        viewModelScope.launch { if (performSend(content)) onSent() }
+    /**
+     * Polls where the monitor stands while the summary line is on screen.
+     *
+     * The summary line is always on screen in the chat tab, so this runs with
+     * it — the read is passive on the platform's side (it restores nothing and
+     * queues the monitor nothing), which is what makes polling it acceptable at
+     * all. The log read is not polled, ever: it reaches the monitor's own
+     * conversation and would wake the session on a timer.
+     */
+    suspend fun pollMonitorWhileVisible() {
+        while (coroutineContext.isActive) {
+            loadMonitor()
+            delay(if (_state.value.isReplying) TASKS_REPLY_POLL_MILLIS else TASKS_IDLE_POLL_MILLIS)
+        }
+    }
+
+    internal suspend fun loadMonitor() {
+        val mine = ++monitorReadSeq
+        try {
+            val view = api.chatMonitor()
+            if (mine != monitorReadSeq) return
+            _monitor.update { ChatMonitorUiState(view = view, hasLoaded = true, error = null) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (mine != monitorReadSeq) return
+            // The last answer is kept. What failed is this read, and the
+            // monitor's queue is on the session's own volume — clearing it
+            // would draw a failed request as an empty monitor.
+            _monitor.update { it.copy(hasLoaded = true, error = ChatMonitorError.from(e)) }
+        }
+    }
+
+    /**
+     * Opens one turn's log. This is the one gesture in the panel that reaches
+     * the monitor's conversation, so it happens on a person's tap and nowhere
+     * else.
+     */
+    fun openMonitorLog(receipt: String) {
+        if (receipt.isBlank()) return
+        _monitorLog.value = ChatMonitorLogUiState(receipt = receipt)
+        viewModelScope.launch { loadMonitorLog(receipt) }
+    }
+
+    /** One read of where the monitor stands, for the panel's retry. */
+    fun retryMonitor() {
+        viewModelScope.launch { loadMonitor() }
+    }
+
+    fun closeMonitorLog() {
+        _monitorLog.value = ChatMonitorLogUiState()
+    }
+
+    fun retryMonitorLog() {
+        val receipt = _monitorLog.value.receipt ?: return
+        _monitorLog.value = ChatMonitorLogUiState(receipt = receipt)
+        viewModelScope.launch { loadMonitorLog(receipt) }
+    }
+
+    internal suspend fun loadMonitorLog(receipt: String) {
+        try {
+            val log = api.chatMonitorLog(receipt)
+            // A reply for a turn the person has since closed or swapped is
+            // dropped rather than shown under the receipt now open.
+            if (_monitorLog.value.receipt != receipt) return
+            _monitorLog.update { it.copy(log = log, error = null) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (_monitorLog.value.receipt != receipt) return
+            _monitorLog.update { it.copy(log = null, error = ChatMonitorLogError.from(e)) }
+        }
+    }
+
+    /**
+     * Opens the picker and reads it once.
+     *
+     * Once, not on a timer: the read costs one platform read per candidate, and
+     * the screen that shows it has no reason to refresh while nobody is looking.
+     * Reopening reads again, which is the refresh.
+     */
+    fun openRequests() {
+        beginRequests()
+        viewModelScope.launch { loadRequests() }
+    }
+
+    /** Opens the picker without reading it, so the sheet appears at once. */
+    internal fun beginRequests() {
+        _requests.value = ChatRequestsUiState(open = true)
+        _stop.value = ChatStopUiState()
+    }
+
+    fun closeRequests() {
+        requestsReadSeq++
+        _requests.value = ChatRequestsUiState()
+        _stop.value = ChatStopUiState()
+    }
+
+    /** Reads the picker again, for its retry and for after one intent. */
+    fun retryRequests() {
+        if (!_requests.value.open) return
+        _requests.update { it.copy(list = null, error = null) }
+        viewModelScope.launch { loadRequests() }
+    }
+
+    internal suspend fun loadRequests() {
+        val mine = ++requestsReadSeq
+        try {
+            val list = api.chatRequests()
+            if (mine != requestsReadSeq) return
+            _requests.update { it.copy(list = list, error = null) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (mine != requestsReadSeq) return
+            // The list is dropped on a failure, unlike the monitor's: this one
+            // is the set a person is about to act on, and a stale row offered as
+            // stoppable would name a request that has since ended.
+            _requests.update { it.copy(list = null, error = ChatRequestsError.from(e)) }
+        }
+    }
+
+    /**
+     * Conveys one intent to the single request [messageId] names.
+     *
+     * [intentId] is the app's idempotency key, so a retry after an answer that
+     * never arrived is the same intent rather than a second one. A refusal lands
+     * in [stop].outcome with the request's own state — it is an answer, and it
+     * is **not** queued for whatever runs next.
+     *
+     * The picker is read again afterwards either way: the request that was
+     * named has moved, and a row still drawn as running would offer to stop it
+     * twice.
+     */
+    fun stopRequest(key: String, intentId: String, text: String, onDelivered: () -> Unit = {}) {
+        if (key.isBlank() || _stop.value.isSending) return
+        viewModelScope.launch { if (conveyStop(key, intentId, text)) onDelivered() }
+    }
+
+    internal suspend fun conveyStop(key: String, intentId: String, text: String): Boolean {
+        _stop.value = ChatStopUiState(key = key, isSending = true)
+        val delivered = performStop(key, intentId, text)
+        // Either way the request that was named has moved, and a row still
+        // drawn as running would offer to stop it twice.
+        if (_requests.value.open) loadRequests()
+        return delivered
+    }
+
+    private suspend fun performStop(key: String, intentId: String, text: String): Boolean {
+        try {
+            val outcome = api.stopChatRequest(key, intentId, text)
+            _stop.update { it.copy(isSending = false, outcome = outcome, error = null) }
+            // Only a delivery is a sent message; a refusal leaves the words in
+            // the composer so the person can aim them somewhere real.
+            return outcome.delivery == ChatStopDelivery.DELIVERED ||
+                outcome.delivery == ChatStopDelivery.REPLAYED
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _stop.update { it.copy(isSending = false, outcome = null, error = ChatStopError.from(e)) }
+            return false
+        }
+    }
+
+    /** Takes down what is being written, exactly as typed — newlines and all. */
+    fun editDraft(text: String) {
+        _draft.update { it.copy(text = text) }
+    }
+
+    fun send() {
+        viewModelScope.launch { performSendingDraft() }
+    }
+
+    /**
+     * Sends what is in the composer and clears it only once the backend has
+     * taken it, so a failure leaves the words to retry.
+     *
+     * Only the words that went out are cleared: the field stays editable while
+     * a send is in flight, and clearing outright would swallow whatever was
+     * typed in the meantime.
+     */
+    internal suspend fun performSendingDraft(): Boolean {
+        val sent = _draft.value.text
+        if (!performSend(sent)) return false
+        _draft.update { if (it.text == sent) it.copy(text = "") else it }
+        return true
     }
 
     fun cancelQueued() {
@@ -284,7 +559,7 @@ class ChatViewModel(
      * their own words. It is the turn rather than a choice id because what
      * makes a pick current is that turn still being the task's latest.
      */
-    fun storeTaskRequest(
+    fun storeTaskReviewAnswer(
         task: ChatTask,
         requestID: String,
         request: String,
@@ -293,7 +568,7 @@ class ChatViewModel(
         onChoiceStale: () -> Unit = {},
     ) {
         viewModelScope.launch {
-            runTaskRequest(task, requestID, request, choiceTurnId, onStored, onChoiceStale)
+            runTaskReviewAnswer(task, requestID, request, choiceTurnId, onStored, onChoiceStale)
         }
     }
 
@@ -312,7 +587,7 @@ class ChatViewModel(
      * saying "검토" until the next poll came round; with a local edit instead, a
      * late reply could show a status the ledger never had.
      */
-    internal suspend fun runTaskRequest(
+    internal suspend fun runTaskReviewAnswer(
         task: ChatTask,
         requestID: String,
         request: String,
@@ -320,13 +595,18 @@ class ChatViewModel(
         onStored: () -> Unit,
         onChoiceStale: () -> Unit = {},
     ) {
-        if (performTaskRequest(task, requestID, request, choiceTurnId)) {
+        if (performTaskReviewAnswer(task, requestID, request, choiceTurnId)) {
             onStored()
             loadTasks()
             return
         }
-        if (_taskRequest.value.error == ChatTaskRequestError.STALE_CHOICE) {
+        if (_taskReviewAnswer.value.error == ChatTaskReviewAnswerError.STALE_CHOICE) {
             onChoiceStale()
+            loadTasks()
+        }
+        // The task finished under the open pane: re-read it so the pane shows
+        // it finished and stops offering a box that cannot be stored.
+        if (_taskReviewAnswer.value.error == ChatTaskReviewAnswerError.CLOSED) {
             loadTasks()
         }
     }
@@ -539,46 +819,45 @@ class ChatViewModel(
     }
 
     /** Clears the last request's outcome once the panel has shown it. */
-    fun dismissTaskRequest() {
-        _taskRequest.update { it.copy(stored = null, replayed = false, relay = null, error = null) }
+    fun dismissTaskReviewAnswer() {
+        _taskReviewAnswer.update { it.copy(stored = null, replayed = false, error = null) }
     }
 
-    internal suspend fun performTaskRequest(
+    internal suspend fun performTaskReviewAnswer(
         task: ChatTask,
         requestID: String,
         request: String,
         choiceTurnId: Long = 0,
     ): Boolean {
-        val text = chatTaskRequestText(request)
+        val text = chatTaskReviewAnswerText(request)
         if (text.isEmpty()) return false
         // A second tap while the first is in flight would store the request
         // twice if the backend had not seen the first one yet; the panel also
         // disables its button, and this is the guard that holds when a tap gets
         // through anyway. The request id makes the retry of a lost answer safe,
         // and this makes the double tap unnecessary.
-        if (_taskRequest.value.isStoring) return false
-        if (text.toByteArray(Charsets.UTF_8).size > CHAT_TASK_REQUEST_MAX_BYTES) {
-            _taskRequest.value = ChatTaskRequestUiState(taskId = task.id, error = ChatTaskRequestError.INVALID)
+        if (_taskReviewAnswer.value.isStoring) return false
+        if (text.toByteArray(Charsets.UTF_8).size > CHAT_TASK_REVIEW_ANSWER_MAX_BYTES) {
+            _taskReviewAnswer.value = ChatTaskReviewAnswerUiState(taskId = task.id, error = ChatTaskReviewAnswerError.INVALID)
             return false
         }
-        _taskRequest.value = ChatTaskRequestUiState(taskId = task.id, isStoring = true)
+        _taskReviewAnswer.value = ChatTaskReviewAnswerUiState(taskId = task.id, isStoring = true)
         try {
-            val stored = api.storeChatTaskRequest(task.id, requestID, text, choiceTurnId)
+            val stored = api.storeChatTaskReviewAnswer(task.id, requestID, text, choiceTurnId)
             // Nothing is added to the conversation and no reply is awaited: the
             // request is the task's next turn now, and the parent finds it when
             // it next reads the task's open turns. Storing therefore works
             // while a reply is being written.
-            _taskRequest.value = ChatTaskRequestUiState(
+            _taskReviewAnswer.value = ChatTaskReviewAnswerUiState(
                 taskId = task.id,
                 stored = stored.turn,
                 replayed = stored.replayed,
-                relay = stored.relay,
             )
             return true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            _taskRequest.value = ChatTaskRequestUiState(taskId = task.id, error = ChatTaskRequestError.from(e))
+            _taskReviewAnswer.value = ChatTaskReviewAnswerUiState(taskId = task.id, error = ChatTaskReviewAnswerError.from(e))
             return false
         }
     }
@@ -648,6 +927,10 @@ class ChatViewModel(
                 queued = view.queued,
             )
         }
+        // Which conversation the unsent words belong to is settled here, where
+        // the conversation itself arrives — a read that turns out to be another
+        // conversation drops them instead of offering them under it.
+        _draft.update { it.belongingTo(view.conversation.id) }
         val newest = view.messages.lastOrNull()?.id ?: 0L
         cursor = if (merging) maxOf(cursor ?: 0L, newest) else newest
     }
@@ -693,7 +976,7 @@ class ChatViewModel(
     /**
      * Turns this conversation's session back on. The same session comes back —
      * the backend restores the one its own row names — so the conversation
-     * carries on in it and no second session appears (PRD-1 AC12 · AC4).
+     * carries on in it and no second session appears (PRD-1 AC15 · AC4).
      */
     internal suspend fun performPowerOn() {
         if (!_state.value.canPowerOn) return
@@ -813,7 +1096,7 @@ class ChatViewModel(
     companion object {
         // What one stored request may carry. The backend and the ledger bound
         // it too; this is the app saying so before the hop.
-        const val CHAT_TASK_REQUEST_MAX_BYTES = 4_000
+        const val CHAT_TASK_REVIEW_ANSWER_MAX_BYTES = 4_000
 
         // One history page: small enough that the first page is quick and the
         // rest is one tap away.

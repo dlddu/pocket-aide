@@ -10,7 +10,7 @@ import (
 
 // GetChatSession handles GET /api/chat/session: whether the codex session
 // answering the caller's own conversation is on, and the detail the tab shows
-// beside that (PRD-1 AC12).
+// beside that (PRD-1 AC15).
 //
 // Both the session and whose conversation it is come from the signed in user's
 // row, so this route takes no parameters and cannot be pointed at another
@@ -37,7 +37,7 @@ func GetChatSession(engine *chat.Engine) http.HandlerFunc {
 }
 
 // PowerOnChatSession handles POST /api/chat/session/power: turns the session
-// answering the caller's own conversation back on (PRD-1 AC12).
+// answering the caller's own conversation back on (PRD-1 AC15).
 //
 // It restores the session the conversation row already names — the same
 // explicit restore the sessions tab offers (PRD-11 AC9) — so the conversation

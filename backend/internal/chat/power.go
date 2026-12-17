@@ -12,7 +12,7 @@ import (
 )
 
 // Whether the codex session answering the conversation is up, and turning it
-// back on when it is not (PRD-1 AC12).
+// back on when it is not (PRD-1 AC15).
 //
 // Both are the platform's own answers about one session — the one the signed
 // in user's conversation row points at — called with the chat tab's tenant,

@@ -9,7 +9,7 @@ import java.time.Instant
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-// PRD-1 AC12: whether the codex session answering this conversation is on, and
+// PRD-1 AC15: whether the codex session answering this conversation is on, and
 // turning it back on when it is not. The backend asks the platform about that
 // one session — the one this user's conversation points at — and never reads
 // its transcript, so this can be polled without restoring an archived session

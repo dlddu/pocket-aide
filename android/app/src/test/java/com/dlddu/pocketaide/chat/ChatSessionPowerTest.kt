@@ -14,7 +14,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
-// PRD-1 AC12: the chat tab shows whether the session answering this
+// PRD-1 AC15: the chat tab shows whether the session answering this
 // conversation is on, and turns that same session back on when it is not.
 class ChatSessionPowerTest {
     private val server = MockWebServer()
@@ -117,7 +117,7 @@ class ChatSessionPowerTest {
         assertTrue(vm.state.value.sessionPower!!.detail().contains("hibernating"))
     }
 
-    // PRD-1 AC12: the turn-on is one request with no session id — the backend
+    // PRD-1 AC15: the turn-on is one request with no session id — the backend
     // restores the one answering this user — and what it says is what the
     // screen shows.
     @Test
@@ -168,7 +168,7 @@ class ChatSessionPowerTest {
         assertEquals(ChatSessionPowerState.OFF, vm.state.value.sessionPower?.powerState)
     }
 
-    // PRD-1 AC12 · PRD-11 AC11: the refusals the tab explains differently are
+    // PRD-1 AC15 · PRD-11 AC11: the refusals the tab explains differently are
     // told apart by the backend's status and code.
     @Test
     fun refusalsAreToldApart() = runTest {

@@ -7,13 +7,15 @@ import SwiftUI
 // conversation, no "new chat"), and the composer's round button sends (voice
 // mode is not built yet). Under the header rule is the one thing the mockup
 // does not draw: whether the session answering this conversation is on, with
-// the way to turn it back on (PRD-1 AC12 · 허용목록 S13).
+// the way to turn it back on (PRD-1 AC15 · 허용목록 S14).
 struct ChatTab: View {
     @EnvironmentObject private var auth: AppAuthCoordinator
     @Environment(\.scenePhase) private var scenePhase
-    @StateObject private var viewModel = ChatViewModel(api: nil)
-    @State private var draft = ""
+    // Held by the root rather than by this view, because the unsent draft it
+    // carries has to outlive leaving the tab (PRD-AI채팅.AC14).
+    @ObservedObject var viewModel: ChatViewModel
     @State private var followsLatest = true
+    @State private var showsListEnd = false
 
     private let area: DesignTokens.Area = .aiChat
     private static let bottomAnchor = "chat.messages.bottom"
@@ -111,7 +113,7 @@ struct ChatTab: View {
     }
 
     /// Whether the session answering this conversation is on, and the way to
-    /// turn it back on when it is not (PRD-1 AC12). It sits under the header
+    /// turn it back on when it is not (PRD-1 AC15). It sits under the header
     /// rule rather than in the header's round buttons: it is a state first —
     /// the button appears only for an archived session, which is the one case
     /// there is something to turn on.
@@ -243,14 +245,51 @@ struct ChatTab: View {
                         followsLatest = false
                     }
                 }
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    Self.isAtEnd(
+                        visibleMaxY: geometry.visibleRect.maxY,
+                        contentHeight: geometry.contentSize.height
+                    )
+                } action: { _, atEnd in
+                    showsListEnd = !atEnd
+                }
                 .onChange(of: viewModel.messages.count) { _, _ in follow(proxy) }
                 .onChange(of: viewModel.pending) { _, _ in follow(proxy) }
                 // A message held for after the reply is the newest thing on
                 // screen, so following the end (AC9) covers it too.
                 .onChange(of: viewModel.queued) { _, _ in follow(proxy) }
                 .onAppear { follow(proxy) }
+                .overlay(alignment: .bottomTrailing) {
+                    if showsListEnd {
+                        listEndButton(proxy).padding(DesignTokens.Spacing.lg)
+                    }
+                }
             }
         }
+    }
+
+    /// The way back to the newest message, over the list's bottom corner.
+    /// Filled with the card colour rather than left transparent like the
+    /// header's buttons: it sits on top of message bubbles, and an outline
+    /// alone would read as part of whichever bubble is behind it
+    /// (design-system components.md §3, `IconCircleButton.floating`). Taking it
+    /// hands following back to the list, so a reply that is still arriving is
+    /// followed again from here on.
+    private func listEndButton(_ proxy: ScrollViewProxy) -> some View {
+        Button {
+            followsLatest = true
+            proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+        } label: {
+            Image(systemName: "arrow.down")
+                .font(.system(size: 14, weight: .semibold))
+                .frame(width: Self.headerButtonSize, height: Self.headerButtonSize)
+                .background(Circle().fill(DesignTokens.Color.card(area)))
+                .overlay(Circle().stroke(DesignTokens.Color.rule(area), lineWidth: 1))
+                .foregroundStyle(DesignTokens.Color.ink(area))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("맨 아래로")
+        .accessibilityIdentifier("chat.listend.button")
     }
 
     /// Keeps the end of a streaming reply in view — instantly, because a reply
@@ -422,10 +461,10 @@ struct ChatTab: View {
     }
 
     private var composer: some View {
-        let canSend = viewModel.canSend && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let canSend = viewModel.canSend && !viewModel.draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return VStack(spacing: DesignTokens.Spacing.xs) {
             HStack(alignment: .bottom, spacing: DesignTokens.Spacing.sm) {
-                TextField("메시지를 입력하세요", text: $draft, axis: .vertical)
+                TextField("메시지를 입력하세요", text: $viewModel.draft.text, axis: .vertical)
                     .textInputAutocapitalization(.sentences)
                     .font(DesignTokens.Typography.font(size: DesignTokens.Typography.bodyLg))
                     .lineLimit(1...6)
@@ -441,10 +480,7 @@ struct ChatTab: View {
                     )
                     .accessibilityIdentifier("chat.composer.field")
                 Button {
-                    let text = draft
-                    Task {
-                        if await viewModel.send(text) { draft = "" }
-                    }
+                    Task { await viewModel.sendDraft() }
                 } label: {
                     Group {
                         if viewModel.isSending {
