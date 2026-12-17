@@ -214,18 +214,19 @@ func (a *Attachments) Put(ctx context.Context, userID, sessionID int64, filename
 		Bytes:    size,
 		SHA256:   hex.EncodeToString(digest.Sum(nil)),
 	}
+	// The conversation has to be this user's before anything is attached to it.
+	// Checked here rather than folded into the insert so the refusal is its own
+	// statement and reads as the ownership check it is.
+	if _, err := a.ownedSession(ctx, userID, sessionID); err != nil {
+		return Attachment{}, err
+	}
 	// The row goes in before the file is named, so a row never points at a file
 	// that is not there; a file with no row is unreachable and the sweep drops it.
-	res, err := a.db.ExecContext(ctx,
+	if _, err := a.db.ExecContext(ctx,
 		`INSERT INTO chat_attachments (id, user_id, session_id, filename, kind, bytes, sha256)
-		 SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM chat_sessions WHERE id = ? AND user_id = ?)`,
-		record.ID, userID, sessionID, record.Filename, string(record.Kind), record.Bytes, record.SHA256, sessionID, userID)
-	if err != nil {
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		record.ID, userID, sessionID, record.Filename, string(record.Kind), record.Bytes, record.SHA256); err != nil {
 		return Attachment{}, fmt.Errorf("insert chat attachment: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		// The conversation is not this user's, so there is nothing to attach to.
-		return Attachment{}, ErrNotFound
 	}
 	if err := os.Rename(tmpName, a.pathFor(record.ID, kind)); err != nil {
 		_, _ = a.db.ExecContext(ctx, `DELETE FROM chat_attachments WHERE id = ?`, record.ID)
@@ -237,6 +238,21 @@ func (a *Attachments) Put(ctx context.Context, userID, sessionID int64, filename
 		return Attachment{}, fmt.Errorf("reload chat attachment: %w", err)
 	}
 	return record, nil
+}
+
+// ownedSession reports that sessionID is userID's conversation, which is the
+// precondition for attaching anything to it.
+func (a *Attachments) ownedSession(ctx context.Context, userID, sessionID int64) (int64, error) {
+	var id int64
+	err := a.db.QueryRowContext(ctx,
+		`SELECT id FROM chat_sessions WHERE id = ? AND user_id = ?`, sessionID, userID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("lookup chat session: %w", err)
+	}
+	return id, nil
 }
 
 // pathFor is the only place an id becomes a path. The id is hex this process

@@ -17,12 +17,6 @@ CREATE TABLE IF NOT EXISTS chat_attachments (
     created_at INTEGER NOT NULL DEFAULT (unixepoch())
 );
 
--- Every lookup is "this user's attachments in this conversation", because that
--- pairing is what the backend has to enforce: the platform only sees one chat
--- tenant, so it cannot tell one user's photo from another's.
-CREATE INDEX IF NOT EXISTS idx_chat_attachments_owner
-    ON chat_attachments(user_id, session_id, id);
-
 -- The sweep reads oldest-first across every user.
 CREATE INDEX IF NOT EXISTS idx_chat_attachments_created
     ON chat_attachments(created_at);
