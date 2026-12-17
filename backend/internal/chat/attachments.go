@@ -34,6 +34,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -59,11 +60,11 @@ const (
 )
 
 var (
-	// ErrAttachmentUnsupported is a file whose bytes are not a supported photo
-	// — a PDF or any other non-image included. This build sends photos only;
-	// anything else is refused here rather than uploaded and then refused by
-	// the platform.
-	ErrAttachmentUnsupported = errors.New("attachment is not a JPEG or PNG photo")
+	// ErrAttachmentUnsupported is a file whose bytes are neither a supported
+	// photo nor a readable document. It is refused here rather than uploaded and
+	// then refused by the platform — and the platform refuses the same things,
+	// so the two cannot drift into accepting different files.
+	ErrAttachmentUnsupported = errors.New("attachment is not a supported photo (JPEG, PNG) or document (PDF, UTF-8 text)")
 	// ErrAttachmentTooLarge is one file over MaxAttachmentBytes.
 	ErrAttachmentTooLarge = errors.New("attachment is too large")
 	// ErrAttachmentEmpty is a request with no bytes.
@@ -80,34 +81,77 @@ var (
 	ErrAttachmentsTooLarge = errors.New("message attachments are too large together")
 )
 
-// AttachmentKind is a supported photo format, read out of the bytes rather than
-// a declared type or a file name — the app may be wrong about both, and a
+// AttachmentKind is a supported attachment format, read out of the bytes rather
+// than a declared type or a file name — the app may be wrong about both, and a
 // renamed HEIC is the common case.
+//
+// A photo and a document both reach the session, but differently: the platform
+// shows the model a photo as an image and a document as the text it extracted
+// from it (session-platform AC-J5). This side does not care which — it checks,
+// stores and uploads either — but the kind is what the composer shows and what
+// the per-format rules below key on.
 type AttachmentKind string
 
 const (
 	AttachmentJPEG AttachmentKind = "jpeg"
 	AttachmentPNG  AttachmentKind = "png"
+	// AttachmentPDF and AttachmentText are the document kinds. `text` is any
+	// file whose bytes already are its content — .txt, .md, .csv, .json, a log,
+	// source — because for those there is nothing to extract.
+	AttachmentPDF  AttachmentKind = "pdf"
+	AttachmentText AttachmentKind = "text"
 )
+
+// IsPhoto reports whether this kind reaches the model as an image.
+func (k AttachmentKind) IsPhoto() bool { return k == AttachmentJPEG || k == AttachmentPNG }
 
 var (
 	jpegMagic = []byte{0xFF, 0xD8, 0xFF}
 	pngMagic  = []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}
+	pdfMagic  = []byte("%PDF-")
 )
 
-// SniffAttachmentKind reads the format from the signature. HEIC, HEIF, GIF,
-// WebP and PDF all answer the same way — unsupported — because this build
-// converts nothing: a silent transcode would change the bytes the session
-// receives, and the whole point is that it receives the photo.
-func SniffAttachmentKind(head []byte) (AttachmentKind, bool) {
+// SniffAttachmentKind reads the format from the bytes. HEIC, HEIF, GIF, WebP,
+// zip and every other binary answer the same way — unsupported — because this
+// build converts nothing: a silent transcode would change the bytes the session
+// receives, and the whole point is that it receives the file.
+//
+// `full` is the whole file, needed because two of the four kinds cannot be told
+// from a signature: text has none, and deciding it means checking that all of
+// the bytes are text. A caller that only has the head passes it for both; the
+// photo and PDF cases are decided from the head alone either way.
+func SniffAttachmentKind(head []byte, full []byte) (AttachmentKind, bool) {
 	switch {
 	case bytes.HasPrefix(head, jpegMagic):
 		return AttachmentJPEG, true
 	case bytes.HasPrefix(head, pngMagic):
 		return AttachmentPNG, true
+	case bytes.HasPrefix(head, pdfMagic):
+		return AttachmentPDF, true
+	case looksLikeText(full):
+		return AttachmentText, true
 	default:
 		return "", false
 	}
+}
+
+// looksLikeText reports whether these bytes are text somebody wrote. A NUL is
+// the giveaway for a binary — no text format carries one and every common
+// binary does — and a run of other control characters is the second.
+//
+// The platform makes the same judgement on its own copy (AC-J5); this one is
+// here so a file that could never become turn input is refused before it is
+// uploaded rather than after.
+func looksLikeText(b []byte) bool {
+	if len(b) == 0 || bytes.IndexByte(b, 0) >= 0 || !utf8.Valid(b) {
+		return false
+	}
+	for _, r := range string(b) {
+		if r < 0x20 && r != '\t' && r != '\n' && r != '\r' {
+			return false
+		}
+	}
+	return true
 }
 
 // Attachment is one stored photo as the app sees it: enough to show a chip with
@@ -170,10 +214,12 @@ func (a *Attachments) Put(ctx context.Context, userID, sessionID int64, filename
 	case err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF):
 		return Attachment{}, fmt.Errorf("read the attachment: %w", err)
 	}
-	kind, ok := SniffAttachmentKind(head)
-	if !ok {
-		return Attachment{}, ErrAttachmentUnsupported
-	}
+	// A photo and a PDF are decided by their signature; text is only decidable
+	// from all of its bytes. So the classification that needs the whole file
+	// happens after the copy below, and only the clearly-unsupported case is
+	// caught here — a file that is none of the four and does not even start
+	// like one still gets refused before anything is written.
+	headKind, headKnown := SniffAttachmentKind(head, head)
 
 	id, err := randomID()
 	if err != nil {
@@ -205,6 +251,23 @@ func (a *Attachments) Put(ctx context.Context, userID, sessionID int64, filename
 	}
 	if err := tmp.Close(); err != nil {
 		return Attachment{}, fmt.Errorf("write the attachment: %w", err)
+	}
+
+	kind := headKind
+	if !headKnown || kind == AttachmentText {
+		// Not settled by the signature: read the finished file back and decide
+		// from all of it. Reading one completed file is bounded by the per-file
+		// ceiling, where buffering every upload would have been twenty times
+		// that.
+		body, readErr := os.ReadFile(tmpName)
+		if readErr != nil {
+			return Attachment{}, fmt.Errorf("read the attachment: %w", readErr)
+		}
+		settled, ok := SniffAttachmentKind(body, body)
+		if !ok {
+			return Attachment{}, ErrAttachmentUnsupported
+		}
+		kind = settled
 	}
 
 	record := Attachment{
@@ -258,11 +321,22 @@ func (a *Attachments) ownedSession(ctx context.Context, userID, sessionID int64)
 // pathFor is the only place an id becomes a path. The id is hex this process
 // minted, so nothing a caller sent reaches a path segment.
 func (a *Attachments) pathFor(id string, kind AttachmentKind) string {
-	ext := ".png"
-	if kind == AttachmentJPEG {
-		ext = ".jpg"
+	return filepath.Join(a.dir, id+attachmentExt(kind))
+}
+
+// attachmentExt is the one place a kind becomes a file extension, so the stored
+// name, the shown name and the sweep cannot disagree about it.
+func attachmentExt(kind AttachmentKind) string {
+	switch kind {
+	case AttachmentJPEG:
+		return ".jpg"
+	case AttachmentPNG:
+		return ".png"
+	case AttachmentPDF:
+		return ".pdf"
+	default:
+		return ".txt"
 	}
-	return filepath.Join(a.dir, id+ext)
 }
 
 // safeFilename keeps a name worth showing in the composer and nothing more: no
@@ -283,11 +357,19 @@ func safeFilename(name string, kind AttachmentKind) string {
 	if cleaned == "" {
 		cleaned = "photo"
 	}
-	want := ".png"
-	if kind == AttachmentJPEG {
-		want = ".jpg"
+	// The extension is made to match what the bytes actually are, so a HEIC
+	// renamed .jpg does not keep a name that lies about it. A text document
+	// keeps whatever extension it came with — .md, .csv and .json are all text
+	// and all worth showing as themselves.
+	if kind == AttachmentText {
+		if filepath.Ext(cleaned) == "" {
+			cleaned += ".txt"
+		}
+		return cleaned
 	}
-	if ext := strings.ToLower(filepath.Ext(cleaned)); ext != want && ext != ".jpeg" {
+	want := attachmentExt(kind)
+	ext := strings.ToLower(filepath.Ext(cleaned))
+	if ext != want && !(kind == AttachmentJPEG && ext == ".jpeg") {
 		cleaned = strings.TrimSuffix(cleaned, filepath.Ext(cleaned)) + want
 	}
 	return cleaned

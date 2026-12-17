@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -66,18 +67,21 @@ func TestSniffAttachmentKindReadsTheBytes(t *testing.T) {
 		kind chat.AttachmentKind
 		ok   bool
 	}{
-		"png":       {syntheticPNG(64), chat.AttachmentPNG, true},
-		"jpeg":      {syntheticJPEG(64), chat.AttachmentJPEG, true},
-		"pdf":       {[]byte("%PDF-1.7\n1 0 obj"), "", false},
-		"heic":      {append([]byte{0, 0, 0, 0x18}, []byte("ftypheic")...), "", false},
-		"gif":       {[]byte("GIF89a...."), "", false},
+		"png":  {syntheticPNG(64), chat.AttachmentPNG, true},
+		"jpeg": {syntheticJPEG(64), chat.AttachmentJPEG, true},
+		"pdf":  {[]byte("%PDF-1.7\n1 0 obj"), chat.AttachmentPDF, true},
+		"heic": {append([]byte{0, 0, 0, 0x18}, []byte("ftypheic")...), "", false},
+		// A real GIF carries binary after its header; the header on its own is
+		// just letters, and letters are text. The fixture has to be the real
+		// shape or it tests nothing.
+		"gif":       {append([]byte("GIF89a"), 0x10, 0x00, 0x10, 0x00, 0x80, 0x00), "", false},
 		"webp":      {append([]byte("RIFF\x00\x00\x00\x00"), []byte("WEBP")...), "", false},
-		"text":      {[]byte("not a photo at all"), "", false},
+		"text":      {[]byte("not a photo at all"), chat.AttachmentText, true},
 		"empty":     {nil, "", false},
 		"short png": {[]byte{0x89, 'P', 'N'}, "", false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			kind, ok := chat.SniffAttachmentKind(tc.in)
+			kind, ok := chat.SniffAttachmentKind(tc.in, tc.in)
 			if ok != tc.ok || kind != tc.kind {
 				t.Fatalf("SniffAttachmentKind = (%q, %v), want (%q, %v)", kind, ok, tc.kind, tc.ok)
 			}
@@ -93,10 +97,13 @@ func TestPutRefusesDisguisedAndUnsupported(t *testing.T) {
 	conv := attachConvID(t, store, 1)
 	ctx := context.Background()
 
+	// A PDF and a text file are no longer refused — both are supported
+	// documents now. What stays here is what is neither a photo nor a readable
+	// document, whatever the name claims.
 	for name, body := range map[string][]byte{
 		"heic named jpg": append([]byte{0, 0, 0, 0x18}, []byte("ftypheic")...),
-		"pdf named png":  []byte("%PDF-1.7\n1 0 obj"),
-		"text":           []byte("plain text"),
+		"zip named png":  append([]byte("PK\x03\x04"), bytes.Repeat([]byte{0x00}, 64)...),
+		"random binary":  append([]byte{0x00, 0x01}, bytes.Repeat([]byte{0xFE}, 64)...),
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := attachments.Put(ctx, 1, conv, "photo.jpg", bytes.NewReader(body))
@@ -574,4 +581,208 @@ func TestFailedDispatchKeepsAttachmentsAndDoesNotDuplicate(t *testing.T) {
 	if n := platform.uploadCount(); n != 1 {
 		t.Fatalf("%d uploads after one failure and one success, want 1 stored copy", n)
 	}
+}
+
+// syntheticPDF is the same shape the platform's tests build: a small valid PDF
+// whose content stream shows one sentence. Hand-built so the bytes under test
+// are visible in the source rather than hidden in a fixture.
+func syntheticPDF(sentence string) []byte {
+	content := []byte("BT /F1 24 Tf 72 700 Td (" + sentence + ") Tj ET\n")
+	objects := []string{
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
+		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content),
+	}
+	var out bytes.Buffer
+	out.WriteString("%PDF-1.4\n")
+	offsets := make([]int, 0, len(objects))
+	for i, obj := range objects {
+		offsets = append(offsets, out.Len())
+		fmt.Fprintf(&out, "%d 0 obj\n%s\nendobj\n", i+1, obj)
+	}
+	xref := out.Len()
+	fmt.Fprintf(&out, "xref\n0 %d\n0000000000 65535 f \n", len(objects)+1)
+	for _, off := range offsets {
+		fmt.Fprintf(&out, "%010d 00000 n \n", off)
+	}
+	fmt.Fprintf(&out, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, xref)
+	return out.Bytes()
+}
+
+// A document is checked and stored exactly as a photo is — the kind is what
+// differs, and it is read from the bytes.
+func TestPutStoresDocuments(t *testing.T) {
+	store, attachments, _ := newAttachments(t)
+	conv := attachConvID(t, store, 1)
+	ctx := context.Background()
+
+	for name, tc := range map[string]struct {
+		body []byte
+		kind chat.AttachmentKind
+	}{
+		"pdf":      {syntheticPDF("CONTRACT TEST SENTENCE 7Q4"), chat.AttachmentPDF},
+		"markdown": {[]byte("# 제목\n\n본문 한 단락입니다.\n"), chat.AttachmentText},
+		"csv":      {[]byte("name,amount\nfoo,10\nbar,20\n"), chat.AttachmentText},
+		"json":     {[]byte(`{"total": 38500, "currency": "KRW"}`), chat.AttachmentText},
+	} {
+		t.Run(name, func(t *testing.T) {
+			saved, err := attachments.Put(ctx, 1, conv, name, bytes.NewReader(tc.body))
+			if err != nil {
+				t.Fatalf("Put: %v", err)
+			}
+			if saved.Kind != tc.kind {
+				t.Fatalf("Kind = %q, want %q", saved.Kind, tc.kind)
+			}
+			// The bytes on disk are the bytes that arrived — a document is
+			// uploaded whole, and the platform extracts from the real file.
+			if saved.Bytes != int64(len(tc.body)) || saved.SHA256 != sha256Hex(tc.body) {
+				t.Fatalf("stored %d bytes / %s, sent %d / %s",
+					saved.Bytes, saved.SHA256[:12], len(tc.body), sha256Hex(tc.body)[:12])
+			}
+			file, err := attachments.Open(saved)
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			defer func() { _ = file.Close() }()
+			onDisk, err := os.ReadFile(file.Name())
+			if err != nil {
+				t.Fatalf("read: %v", err)
+			}
+			if sha256Hex(onDisk) != sha256Hex(tc.body) {
+				t.Fatal("the stored document is not the uploaded bytes")
+			}
+		})
+	}
+}
+
+// What is neither a photo nor a readable document is refused before it is ever
+// uploaded, and leaves nothing behind.
+func TestPutRefusesUnsupportedBinaries(t *testing.T) {
+	store, attachments, _ := newAttachments(t)
+	conv := attachConvID(t, store, 1)
+	ctx := context.Background()
+
+	for name, body := range map[string][]byte{
+		"zip":           append([]byte("PK\x03\x04"), bytes.Repeat([]byte{0x00}, 128)...),
+		"random binary": append([]byte{0x00, 0x7F}, bytes.Repeat([]byte{0xAB}, 256)...),
+		"heic":          append([]byte{0, 0, 0, 0x18}, []byte("ftypheic")...),
+		"invalid utf-8": {0xC3, 0x28, 0xA0, 0xA1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := attachments.Put(ctx, 1, conv, name, bytes.NewReader(body)); !errors.Is(err, chat.ErrAttachmentUnsupported) {
+				t.Fatalf("Put(%s) err = %v, want ErrAttachmentUnsupported", name, err)
+			}
+		})
+	}
+	entries, _ := os.ReadDir(attachments.Dir())
+	if len(entries) != 0 {
+		t.Fatalf("%d files left after refusals, want 0", len(entries))
+	}
+}
+
+// The per-file ceiling applies to documents exactly as it does to photos.
+func TestPutDocumentSizeBoundary(t *testing.T) {
+	store, attachments, _ := newAttachments(t)
+	conv := attachConvID(t, store, 1)
+	ctx := context.Background()
+
+	exact := bytes.Repeat([]byte("a"), chat.MaxAttachmentBytes)
+	saved, err := attachments.Put(ctx, 1, conv, "big.txt", bytes.NewReader(exact))
+	if err != nil {
+		t.Fatalf("Put at the limit: %v", err)
+	}
+	if saved.Bytes != chat.MaxAttachmentBytes || saved.Kind != chat.AttachmentText {
+		t.Fatalf("Put at the limit = %+v", saved)
+	}
+	over := bytes.Repeat([]byte("b"), chat.MaxAttachmentBytes+1)
+	if _, err := attachments.Put(ctx, 1, conv, "over.txt", bytes.NewReader(over)); !errors.Is(err, chat.ErrAttachmentTooLarge) {
+		t.Fatalf("Put one byte over err = %v, want ErrAttachmentTooLarge", err)
+	}
+}
+
+// A document's name keeps an extension that matches what its bytes are, and a
+// text document keeps the extension it came with.
+func TestDocumentFilenamesStayHonest(t *testing.T) {
+	store, attachments, _ := newAttachments(t)
+	conv := attachConvID(t, store, 1)
+	ctx := context.Background()
+
+	for name, tc := range map[string]struct {
+		given string
+		body  []byte
+		want  string
+	}{
+		"pdf keeps pdf":     {"계약서.pdf", syntheticPDF("A SENTENCE LONG ENOUGH"), "계약서.pdf"},
+		"pdf named png":     {"evil.png", syntheticPDF("A SENTENCE LONG ENOUGH"), "evil.pdf"},
+		"markdown keeps md": {"notes.md", []byte("# 제목\n본문\n"), "notes.md"},
+		"text with no ext":  {"notes", []byte("본문입니다\n"), "notes.txt"},
+		"text traversal":    {"../../etc/passwd", []byte("본문입니다\n"), "passwd.txt"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			saved, err := attachments.Put(ctx, 1, conv, tc.given, bytes.NewReader(tc.body))
+			if err != nil {
+				t.Fatalf("Put: %v", err)
+			}
+			if saved.Filename != tc.want {
+				t.Fatalf("Filename = %q, want %q", saved.Filename, tc.want)
+			}
+		})
+	}
+}
+
+// Documents are scoped, retried, pruned and mixed with photos exactly as photos
+// are: the rules are the attachment's, not the format's.
+func TestDocumentsFollowTheSameAttachmentRules(t *testing.T) {
+	store, attachments, _ := newAttachments(t)
+	ctx := context.Background()
+	mine := attachConvID(t, store, 1)
+	theirs := attachConvID(t, store, 2)
+	pdf := syntheticPDF("SHARED CONTRACT SENTENCE")
+
+	doc, err := attachments.Put(ctx, 1, mine, "c.pdf", bytes.NewReader(pdf))
+	if err != nil {
+		t.Fatalf("Put: %v", err)
+	}
+	photo, err := attachments.Put(ctx, 1, mine, "p.png", bytes.NewReader(syntheticPNG(512)))
+	if err != nil {
+		t.Fatalf("Put a photo: %v", err)
+	}
+
+	t.Run("a photo and a document in one message", func(t *testing.T) {
+		got, err := attachments.Resolve(ctx, 1, mine, []string{doc.ID, photo.ID})
+		if err != nil || len(got) != 2 {
+			t.Fatalf("Resolve = %v, err %v", got, err)
+		}
+		if got[0].Kind.IsPhoto() || !got[1].Kind.IsPhoto() {
+			t.Fatalf("the document and the photo were not told apart: %+v", got)
+		}
+	})
+
+	t.Run("another conversation cannot name it", func(t *testing.T) {
+		if _, err := attachments.Resolve(ctx, 2, theirs, []string{doc.ID}); !errors.Is(err, chat.ErrAttachmentNotFound) {
+			t.Fatalf("err = %v, want ErrAttachmentNotFound", err)
+		}
+	})
+
+	t.Run("a retry is the same document", func(t *testing.T) {
+		// The same bytes uploaded again is a second row here — the backend's
+		// ids are per-upload — but the platform stores it content-addressed, so
+		// the turn is still shown one file. What matters here is that the retry
+		// does not lose the first one.
+		if got, err := attachments.Resolve(ctx, 1, mine, []string{doc.ID}); err != nil || len(got) != 1 {
+			t.Fatalf("the first document is gone after a retry: %v", err)
+		}
+	})
+
+	t.Run("the 24-hour sweep takes documents too", func(t *testing.T) {
+		later := chat.NewAttachments(openSame(t, filepath.Join(attachments.Dir(), "..", "chat.db")), filepath.Join(attachments.Dir(), "..", "chat.db")).
+			WithClock(func() time.Time { return time.Now().Add(chat.AttachmentRetention + time.Minute) })
+		if err := later.Prune(ctx); err != nil {
+			t.Fatalf("Prune: %v", err)
+		}
+		if _, err := attachments.Resolve(ctx, 1, mine, []string{doc.ID}); !errors.Is(err, chat.ErrAttachmentNotFound) {
+			t.Fatalf("an expired document still resolves: %v", err)
+		}
+	})
 }

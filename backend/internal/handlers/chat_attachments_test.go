@@ -122,11 +122,15 @@ func TestUploadRefusalsCarryAReason(t *testing.T) {
 		body []byte
 		want int
 	}{
-		"pdf":        {[]byte("%PDF-1.7\n1 0 obj"), http.StatusUnsupportedMediaType},
-		"heic":       {append([]byte{0, 0, 0, 0x18}, []byte("ftypheic")...), http.StatusUnsupportedMediaType},
-		"empty":      {nil, http.StatusBadRequest},
-		"one over":   {photoPNG(chat.MaxAttachmentBytes + 1), http.StatusRequestEntityTooLarge},
-		"at the cap": {photoJPEG(chat.MaxAttachmentBytes), http.StatusCreated},
+		// A PDF is a supported document now, so it goes through; what stays
+		// refused is what is neither a photo nor a readable document.
+		"pdf":           {[]byte("%PDF-1.7\n1 0 obj\nstream\nBT (A LONG ENOUGH SENTENCE HERE) Tj ET\nendstream\n"), http.StatusCreated},
+		"text document": {[]byte("계약서 초안 본문입니다. 충분히 긴 문장.\n"), http.StatusCreated},
+		"heic":          {append([]byte{0, 0, 0, 0x18}, []byte("ftypheic")...), http.StatusUnsupportedMediaType},
+		"zip":           {append([]byte("PK\x03\x04"), bytes.Repeat([]byte{0x00}, 64)...), http.StatusUnsupportedMediaType},
+		"empty":         {nil, http.StatusBadRequest},
+		"one over":      {photoPNG(chat.MaxAttachmentBytes + 1), http.StatusRequestEntityTooLarge},
+		"at the cap":    {photoJPEG(chat.MaxAttachmentBytes), http.StatusCreated},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := upload(t, router, "f.bin", tc.body, 1)

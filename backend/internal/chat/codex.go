@@ -999,7 +999,12 @@ func (e *Engine) uploadAttachment(ctx context.Context, sessionID string, att Att
 		return "", 0, nil, err
 	}
 	defer func() { _ = file.Close() }()
-	status, raw, err := e.platform.Upload(ctx, "/sessions/"+url.PathEscape(sessionID)+"/attachments", file)
+	// The name rides along as a label: the platform introduces a document's
+	// extracted text to the model under it ("[첨부 문서: 계약서.pdf]"), and a
+	// turn carrying two contracts is only answerable if they can be told apart.
+	// It is sanitised on both sides and reaches no path (AC-J5).
+	path := "/sessions/" + url.PathEscape(sessionID) + "/attachments?filename=" + url.QueryEscape(att.Filename)
+	status, raw, err := e.platform.Upload(ctx, path, file)
 	if err != nil {
 		return "", 0, nil, err
 	}
