@@ -36,7 +36,7 @@ import org.junit.runner.RunWith
 // 뷰모델에 있다는 것이 이 왕복을 견디는 유일한 근거이고, 이 테스트는 화면이 쓰는
 // 그 배선(`ChatScreen` 과 같은 한 줄씩)을 그대로 두고 그것을 본다.
 //
-// 원장은 값으로 둔다 — 이 시험은 선 자리의 수명에 대한 것이고 서버에는 아무것도
+// 작업 기록은 값으로 둔다 — 이 시험은 선 자리의 수명에 대한 것이고 서버에는 아무것도
 // 묻지 않는다. API 주소는 닿지 않는 로컬 포트이고 어떤 읽기도 시작하지 않는다.
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -49,7 +49,7 @@ class ChatTaskDetailTabReturnTest {
         tasks = listOf(
             ChatTask(id = "t-review", title = "검토 대기", status = ChatTaskStatus.REVIEW),
             ChatTask(id = "t-running", title = "도는 작업", status = ChatTaskStatus.RUNNING),
-            ChatTask(id = "t-done", title = "끝난 작업", status = ChatTaskStatus.COMPLETED),
+            ChatTask(id = "t-done", title = "해낸 작업", status = ChatTaskStatus.COMPLETED),
         ),
         counts = mapOf(
             ChatTaskStatus.REVIEW to 1,
@@ -99,12 +99,12 @@ class ChatTaskDetailTabReturnTest {
             onTogglePanel = viewModel::togglePanel,
             pollTasks = {},
             taskListState = rememberLazyListState(),
-            filter = panel.filter,
+            filter = ChatTaskFilter(ChatTaskStatus.normaliseFilter(panel.filter.status), panel.filter.hideFinished),
             onFilterChange = viewModel::narrowTasks,
             openTask = ledger.tasks.firstOrNull { it.id == panel.openTaskId },
             onOpenTask = { viewModel.openTask(it.id) },
             onCloseTask = viewModel::closeTask,
-            taskRequest = ChatTaskRequestUiState(),
+            taskReviewAnswer = ChatTaskReviewAnswerUiState(),
             requestDraft = "",
             onRequestDraftChange = {},
             onChoicePicked = {},
@@ -161,16 +161,16 @@ class ChatTaskDetailTabReturnTest {
 
         compose.onNodeWithTag("chat.tasks.list").assertIsDisplayed()
         compose.onNodeWithTag("chat.tasks.detail").assertDoesNotExist()
-        // 그리고 그 목록은 원장을 그대로 그린 정상 목록이다.
+        // 그리고 그 목록은 작업 기록을 그대로 그린 정상 목록이다.
         compose.onNodeWithText("도는 작업").assertIsDisplayed()
-        compose.onNodeWithText("끝난 작업").assertIsDisplayed()
+        compose.onNodeWithText("해낸 작업").assertIsDisplayed()
     }
 
     @Test
     fun theWayTheListIsNarrowedSurvivesTheSameTrip() {
         start()
 
-        compose.onNodeWithTag("chat.tasks.hideCompleted").performClick()
+        compose.onNodeWithTag("chat.tasks.hideFinished").performClick()
         compose.onNodeWithTag("chat.tasks.filter.review").performClick()
         compose.waitForIdle()
 
@@ -178,9 +178,9 @@ class ChatTaskDetailTabReturnTest {
 
         // 좁힌 그대로다 — 탭을 다녀오는 것이 숨긴 일을 되살리거나 고른 칩을
         // 풀어 목록을 조용히 넓히지 않는다.
-        compose.onNodeWithText("완료 표시하기").assertIsDisplayed()
+        compose.onNodeWithText("끝난 작업 표시하기").assertIsDisplayed()
         compose.onNodeWithText("검토 대기").assertIsDisplayed()
         compose.onNodeWithText("도는 작업").assertDoesNotExist()
-        compose.onNodeWithText("끝난 작업").assertDoesNotExist()
+        compose.onNodeWithText("해낸 작업").assertDoesNotExist()
     }
 }

@@ -99,7 +99,7 @@ fun ChatTaskDetailPane(
     draft: String,
     onDraftChange: (String) -> Unit,
     onChoicePicked: (ChatTaskChoice) -> Unit,
-    request: ChatTaskRequestUiState,
+    request: ChatTaskReviewAnswerUiState,
     onStore: () -> Unit,
     turns: ChatTaskTurnsUiState,
     turnsOpen: Boolean,
@@ -139,6 +139,13 @@ fun ChatTaskDetailPane(
             // says "not recorded" rather than showing a blank.
             Field("무엇을 · 왜", task.description, "chat.tasks.detail.description")
             Field("완료 기준", task.completionCriteria, "chat.tasks.detail.criteria")
+            task.observation?.let { observation ->
+                observation.requestedAt?.let { Field("요청 접수", it, "chat.tasks.detail.round.requested") }
+                Field("관측 시각", observation.observedAt, "chat.tasks.detail.round.observed")
+                Field("관측 당시 담당", observation.owner, "chat.tasks.detail.round.owner")
+                Field("처리 결과 · 대기 이유", observation.evidence, "chat.tasks.detail.round.evidence")
+                Field("다음 확인 조건", observation.next, "chat.tasks.detail.round.next")
+            }
             // The materials for reviewing this task, read once for this task
             // when the pane opens. They are up here because a task in review is
             // opened to decide something, and the exchanges that hold the same
@@ -170,15 +177,33 @@ fun ChatTaskDetailPane(
             }
             task.waiting?.let { Waiting(it) }
             Box(Modifier.fillMaxWidth().height(RULE).background(DesignTokens.Colors.rule(DETAIL_AREA)))
-            offering?.let { ChoiceTurn(it) }
-            Choices(task.choices, onChoicePicked)
-            RequestField(
-                draft = draft,
-                onDraftChange = onDraftChange,
-                request = if (mine) request else ChatTaskRequestUiState(),
-                status = task.status,
-                onStore = onStore,
-            )
+            if (ChatTaskStatus.isFinished(task.status)) {
+                // Finished work takes no answer, so there is nothing to pick
+                // and no box to type in — only where the next step lives.
+                Note(
+                    CHAT_TASK_CLOSED_NOTE,
+                    DesignTokens.Colors.ink(DETAIL_AREA).copy(alpha = MUTED_OPACITY),
+                    "chat.tasks.detail.closed",
+                )
+            } else if (!chatTaskTakesReviewAnswer(task.status)) {
+                // Live work nobody asked anything of: there is no question to
+                // answer here, and what the person wants to add belongs in the
+                // chat, where the manager can act on it.
+                Note(
+                    CHAT_TASK_NOT_IN_REVIEW_NOTE,
+                    DesignTokens.Colors.ink(DETAIL_AREA).copy(alpha = MUTED_OPACITY),
+                    "chat.tasks.detail.notInReview",
+                )
+            } else {
+                offering?.let { ChoiceTurn(it) }
+                Choices(task.choices, onChoicePicked)
+                RequestField(
+                    draft = draft,
+                    onDraftChange = onDraftChange,
+                    request = if (mine) request else ChatTaskReviewAnswerUiState(),
+                    onStore = onStore,
+                )
+            }
             Box(Modifier.fillMaxWidth().height(RULE).background(DesignTokens.Colors.rule(DETAIL_AREA)))
             // Last, and closed until asked for: a long exchange must not push
             // what is being asked off the screen, and a closed one is read
@@ -266,7 +291,7 @@ private fun Field(label: String, value: String, tag: String) {
             color = ink.copy(alpha = MUTED_OPACITY),
         )
         Text(
-            if (recorded) value else "원장에 적혀 있지 않아요.",
+            if (recorded) value else "기록에 적혀 있지 않아요.",
             style = DesignTokens.Typography.style(DesignTokens.Typography.body),
             color = ink,
             modifier = Modifier
@@ -724,7 +749,7 @@ private fun Choices(choices: List<ChatTaskChoice>, onPicked: (ChatTaskChoice) ->
     val ink = DesignTokens.Colors.ink(DETAIL_AREA)
     Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)) {
         Text(
-            "이 작업에 보낼 요청",
+            "이 검토에 보낼 답변",
             style = DesignTokens.Typography.style(DesignTokens.Typography.caption2xs),
             color = ink.copy(alpha = MUTED_OPACITY),
         )
@@ -805,8 +830,7 @@ private fun Waiting(waiting: ChatTaskWaiting) {
 private fun RequestField(
     draft: String,
     onDraftChange: (String) -> Unit,
-    request: ChatTaskRequestUiState,
-    status: String,
+    request: ChatTaskReviewAnswerUiState,
     onStore: () -> Unit,
 ) {
     val ink = DesignTokens.Colors.ink(DETAIL_AREA)
@@ -850,7 +874,7 @@ private fun RequestField(
                 Text(
                     // Says what the tap does, including that a failed one is a
                     // retry rather than a second request.
-                    if (request.error != null) "다시 저장하기" else "요청 등록",
+                    if (request.error != null) "다시 보내기" else "답변 보내기",
                     style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm, FontWeight.Bold),
                     color = DesignTokens.Colors.card(DETAIL_AREA),
                 )
@@ -870,12 +894,12 @@ private fun RequestField(
         when {
             request.error != null -> Note(request.error.message, DesignTokens.StatusColors.failure(), "chat.tasks.detail.error")
             request.stored != null -> Note(
-                chatTaskRequestNote(request.replayed, request.relay),
+                chatTaskReviewAnswerNote(request.replayed),
                 ink.copy(alpha = MUTED_OPACITY),
                 "chat.tasks.detail.stored",
             )
             else -> Note(
-                chatTaskRequestHint(status),
+                chatTaskReviewAnswerHint(),
                 ink.copy(alpha = MUTED_OPACITY),
                 "chat.tasks.detail.hint",
             )
@@ -895,8 +919,9 @@ private fun Note(text: String, color: androidx.compose.ui.graphics.Color, tag: S
 
 
 /**
- * One task's turns, oldest first — the work itself, and the last thing on the
- * pane.
+ * One task's turns, newest first — the work itself, and the last thing on the
+ * pane. The latest exchange is at the top and "이전 내용 더 보기" adds older
+ * ones below it.
  *
  * Each turn is shown as the exchange it was: the person's words, the
  * instruction that went to the session doing the work, that session's own
@@ -1043,6 +1068,11 @@ private fun OpenTurns(
             )
 
             else -> {
+                // Newest first, which is the order the page arrives in: the
+                // latest exchange is at the top of the section, and "이전 내용
+                // 더 보기" underneath adds older ones below it. Each exchange
+                // stays one card, so a request and the answer to it are read
+                // together even though the cards themselves run backwards.
                 turns.turns.forEach { TurnCard(it) }
                 if (turns.hasMore) {
                     val shape = RoundedCornerShape(DesignTokens.Radius.chip)
