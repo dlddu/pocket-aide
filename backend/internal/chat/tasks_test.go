@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -61,6 +62,13 @@ type workLatest struct {
 
 func newWorkPlatform() *workPlatform {
 	return &workPlatform{rows: map[string][]workRow{}, status: map[string]int{}}
+}
+
+// Upload is unused by these tests: they drive paths that carry no photo.
+// It is here because chat.Platform has it, and a fake that answers 501
+// makes an accidental upload from one of these paths visible.
+func (p *workPlatform) Upload(context.Context, string, io.Reader) (int, []byte, error) {
+	return 501, nil, nil
 }
 
 func (p *workPlatform) Do(_ context.Context, method, path string, _ []byte) (int, []byte, error) {

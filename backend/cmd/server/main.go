@@ -107,7 +107,8 @@ func main() {
 	if err != nil {
 		log.Fatalf("chat session platform tokens: %v", err)
 	}
-	chatEngine := chat.NewEngine(chatStore, chatPlatform, slog.Default())
+	chatAttachments := chat.NewAttachments(conn, cfg.DatabasePath)
+	chatEngine := chat.NewEngine(chatStore, chatPlatform, slog.Default()).WithAttachments(chatAttachments)
 	chatPresence := chat.NewPresence()
 	// Process memory beside presence, for the same reason: these are minutes-old
 	// notes about one gesture, read by their owner while a fault is being
@@ -212,7 +213,9 @@ func main() {
 		p.Get("/api/routines/{id}/history/{day}", handlers.RoutineHistory(routineStore))
 		p.Get("/api/chat", handlers.GetChat(chatStore, chatEngine, chatPresence))
 		p.Get("/api/chat/tasks", handlers.GetChatTasks(chatEngine))
-		p.Post("/api/chat/messages", handlers.SendChatMessage(chatEngine))
+		p.Post("/api/chat/messages", handlers.SendChatMessage(chatStore, chatEngine))
+		p.Post("/api/chat/attachments", handlers.PostChatAttachment(chatStore, chatEngine))
+		p.Delete("/api/chat/attachments/{id}", handlers.DeleteChatAttachment(chatStore, chatEngine))
 		p.Delete("/api/chat/queue", handlers.CancelQueuedChatMessage(chatEngine))
 		p.Post("/api/chat/tasks/{taskID}/review-answers", handlers.PostChatTaskReviewAnswer(chatEngine))
 		p.Get("/api/chat/tasks/{taskID}/turns", handlers.GetChatTaskTurns(chatEngine))

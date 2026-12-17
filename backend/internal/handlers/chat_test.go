@@ -213,7 +213,7 @@ func newChatRouter(t *testing.T) (http.Handler, *chatPlatform, *chat.Engine) {
 	r.Get("/api/chat/tasks", handlers.GetChatTasks(engine))
 	r.Get("/api/chat/tasks/{taskID}/turns", handlers.GetChatTaskTurns(engine))
 	r.Post("/api/chat/tasks/{taskID}/review-answers", handlers.PostChatTaskReviewAnswer(engine))
-	r.Post("/api/chat/messages", handlers.SendChatMessage(engine))
+	r.Post("/api/chat/messages", handlers.SendChatMessage(store, engine))
 	r.Delete("/api/chat/queue", handlers.CancelQueuedChatMessage(engine))
 	r.Post("/api/chat/refresh-plugins", handlers.RefreshChatPlugins(engine))
 	r.Get("/api/chat/requests", handlers.GetChatRequests(engine))

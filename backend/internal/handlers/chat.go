@@ -137,6 +137,10 @@ func etagMatches(header, etag string) bool {
 
 type chatMessagePayload struct {
 	Content string `json:"content"`
+	// AttachmentIDs are photos already uploaded to POST /api/chat/attachments
+	// that this message carries. Raw so an app that predates attachments, which
+	// sends no such field, is told apart from one that sends an empty list.
+	AttachmentIDs json.RawMessage `json:"attachment_ids"`
 }
 
 // SendChatMessage handles POST /api/chat/messages. It stores the message and
@@ -145,7 +149,7 @@ type chatMessagePayload struct {
 // answering 202 either way; the reply arrives through GET /api/chat. The
 // first message of a codex session asks for a ChatGPT sign-in, and that
 // request is the reply.
-func SendChatMessage(engine *chat.Engine) http.HandlerFunc {
+func SendChatMessage(store *chat.Store, engine *chat.Engine) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		u, ok := auth.FromContext(r.Context())
 		if !ok {
@@ -159,7 +163,15 @@ func SendChatMessage(engine *chat.Engine) http.HandlerFunc {
 			return
 		}
 		content := strings.TrimSpace(body.Content)
-		if content == "" {
+		ids, idErr := decodeAttachmentIDs(body.AttachmentIDs)
+		if idErr != nil {
+			http.Error(w, "invalid attachment ids", http.StatusBadRequest)
+			return
+		}
+		// A message may be photos with no words — the composer allows sending
+		// an attachment on its own — so empty text is only an error when there
+		// is nothing attached either.
+		if content == "" && len(ids) == 0 {
 			http.Error(w, "content is required", http.StatusBadRequest)
 			return
 		}
@@ -167,7 +179,12 @@ func SendChatMessage(engine *chat.Engine) http.HandlerFunc {
 			http.Error(w, "content too long", http.StatusRequestEntityTooLarge)
 			return
 		}
-		msg, queued, err := engine.Queue(r.Context(), u.ID, content)
+		attachments, aErr := resolveSendAttachments(r.Context(), store, engine, u.ID, ids)
+		if aErr != nil {
+			writeAttachmentError(w, aErr)
+			return
+		}
+		msg, queued, err := engine.Queue(r.Context(), u.ID, content, attachments...)
 		if err != nil {
 			writeChatError(w, err)
 			return

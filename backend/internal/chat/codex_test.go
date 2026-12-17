@@ -2,9 +2,12 @@ package chat_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -31,6 +34,11 @@ type fakePlatform struct {
 	// onCreate runs once a create has made its session and before it answers.
 	onCreate    func()
 	writeStatus int // forced status for writes; 0 = normal
+	// uploaded is every attachment this platform stored, by digest, so a test
+	// can compare byte counts and hashes with what it sent.
+	uploaded     map[string][]byte
+	uploadPaths  []string
+	uploadStatus int // forced status for uploads; 0 = 200
 	// steerApplies makes /sessions/{id}/steer take the message into the
 	// running turn. Off by default: a platform that refuses is the case the
 	// queue tests exercise.
@@ -94,6 +102,30 @@ func (f *fakePlatform) endMarker(seq int) string {
 
 func marker(kind string, seq int, extra string) string {
 	return fmt.Sprintf("\x1esession-platform %s seq=%d%s\n", kind, seq, extra)
+}
+
+// Upload is the platform's attachment endpoint (session-platform AC-J5): it
+// stores what it is given and answers with the digest of those bytes, so a test
+// can check the backend uploaded the photo it meant to and nothing else.
+func (f *fakePlatform) Upload(ctx context.Context, path string, body io.Reader) (int, []byte, error) {
+	raw, err := io.ReadAll(body)
+	if err != nil {
+		return 0, nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.uploadStatus != 0 {
+		return f.uploadStatus, []byte(`{"error":"refused"}`), nil
+	}
+	sum := sha256.Sum256(raw)
+	digest := hex.EncodeToString(sum[:])
+	if f.uploaded == nil {
+		f.uploaded = map[string][]byte{}
+	}
+	// Content-addressed, as the real pod is: the same bytes twice is one file.
+	f.uploaded[digest] = raw
+	f.uploadPaths = append(f.uploadPaths, path)
+	return 200, []byte(fmt.Sprintf(`{"attachment":{"digest":%q,"bytes":%d,"kind":"png","stored":true}}`, digest, len(raw))), nil
 }
 
 func (f *fakePlatform) Do(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
