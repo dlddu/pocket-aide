@@ -62,6 +62,16 @@ class ChatTaskDetailMaterialsLoadingTest {
         description = "작업 $id 가 무엇을 why",
         completionCriteria = "작업 $id 는 머지되면 끝",
         turnsTotal = 3,
+        // 회차 관측도 작업 행이 들고 오는 값이다. 자료와 함께 오지 않으면
+        // 「본문은 떴는데 검토 자료만 아직」이 이 칸으로 되살아나므로, 이것도
+        // 같은 게이트 안에 있는지 함께 센다.
+        observation = TaskObservation(
+            turnId = 3,
+            observedAt = "2026-12-17 07:00",
+            owner = "monitor-1",
+            evidence = "작업 $id 의 처리 결과",
+            next = "작업 $id 의 다음 확인 조건",
+        ),
     )
 
     /** 그 작업의 자료가 실제로 있는 답. 첫 줄은 제목이 기록된 PR 이다. */
@@ -150,6 +160,8 @@ class ChatTaskDetailMaterialsLoadingTest {
         absent("chat.tasks.detail.title")
         absent("chat.tasks.detail.description")
         absent("chat.tasks.detail.criteria")
+        absent("chat.tasks.detail.round.observed")
+        absent("chat.tasks.detail.round.next")
         absent("chat.tasks.detail.materials")
         // 자료 영역만의 스피너는 더 이상 없다 — 그것이 「따로 로딩」의 모양이었다.
         absent("chat.tasks.detail.materials.loading")
@@ -178,6 +190,8 @@ class ChatTaskDetailMaterialsLoadingTest {
         absent("chat.tasks.detail.materials.loading")
         compose.onNodeWithTag("chat.tasks.detail.title").assertTextEquals("검토 대상")
         compose.onNodeWithTag("chat.tasks.detail.description").assertTextEquals("작업 t1 가 무엇을 why")
+        compose.onNodeWithTag("chat.tasks.detail.round.next")
+            .assertTextEquals("작업 t1 의 다음 확인 조건")
         compose.onNodeWithTag("chat.tasks.detail.materials").performScrollTo()
         compose.onNodeWithTag("chat.tasks.detail.materials.artifact.0.label", useUnmergedTree = true)
             .assertTextEquals("작업 t1 의 PR")
