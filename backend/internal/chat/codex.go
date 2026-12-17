@@ -26,12 +26,14 @@ import (
 // whose turns are framed by `\x1esession-platform input|output|end seq=N` lines.
 
 const (
-	// workloadCodex is session-platform's chat Codex type. It was "codex"
-	// until the platform split Codex into codex-chat and codex-task
-	// (session-platform AC-J1, 2026-11-07); a session made before the rename
-	// can still be listed under the old name, so adoption accepts both.
-	workloadCodex       = "codex-chat"
-	legacyWorkloadCodex = "codex"
+	// workloadCodex is the name a create request gives session-platform's chat
+	// Codex type. The platform takes it but has listed the session as
+	// codex-manager since its 2026-11-17 rename (session-platform AC-J1), and
+	// called the type "codex" before 2026-11-07. Adoption reads the list, so
+	// it accepts all three.
+	workloadCodex        = "codex-chat"
+	workloadCodexManager = "codex-manager"
+	legacyWorkloadCodex  = "codex"
 	// chatPlugin is the marketplace bundle whose skills the chat session runs
 	// with. The platform installs only what the create request names — it has
 	// no default for codex-chat since session-platform AC-A5 (2026-11-14).
@@ -945,7 +947,12 @@ func randomID() (string, error) {
 // carrying this user's name is adopted — before creating, and again when a
 // create fails — instead of leaving it orphaned. An adopted session is read
 // from its current end.
+//
+// It does not stop when the caller goes away: the platform finishes the create
+// regardless, and a session nobody recorded keeps the one login slot the next
+// send needs.
 func (e *Engine) openSession(ctx context.Context, userID, convID int64) (string, int64, error) {
+	ctx = context.WithoutCancel(ctx)
 	if id, end, ok := e.adoptSession(ctx, userID); ok {
 		return id, end, e.store.SetPlatform(ctx, userID, convID, id, end)
 	}
@@ -955,7 +962,7 @@ func (e *Engine) openSession(ctx context.Context, userID, convID int64) (string,
 		err = platformError("create", status, raw)
 	}
 	if err != nil {
-		if id, end, ok := e.adoptSession(context.WithoutCancel(ctx), userID); ok {
+		if id, end, ok := e.adoptSession(ctx, userID); ok {
 			e.logger.Warn("chat: adopted a codex session whose create failed", "user", userID, "session", id, "err", err)
 			return id, end, e.store.SetPlatform(ctx, userID, convID, id, end)
 		}
@@ -991,7 +998,7 @@ func (e *Engine) adoptSession(ctx context.Context, userID int64) (string, int64,
 	id, newest := "", time.Time{}
 	for _, s := range list.Sessions {
 		created, _ := time.Parse(time.RFC3339Nano, s.CreatedAt)
-		if s.Name == sessionName(userID) && (s.WorkloadType == workloadCodex || s.WorkloadType == legacyWorkloadCodex) && (id == "" || created.After(newest)) {
+		if s.Name == sessionName(userID) && chatWorkload(s.WorkloadType) && (id == "" || created.After(newest)) {
 			id, newest = s.ID, created
 		}
 	}
@@ -1003,6 +1010,12 @@ func (e *Engine) adoptSession(ctx context.Context, userID int64) (string, int64,
 		return "", 0, false
 	}
 	return id, end, true
+}
+
+// chatWorkload reports whether the platform's name for a listed session's type
+// is one of the chat Codex type's.
+func chatWorkload(name string) bool {
+	return name == workloadCodexManager || name == workloadCodex || name == legacyWorkloadCodex
 }
 
 // RefreshPlugins asks the codex session to fetch its plugin skills again,
