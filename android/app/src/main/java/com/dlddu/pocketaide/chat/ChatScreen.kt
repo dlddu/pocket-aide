@@ -28,14 +28,17 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -230,6 +233,7 @@ fun ChatScreen(api: ApiClient) {
         onSend = { viewModel.send(draft) { draft = "" } },
         onSync = viewModel::sync,
         onRefresh = viewModel::refreshPlugins,
+        onReset = viewModel::askToReset,
         onDismissNotice = viewModel::dismissNotice,
         onCancelQueued = viewModel::cancelQueued,
         listState = messageList,
@@ -405,6 +409,30 @@ fun ChatScreen(api: ApiClient) {
         },
     )
     }
+
+    // AC14: the history and the codex session behind it are gone for good, so
+    // the reset is confirmed once before it runs.
+    if (state.confirmingReset) {
+        val ink = DesignTokens.Colors.ink(CHAT_AREA)
+        AlertDialog(
+            onDismissRequest = viewModel::dismissResetConfirmation,
+            containerColor = DesignTokens.Colors.surface(CHAT_AREA),
+            titleContentColor = ink,
+            textContentColor = ink.copy(alpha = CHIP_TEXT_OPACITY),
+            title = { Text("대화를 초기화할까요?") },
+            text = { Text("이 대화의 기록과 이어 온 Codex 세션을 지워요. 다음 메시지부터 맥락 없이 새로 시작해요.") },
+            confirmButton = {
+                TextButton(onClick = viewModel::reset, modifier = Modifier.testTag("chat.reset.confirm")) {
+                    Text("초기화", color = DesignTokens.StatusColors.failure())
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissResetConfirmation) {
+                    Text("취소", color = DesignTokens.Colors.accent(CHAT_AREA))
+                }
+            },
+        )
+    }
 }
 
 /**
@@ -424,6 +452,7 @@ internal fun ChatPanes(
     onSend: () -> Unit,
     onSync: () -> Unit,
     onRefresh: () -> Unit,
+    onReset: () -> Unit = {},
     onDismissNotice: () -> Unit,
     onCancelQueued: () -> Unit,
     listState: androidx.compose.foundation.lazy.LazyListState,
@@ -528,6 +557,7 @@ internal fun ChatPanes(
                 onSend = onSend,
                 onSync = onSync,
                 onRefresh = onRefresh,
+                onReset = onReset,
                 onDismissNotice = onDismissNotice,
                 onCancelQueued = onCancelQueued,
                 listState = listState,
@@ -684,6 +714,7 @@ private fun Conversation(
     onSend: () -> Unit,
     onSync: () -> Unit,
     onRefresh: () -> Unit,
+    onReset: () -> Unit,
     onDismissNotice: () -> Unit,
     onCancelQueued: () -> Unit,
     listState: androidx.compose.foundation.lazy.LazyListState,
@@ -698,6 +729,7 @@ private fun Conversation(
             state,
             onSync = onSync,
             onRefresh = onRefresh,
+            onReset = onReset,
             panelOpen = panelOpen,
             onTogglePanel = onTogglePanel,
             onOpenRequests = onOpenRequests,
@@ -717,6 +749,7 @@ private fun Header(
     state: ChatUiState,
     onSync: () -> Unit,
     onRefresh: () -> Unit,
+    onReset: () -> Unit = {},
     // panelOpen is null in a narrow window, which has no second pane to open,
     // so no toggle is drawn there at all.
     panelOpen: Boolean? = null,
@@ -788,6 +821,16 @@ private fun Header(
                 description = "스킬 새로고침",
                 tag = "chat.refresh.button",
                 onClick = onRefresh,
+            )
+            // A bin rather than an arrow: the refresh and sync beside it are
+            // arrows, and this one does not read as either of them (AC14).
+            HeaderIconButton(
+                enabled = state.canReset,
+                isLoading = state.isResetting,
+                icon = Icons.Outlined.Delete,
+                description = "대화 초기화",
+                tag = "chat.reset.button",
+                onClick = onReset,
             )
         }
     }

@@ -183,3 +183,16 @@ suspend fun ApiClient.refreshChatPlugins(): ChatPluginRefresh =
         ChatEmptyPayload.serializer(),
         ChatPluginRefresh.serializer(),
     )
+
+/**
+ * PRD-1 AC14: empties the one conversation — the codex session that held it is
+ * deleted and the history cleared. The answer is that same conversation, now
+ * empty, in the shape [chat] returns.
+ */
+suspend fun ApiClient.resetChat(): ChatView =
+    post(
+        "/api/chat/reset",
+        ChatEmptyPayload(),
+        ChatEmptyPayload.serializer(),
+        ChatView.serializer(),
+    )

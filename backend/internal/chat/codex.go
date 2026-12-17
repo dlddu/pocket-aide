@@ -161,6 +161,9 @@ type Engine struct {
 	// intent for the same receipt.
 	stops     map[stopKey]stopRecord
 	stopOrder []stopKey
+	// discarded is the platform session a reset deleted, per user, kept out of
+	// adoption until a new session opens (Reset).
+	discarded map[int64]string
 	running   sync.WaitGroup
 }
 
@@ -173,6 +176,7 @@ func NewEngine(store *Store, platform Platform, logger *slog.Logger) *Engine {
 		poll: defaultPoll, now: time.Now, followOutage: defaultFollowOutage,
 		turns: map[int64]*Pending{}, retryAfter: map[int64]time.Time{},
 		caughtUp: map[int64]time.Time{}, catchUpEvery: defaultCatchUpEvery,
+		discarded: map[int64]string{},
 	}
 }
 
@@ -974,6 +978,9 @@ func (e *Engine) openSession(ctx context.Context, userID, convID int64) (string,
 	if err := json.Unmarshal(raw, &created); err != nil || created.ID == "" {
 		return "", 0, fmt.Errorf("decode created session: %w", err)
 	}
+	// A session of this user's own is open again, so the one a reset deleted
+	// no longer needs keeping out of adoption (AC14).
+	e.forgetDiscarded(userID)
 	return created.ID, 0, e.store.SetPlatform(ctx, userID, convID, created.ID, 0)
 }
 
@@ -995,9 +1002,13 @@ func (e *Engine) adoptSession(ctx context.Context, userID int64) (string, int64,
 	if json.Unmarshal(raw, &list) != nil {
 		return "", 0, false
 	}
+	discarded := e.discardedSession(userID)
 	id, newest := "", time.Time{}
 	for _, s := range list.Sessions {
 		created, _ := time.Parse(time.RFC3339Nano, s.CreatedAt)
+		if s.ID == discarded {
+			continue // reset away; it may still be listed while it terminates
+		}
 		if s.Name == sessionName(userID) && chatWorkload(s.WorkloadType) && (id == "" || created.After(newest)) {
 			id, newest = s.ID, created
 		}
@@ -1016,6 +1027,65 @@ func (e *Engine) adoptSession(ctx context.Context, userID int64) (string, int64,
 // is one of the chat Codex type's.
 func chatWorkload(name string) bool {
 	return name == workloadCodexManager || name == workloadCodex || name == legacyWorkloadCodex
+}
+
+// Reset starts the one conversation over (PRD-1 AC14): the codex session that
+// held it is deleted on the platform and the readable history goes — with
+// anything held for that session, a queued message included — leaving the same
+// conversation empty, so the next message opens a new session with no memory
+// of the old one. The platform is asked first, so a refused delete leaves the
+// history alone instead of orphaning a session that still holds a login slot.
+// Between turns only: a reply in progress answers ErrBusy rather than having
+// the turn it is following deleted out from under it.
+func (e *Engine) Reset(ctx context.Context, userID int64) (Session, error) {
+	conv, err := e.store.Conversation(ctx, userID)
+	if err != nil {
+		return Session{}, err
+	}
+	if !e.claim(userID) {
+		return Session{}, ErrBusy
+	}
+	defer e.release(userID)
+	if conv.platformSessionID != "" {
+		status, raw, err := e.platform.Do(ctx, http.MethodDelete, "/sessions/"+url.PathEscape(conv.platformSessionID), nil)
+		if err != nil {
+			return Session{}, err
+		}
+		switch status {
+		case http.StatusOK, http.StatusAccepted, http.StatusNoContent, http.StatusNotFound:
+			// Gone — or already gone, which the conversation outlives (AC4).
+		default:
+			return Session{}, platformError("delete", status, raw)
+		}
+		e.discard(userID, conv.platformSessionID)
+	}
+	return e.store.ResetConversation(ctx, userID, conv.ID)
+}
+
+// discard remembers the platform session a reset deleted, and forget drops it
+// once a session of this user's own is open again. A platform that still lists
+// a terminating session must not hand the old conversation back through
+// adoption (AC14). In memory only: a restart costs at most one adoption of a
+// session the platform agreed to delete.
+func (e *Engine) discard(userID int64, sessionID string) {
+	e.mu.Lock()
+	if e.discarded == nil {
+		e.discarded = map[int64]string{}
+	}
+	e.discarded[userID] = sessionID
+	e.mu.Unlock()
+}
+
+func (e *Engine) forgetDiscarded(userID int64) {
+	e.mu.Lock()
+	delete(e.discarded, userID)
+	e.mu.Unlock()
+}
+
+func (e *Engine) discardedSession(userID int64) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.discarded[userID]
 }
 
 // RefreshPlugins asks the codex session to fetch its plugin skills again,

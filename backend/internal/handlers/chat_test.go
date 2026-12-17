@@ -55,6 +55,8 @@ type chatPlatform struct {
 	// platform's own wire shape. Empty means the route is not there, which the
 	// engine reads as "cannot be asked" rather than "no monitor".
 	monitor string
+	// deleted is every session DELETE asked for, in order.
+	deleted []string
 }
 
 // seq of a receipt this fake issued, or 0 when it issued no such receipt.
@@ -113,6 +115,11 @@ func (p *chatPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.transcript[id] = ""
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]string{"id": id, "workloadType": body["workloadType"].(string)})
+	case r.Method == http.MethodDelete && strings.Count(path, "/") == 2 && strings.HasPrefix(path, "/sessions/"):
+		id := strings.Split(path, "/")[2]
+		p.deleted = append(p.deleted, id)
+		delete(p.transcript, id)
+		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodGet && strings.Count(path, "/") == 2 && strings.HasPrefix(path, "/sessions/"):
 		if _, ok := p.transcript[strings.Split(path, "/")[2]]; !ok {
 			w.WriteHeader(http.StatusNotFound)
@@ -216,6 +223,7 @@ func newChatRouter(t *testing.T) (http.Handler, *chatPlatform, *chat.Engine) {
 	r.Post("/api/chat/messages", handlers.SendChatMessage(engine))
 	r.Delete("/api/chat/queue", handlers.CancelQueuedChatMessage(engine))
 	r.Post("/api/chat/refresh-plugins", handlers.RefreshChatPlugins(engine))
+	r.Post("/api/chat/reset", handlers.ResetChat(engine))
 	r.Get("/api/chat/requests", handlers.GetChatRequests(engine))
 	r.Post("/api/chat/requests/{messageID}/stop", handlers.PostChatStopRequest(engine))
 	return r, platform, engine
@@ -464,5 +472,76 @@ func TestChat_RefreshPlugins(t *testing.T) {
 	platform.mu.Unlock()
 	if rec := chatDo(t, router, http.MethodPost, "/api/chat/refresh-plugins", nil, 1); rec.Code != http.StatusConflict {
 		t.Fatalf("refresh during a turn = %d", rec.Code)
+	}
+}
+
+// PRD-1 AC14: POST /api/chat/reset empties the one conversation — the codex
+// session is deleted on the platform, the history goes, and the answer is the
+// empty conversation itself. A platform that refuses keeps the history.
+func TestChat_Reset(t *testing.T) {
+	router, platform, engine := newChatRouter(t)
+	chatDo(t, router, http.MethodPost, "/api/chat/messages", map[string]string{"content": "hi"}, 1)
+	engine.Wait()
+	before := getChat(t, router, 1)
+	if len(before.Messages) != 2 {
+		t.Fatalf("history before reset = %+v", before.Messages)
+	}
+
+	// The platform's refusal is relayed as it is, like every other chat call.
+	platform.mu.Lock()
+	platform.status, platform.statusBody = http.StatusInternalServerError, ""
+	platform.mu.Unlock()
+	if rec := chatDo(t, router, http.MethodPost, "/api/chat/reset", nil, 1); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("reset with a refusing platform = %d %s", rec.Code, rec.Body)
+	}
+	if kept := getChat(t, router, 1); len(kept.Messages) != 2 {
+		t.Fatalf("history after a refused reset = %+v", kept.Messages)
+	}
+
+	platform.mu.Lock()
+	platform.status = 0
+	platform.mu.Unlock()
+	rec := chatDo(t, router, http.MethodPost, "/api/chat/reset", nil, 1)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reset = %d %s", rec.Code, rec.Body)
+	}
+	var view chatView
+	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	// One conversation, kept (AC4) — emptied, not replaced by a new one.
+	if view.Conversation.ID != before.Conversation.ID || len(view.Messages) != 0 ||
+		view.Pending != nil || view.Queued != nil || view.Conversation.Title != "" {
+		t.Fatalf("reset answer = %+v", view)
+	}
+	if after := getChat(t, router, 1); len(after.Messages) != 0 || after.Conversation.ID != before.Conversation.ID {
+		t.Fatalf("chat after reset = %+v", after)
+	}
+	platform.mu.Lock()
+	deleted := append([]string(nil), platform.deleted...)
+	platform.mu.Unlock()
+	if len(deleted) != 1 || deleted[0] != "cx1" {
+		t.Fatalf("deleted = %v, want the conversation's codex session", deleted)
+	}
+
+	// Another user's conversation is untouched by it.
+	chatDo(t, router, http.MethodPost, "/api/chat/messages", map[string]string{"content": "mine"}, 2)
+	engine.Wait()
+	if other := getChat(t, router, 2); len(other.Messages) != 2 {
+		t.Fatalf("user 2 chat = %+v", other.Messages)
+	}
+	if rec := chatDo(t, router, http.MethodPost, "/api/chat/reset", nil, 1); rec.Code != http.StatusOK {
+		t.Fatalf("second reset = %d %s", rec.Code, rec.Body)
+	}
+	if other := getChat(t, router, 2); len(other.Messages) != 2 {
+		t.Fatalf("user 2 chat after user 1 reset = %+v", other.Messages)
+	}
+
+	// The next message opens a new codex session, with none of the old context.
+	chatDo(t, router, http.MethodPost, "/api/chat/messages", map[string]string{"content": "다시"}, 1)
+	engine.Wait()
+	next := getChat(t, router, 1)
+	if len(next.Messages) != 2 || next.Messages[0].Content != "다시" {
+		t.Fatalf("chat after the next message = %+v", next.Messages)
 	}
 }

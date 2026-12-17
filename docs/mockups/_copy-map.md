@@ -157,6 +157,10 @@ last_updated: 2026-12-10
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `새 대화` | 목업 대기 | 제목이 아직 없는 첫 대화(목업은 제목이 정해진 「목요일 오후」만 그린다) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `${state.messages.size}개의 메시지` | 일치 | `screen-chat-text` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `스킬 새로고침` | 비표시 | 헤더 원형 버튼의 `contentDescription` — 목업의 「+」 자리(`_deviations.md` S10) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `대화 초기화` | 비표시 | 헤더 원형 버튼의 `contentDescription` — 목업이 그리지 않는 네 번째 동작(`_deviations.md` S13) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `대화를 초기화할까요?` | 목업 대기 | 초기화 확인 대화상자의 제목 — 목업이 그리지 않는 상태(`_deviations.md` S13) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `이 대화의 기록과 이어 온 Codex 세션을 지워요. 다음 메시지부터 맥락 없이 새로 시작해요.` | 목업 대기 | 초기화 확인 대화상자의 본문 — 목업이 그리지 않는 상태(`_deviations.md` S13) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `초기화` | 목업 대기 | 초기화 확인 대화상자의 파괴적 동작 버튼 — 목업이 그리지 않는 상태(`_deviations.md` S13) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `무엇이든 물어보세요. 첫 메시지를 보내면 ChatGPT 로그인 안내가 이 대화에 나와요.` | 목업 대기 | 빈 대화 상태 — 목업이 그리지 않는다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `PA` | 일치 | `screen-chat-text` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `입력 중` | 일치 | `screen-chat-text` 에 같은 텍스트 |

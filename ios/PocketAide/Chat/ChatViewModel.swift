@@ -11,8 +11,12 @@ final class ChatViewModel: ObservableObject {
     @Published private(set) var isSending = false
     @Published private(set) var isRefreshing = false
     @Published private(set) var isSyncing = false
+    @Published private(set) var isResetting = false
+    @Published var confirmingReset = false
     @Published var notice: String?
     @Published private(set) var error: ChatError?
+
+    static let resetNotice = "대화를 초기화했어요. 다음 메시지부터 새로 시작해요."
 
     static let replyPollNanos: UInt64 = 1_500_000_000
     static let idlePollNanos: UInt64 = 15_000_000_000
@@ -40,12 +44,15 @@ final class ChatViewModel: ObservableObject {
     var isReplying: Bool { pending != nil }
     // Sending while a reply is in progress queues instead of failing (server
     // decides), so only an already-queued message blocks the composer.
-    var canSend: Bool { hasLoaded && !isSending && queued == nil && !isRefreshing }
-    var canRefresh: Bool { hasLoaded && !isSending && !isReplying && !isRefreshing && !messages.isEmpty }
+    var canSend: Bool { hasLoaded && !isSending && queued == nil && !isRefreshing && !isResetting }
+    var canRefresh: Bool { hasLoaded && !isSending && !isReplying && !isRefreshing && !isResetting && !messages.isEmpty }
     // A plain re-read of the conversation, so it stays available even while a
     // reply is in progress, queued or sending — only guarded against itself
     // (rapid taps).
-    var canSync: Bool { hasLoaded && !isSyncing }
+    var canSync: Bool { hasLoaded && !isSyncing && !isResetting }
+    // AC14: nothing to clear in an empty conversation, and a reply in progress
+    // is not thrown away — the server refuses that too (409).
+    var canReset: Bool { hasLoaded && !isSending && !isReplying && !isRefreshing && !isResetting && !messages.isEmpty }
 
     func pollWhileVisible() async {
         while !Task.isCancelled {
@@ -172,6 +179,31 @@ final class ChatViewModel: ObservableObject {
             }
         }
         queued = nil
+    }
+
+    /// PRD-1 AC14: starts the one conversation over. The platform session goes
+    /// with the history, so the next message answers without the old context; a
+    /// refusal (a reply in progress, a platform that would not delete) leaves
+    /// the history alone and says so.
+    func reset() async {
+        guard let api, canReset else { return }
+        isResetting = true
+        confirmingReset = false
+        error = nil
+        notice = nil
+        defer { isResetting = false }
+        do {
+            let view = try await api.resetChat()
+            // A read already in flight answers for the conversation as it was,
+            // so it must not land on top of the empty one; and the next poll
+            // asks from the start rather than after a message that is gone.
+            readSeq += 1
+            etag = nil
+            applyView(view, merging: false)
+            notice = Self.resetNotice
+        } catch {
+            self.error = ChatError(error)
+        }
     }
 
     func refreshPlugins() async {
