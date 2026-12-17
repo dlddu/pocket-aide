@@ -8,17 +8,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.dlddu.pocketaide.designsystem.Area
@@ -173,33 +173,48 @@ internal fun ChatRailPanes(
         label = "chat.rail.detailWidth",
     )
 
-    Box(Modifier.fillMaxSize().clipToBounds().testTag("chat.rail")) {
-        Row(Modifier.fillMaxHeight().offset(x = slide)) {
-            RailPane(chatWidth, ChatRailStage.Chat in shown, chat)
-            RailPane(listWidth, ChatRailStage.List in shown, list)
-            RailPane(detailWidth, ChatRailStage.Detail in shown, detail)
+    val widths = listOf(chatWidth, listWidth, detailWidth)
+    val panes = listOf<@Composable () -> Unit>(
+        { RailPane(ChatRailStage.Chat in shown, chat) },
+        { RailPane(ChatRailStage.List in shown, list) },
+        { RailPane(ChatRailStage.Detail in shown, detail) },
+    )
+    // 칸을 놓는 일은 직접 한다. `Row` 에 맡기면 창을 넘어서는 칸이 두 번 눌린다:
+    // 자식의 폭이 **남은 자리**로 줄여 잡히고(0 이 되기도 한다), 그렇게 좁아진
+    // 자리 위에 원래 크기의 내용이 **가운데 정렬**되어 반쯤 왼쪽으로 끌려온다.
+    // 그러면 칸이 서로 겹쳐, 아래 칸을 누르려 해도 위 칸이 받아 버린다.
+    // 여기서는 `ChatRail` 이 계산한 폭과 자리를 그대로 쓴다.
+    Layout(
+        contents = panes,
+        modifier = Modifier.fillMaxSize().clipToBounds().testTag("chat.rail"),
+    ) { measured, constraints ->
+        // 레일이 서는 자리는 언제나 높이가 정해진 상자다(탭의 본문 칸).
+        val height = constraints.maxHeight
+        val pixels = widths.map { it.roundToPx().coerceAtLeast(0) }
+        // 자리 잡는 블록 안에는 밀도가 없다 — dp 는 여기서 미리 픽셀로 바꾼다.
+        val slidePixels = slide.roundToPx()
+        val placed = measured.mapIndexed { i, pane ->
+            pane.map { it.measure(Constraints.fixed(pixels[i], height)) }
+        }
+        layout(constraints.maxWidth, height) {
+            var x = slidePixels
+            placed.forEachIndexed { i, pane ->
+                pane.forEach { it.place(x, 0) }
+                x += pixels[i]
+            }
         }
     }
 }
 
 /**
- * 한 칸. 칸 사이 구분선은 칸의 **폭 안쪽**에 둔다 — 밖에 두면 칸 폭의 합이
- * 창보다 1dp 씩 커져 직전 칸이 가장자리에 새어 보인다.
- *
- * 폭은 `requiredWidth` 로 못박는다. `Row` 는 무게 없는 칸을 **남은 자리**만큼의
- * 최대 폭으로 재므로, 그냥 `width` 를 쓰면 앞 칸들이 창을 다 쓴 뒤의 칸은 0dp 로
- * 눌려 사라진다 — 레일은 창보다 넓은 것이 당연하니 들어온 제약을 무시해야 한다.
+ * 한 칸. 폭은 레일이 정해 주므로(제약이 꽉 찬 채로 들어온다) 여기서는 나누기만
+ * 한다. 칸 사이 구분선은 칸의 **폭 안쪽**에 둔다 — 밖에 두면 칸 폭의 합이 창보다
+ * 1dp 씩 커져 직전 칸이 가장자리에 새어 보인다.
  */
 @Composable
-private fun RailPane(width: Dp, onScreen: Boolean, content: @Composable () -> Unit) {
-    Row(
-        Modifier
-            .requiredWidth(width)
-            .fillMaxHeight()
-            .then(if (onScreen) Modifier else Modifier.clearAndSetSemantics { }),
-    ) {
-        // 전환 도중에도 음수 폭이 되지 않게 — Modifier.width 는 음수를 거부한다.
-        Box(Modifier.fillMaxHeight().width((width - DesignTokens.Split.rule).coerceAtLeast(0.dp))) { content() }
+private fun RailPane(onScreen: Boolean, content: @Composable () -> Unit) {
+    Row(if (onScreen) Modifier else Modifier.clearAndSetSemantics { }) {
+        Box(Modifier.fillMaxHeight().weight(1f)) { content() }
         Box(
             Modifier
                 .fillMaxHeight()
