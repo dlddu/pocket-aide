@@ -46,13 +46,12 @@ class ChatTaskPanelInteractionTest {
     private var turnMores = 0
     private var turnRetries = 0
 
-    // 원장의 옛 이름(`blocked`)으로 적힌 기록. 사람이 판단할 상태는 하나뿐이라
-    // 화면에는 검토로만 서고, 같은 칩·같은 배지 아래에서 「검토 대기」와 함께
-    // 세어진다 — 같은 판단을 두 칩으로 쪼개지 않는다.
+    // 사람의 판단을 기다리는 또 하나의 작업. 같은 칩·같은 배지 아래에서
+    // 「검토 대기」와 함께 세어진다.
     private val blocked = ChatTask(
         id = "t-blocked",
         title = "막힌 작업",
-        status = ChatTaskStatus.normalise("blocked"),
+        status = ChatTaskStatus.REVIEW,
         completionCriteria = "CI 가 초록이면 끝",
         // 「묻는 것」은 세션이 실제로 물은 question 이다 — 원장의 자유문 사유와
         // 다음 행동은 부모의 기장이었고 사람이 읽는 것이 아니었다.
@@ -195,12 +194,11 @@ class ChatTaskPanelInteractionTest {
 
         compose.onNodeWithTag("chat.tasks.filter.review").performClick()
         compose.waitForIdle()
-        // 사람이 판단할 일은 칩 하나가 모두 모은다 — 옛 이름으로 적힌 줄도
-        // 같은 칩에 들어오므로, 따로 누를 칩을 찾을 일이 없다.
+        // 사람이 판단할 일은 칩 하나가 모두 모은다.
         assertEquals("검토 두 줄이 남는다", 2, rows())
         compose.onNodeWithText("검토 대기").assertIsDisplayed()
         compose.onNodeWithText("막힌 작업").assertIsDisplayed()
-        // 같은 판단에 칩이 둘이면 개수가 갈라진다. 옛 이름의 칩은 없다.
+        // 옛 이름(`blocked`)의 칩은 없다.
         compose.onAllNodesWithTag("chat.tasks.filter.blocked").assertCountEquals(0)
         compose.onNodeWithTag("chat.tasks.filter.review").assertTextContains("검토 2", substring = true)
 
@@ -211,24 +209,16 @@ class ChatTaskPanelInteractionTest {
     }
 
     /**
-     * 기기에 「차단」을 고른 채로 저장된 필터가 돌아와도 그 일은 보인다 —
-     * 지금 화면의 검토 칩이 고른 것으로 서고, 줄이 사라지지 않는다. 그대로
-     * 두면 누를 칩이 없는 상태로 목록이 좁혀져 일이 없어진 것처럼 보인다.
+     * 옛 빌드가 「차단」을 고른 채로 저장한 필터가 돌아오면 전체로 선다 —
+     * 누를 칩이 없는 상태로 목록이 좁혀져 일이 없어진 것처럼 보이지 않는다.
      */
     @Test
-    fun aFilterSavedUnderTheOldNameComesBackAsTheReviewChip() {
+    fun aFilterSavedUnderTheOldNameFallsBackToEverything() {
         start(filter = ChatTaskFilter(ChatTaskStatus.normaliseFilter("blocked")))
 
-        assertEquals("저장된 좁힘이 그대로 걸린다", 2, rows())
-        compose.onNodeWithText("막힌 작업").assertIsDisplayed()
-        compose.onNodeWithText("검토 대기").assertIsDisplayed()
+        assertEquals("전체는 취소한 줄까지 여섯이다", 6, rows())
         compose.onAllNodesWithTag("chat.tasks.empty.filtered").assertCountEquals(0)
         compose.onAllNodesWithTag("chat.tasks.filter.blocked").assertCountEquals(0)
-
-        // 돌아온 칩을 눌러 전체로 넓힐 수 있다 — 되돌릴 길이 있는 좁힘이다.
-        compose.onNodeWithTag("chat.tasks.filter.review").performClick()
-        compose.waitForIdle()
-        assertEquals("전체는 취소한 줄까지 여섯이다", 6, rows())
     }
 
     // 취소는 자기 칩을 갖는다 — 완료 칩에 섞여 들어가지 않고, 숨김을 걸지

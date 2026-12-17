@@ -28,6 +28,8 @@ type fakePlatform struct {
 	// createFails makes a create answer 504 after making the session, as a
 	// gateway timing out on a slow create does.
 	createFails bool
+	// onCreate runs once a create has made its session and before it answers.
+	onCreate    func()
 	writeStatus int // forced status for writes; 0 = normal
 	// steerApplies makes /sessions/{id}/steer take the message into the
 	// running turn. Off by default: a platform that refuses is the case the
@@ -65,11 +67,14 @@ type fakePlatform struct {
 
 type fakeSession struct {
 	name, workload string
-	plugins        []string
-	createdAt      string
-	transcript     []byte
-	turns          int
-	prompts        []string
+	// listed is the type name the platform lists the session under when that
+	// is not the one its create named; empty = workload.
+	listed     string
+	plugins    []string
+	createdAt  string
+	transcript []byte
+	turns      int
+	prompts    []string
 	// state is what GET /sessions/{id} reports; empty reads as active.
 	state string
 }
@@ -92,6 +97,9 @@ func marker(kind string, seq int, extra string) string {
 }
 
 func (f *fakePlatform) Do(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, nil, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	parts := strings.Split(strings.TrimPrefix(path, "/sessions"), "/")
@@ -105,7 +113,13 @@ func (f *fakePlatform) Do(ctx context.Context, method, path string, body []byte)
 		_ = json.Unmarshal(body, &req)
 		f.created++
 		id := fmt.Sprintf("cx%d", f.created)
-		f.sessions[id] = &fakeSession{name: req.Name, workload: req.WorkloadType, plugins: req.Plugins, createdAt: fmt.Sprintf("2026-11-06T00:00:%02dZ", f.created)}
+		f.sessions[id] = &fakeSession{name: req.Name, workload: req.WorkloadType, listed: "codex-manager", plugins: req.Plugins, createdAt: fmt.Sprintf("2026-11-06T00:00:%02dZ", f.created)}
+		if f.onCreate != nil {
+			f.onCreate()
+			if err := ctx.Err(); err != nil {
+				return 0, nil, err
+			}
+		}
 		if f.createFails {
 			return http.StatusGatewayTimeout, nil, nil
 		}
@@ -114,7 +128,11 @@ func (f *fakePlatform) Do(ctx context.Context, method, path string, body []byte)
 	case method == http.MethodGet && path == "/sessions":
 		var list []map[string]string
 		for id, s := range f.sessions {
-			list = append(list, map[string]string{"id": id, "name": s.name, "workloadType": s.workload, "createdAt": s.createdAt})
+			workload := s.workload
+			if s.listed != "" {
+				workload = s.listed
+			}
+			list = append(list, map[string]string{"id": id, "name": s.name, "workloadType": workload, "createdAt": s.createdAt})
 		}
 		raw, _ := json.Marshal(map[string]any{"sessions": list})
 		return http.StatusOK, raw, nil
@@ -504,11 +522,36 @@ func TestEngine_AdoptsASessionWhoseCreateTimedOut(t *testing.T) {
 	}
 }
 
+// A user who leaves the screen during a slow create cancels the request, and
+// the platform makes the session all the same. It has to be the conversation's
+// from then on: unrecorded, it holds the one login slot and every later send
+// is refused for want of one.
+func TestEngine_KeepsTheSessionOfACreateTheUserLeft(t *testing.T) {
+	store, engine, platform := newEngine(t)
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	platform.onCreate = leave
+	if _, err := engine.Send(ctx, 1, "left"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("send the user left = %v, want context.Canceled", err)
+	}
+	platform.onCreate = nil
+	if _, err := engine.Send(context.Background(), 1, "back"); err != nil {
+		t.Fatal(err)
+	}
+	engine.Wait()
+	if platform.created != 1 {
+		t.Fatalf("created = %d, want the first session used", platform.created)
+	}
+	if got := transcriptOf(messages(t, store, 1)); got != "user:back|assistant:re: back|" {
+		t.Fatalf("history = %q", got)
+	}
+}
+
 // An orphan from an earlier failed create is adopted read from its end, so
 // nothing already in it is taken for the new reply. The platform lists it as
-// codex-chat, or as codex for a session made before the rename.
+// codex-manager, or under one of the type's two earlier names.
 func TestEngine_AdoptsAnOrphanFromItsEnd(t *testing.T) {
-	for _, workload := range []string{"codex-chat", "codex"} {
+	for _, workload := range []string{"codex-manager", "codex-chat", "codex"} {
 		t.Run(workload, func(t *testing.T) {
 			store, engine, platform := newEngine(t)
 			ctx := context.Background()
