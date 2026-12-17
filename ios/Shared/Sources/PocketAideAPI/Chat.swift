@@ -316,13 +316,13 @@ public enum ChatAttachmentError: Hashable, Sendable {
 
     public var message: String {
         switch self {
-        case .unsupported: return "JPEG·PNG 사진만 보낼 수 있어요."
-        case .tooLarge: return "사진이 너무 커요. 10 MiB 이하만 보낼 수 있어요."
-        case .tooMany: return "한 메시지에 넣을 수 있는 사진 수를 넘었어요."
-        case .tooLargeTogether: return "사진 용량 합계가 너무 커요. 20 MiB 이하로 줄여 주세요."
-        case .unreadable: return "사진을 읽지 못했어요."
+        case .unsupported: return "보낼 수 없는 형식이에요. 사진(JPEG·PNG)과 문서(PDF·텍스트)만 보낼 수 있어요."
+        case .tooLarge: return "파일이 너무 커요. 10 MiB 이하만 보낼 수 있어요."
+        case .tooMany: return "한 메시지에 넣을 수 있는 첨부 수를 넘었어요."
+        case .tooLargeTogether: return "첨부 용량 합계가 너무 커요. 20 MiB 이하로 줄여 주세요."
+        case .unreadable: return "파일을 읽지 못했어요."
         case .cameraDenied: return "카메라 권한이 없어 촬영할 수 없어요. 설정에서 허용하면 촬영할 수 있어요."
-        case .network: return "사진을 보내지 못했어요. 잠시 뒤 다시 시도해 주세요."
+        case .network: return "첨부를 보내지 못했어요. 잠시 뒤 다시 시도해 주세요."
         }
     }
 

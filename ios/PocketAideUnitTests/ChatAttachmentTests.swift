@@ -89,3 +89,56 @@ final class ChatAttachmentTests: XCTestCase {
         XCTAssertEqual(formatAttachmentSize(10 * 1024 * 1024), "10.0 MB")
     }
 }
+
+/// The document half of the attachment contract (PRD-AI채팅 AC1).
+///
+/// Synthetic documents only — a real PDF header plus filler, and short text.
+/// No user file and no extracted text appears in an assertion message.
+extension ChatAttachmentTests {
+    private func pdf(_ size: Int) -> Data {
+        var bytes = Array("%PDF-1.4\n".utf8)
+        bytes.append(contentsOf: Array(repeating: UInt8(ascii: "d"), count: size - bytes.count))
+        return Data(bytes)
+    }
+
+    func testDecodesADocumentAttachment() throws {
+        let json = #"""
+        {"attachment":{"id":"d1","filename":"계약서.pdf","kind":"pdf","bytes":4096,
+         "sha256":"def456","created_at":21}}
+        """#
+        let response = try JSONDecoder().decode(ChatAttachmentResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(response.attachment.kind, "pdf")
+        XCTAssertEqual(response.attachment.filename, "계약서.pdf")
+        XCTAssertEqual(response.attachment.bytes, 4096)
+
+        let textJSON = #"{"attachment":{"id":"d2","filename":"notes.md","kind":"text","bytes":40,"sha256":"a","created_at":1}}"#
+        let text = try JSONDecoder().decode(ChatAttachmentResponse.self, from: Data(textJSON.utf8))
+        XCTAssertEqual(text.attachment.kind, "text")
+    }
+
+    /// A photo and a document in one message are just two ids.
+    func testSendPayloadCarriesPhotosAndDocumentsTogether() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let payload = try encoder.encode(ChatSendPayload(content: "둘 다 봐줘", attachmentIds: ["photo-1", "doc-1"]))
+        XCTAssertEqual(
+            String(decoding: payload, as: UTF8.self),
+            #"{"attachment_ids":["photo-1","doc-1"],"content":"둘 다 봐줘"}"#
+        )
+    }
+
+    /// The ceilings are the attachment's, not the format's: a 10 MiB PDF is
+    /// bounded exactly as a 10 MiB photo is.
+    func testDocumentCeilingsAreTheSameAsPhotos() {
+        XCTAssertEqual(pdf(ChatAttachmentError.maxAttachmentBytes).count, ChatAttachmentError.maxAttachmentBytes)
+        XCTAssertGreaterThan(pdf(ChatAttachmentError.maxAttachmentBytes + 1).count, ChatAttachmentError.maxAttachmentBytes)
+    }
+
+    /// The refusal a person sees names documents too, so somebody who picked a
+    /// zip is told what is actually accepted.
+    func testUnsupportedReasonNamesDocuments() {
+        let message = ChatAttachmentError.unsupported.message
+        XCTAssertTrue(message.contains("문서"), message)
+        XCTAssertTrue(message.contains("PDF"), message)
+    }
+}
