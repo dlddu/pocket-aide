@@ -104,6 +104,20 @@ class ApiClient(
         send("DELETE", path, null, authenticated)
     }
 
+    /**
+     * POSTs raw bytes — one chat photo — and decodes the answer.
+     *
+     * Separate from [post] because that one serializes a body to JSON. The
+     * bytes go up as an octet-stream, which is what the backend's attachment
+     * route reads, and the answer is metadata rather than the file.
+     */
+    suspend fun <O> postBytes(
+        path: String,
+        bytes: ByteArray,
+        response: KSerializer<O>,
+        authenticated: Boolean = true,
+    ): O = decode(response, send("POST", path, bytes.toRequestBody(OCTET_STREAM_MEDIA_TYPE), authenticated))
+
     suspend inline fun <reified T> get(path: String, authenticated: Boolean = true): T =
         get(path, serializer<T>(), authenticated)
 
@@ -203,6 +217,7 @@ class ApiClient(
     companion object {
         private const val REFRESH_LEEWAY_MILLIS = 30_000L
         private val JSON_MEDIA_TYPE = "application/json".toMediaType()
+        private val OCTET_STREAM_MEDIA_TYPE = "application/octet-stream".toMediaType()
 
         val json = Json {
             ignoreUnknownKeys = true

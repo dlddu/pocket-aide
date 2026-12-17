@@ -74,7 +74,10 @@ data class ChatPluginRefresh(
 }
 
 @Serializable
-internal data class ChatSendPayload(val content: String)
+internal data class ChatSendPayload(
+    val content: String,
+    @SerialName("attachment_ids") val attachmentIds: List<String>? = null,
+)
 
 @Serializable
 internal data class ChatSendResponse(val message: ChatMessage? = null, val queued: ChatQueued? = null)
@@ -158,10 +161,13 @@ fun List<ChatMessage>.merging(newer: List<ChatMessage>): List<ChatMessage> =
 /** Always safe to call whether or not a reply is in progress: the server
  * sends at once when it can, and otherwise holds the message to send right
  * after (PRD-1 AC1, 2026-11-09 개정). */
-suspend fun ApiClient.sendChatMessage(content: String): ChatSendOutcome {
+suspend fun ApiClient.sendChatMessage(
+    content: String,
+    attachmentIds: List<String> = emptyList(),
+): ChatSendOutcome {
     val response = post(
         "/api/chat/messages",
-        ChatSendPayload(content),
+        ChatSendPayload(content, attachmentIds.takeIf { it.isNotEmpty() }),
         ChatSendPayload.serializer(),
         ChatSendResponse.serializer(),
     )
@@ -183,3 +189,63 @@ suspend fun ApiClient.refreshChatPlugins(): ChatPluginRefresh =
         ChatEmptyPayload.serializer(),
         ChatPluginRefresh.serializer(),
     )
+
+/**
+ * One photo the composer is holding for the next message.
+ *
+ * The bytes live on the server once this exists; the app keeps only what a chip
+ * needs to show — a name, a format and a size — plus the id a send names and the
+ * hash, which is what makes "the photo that arrived is the photo I picked"
+ * checkable without reading the file back.
+ */
+@Serializable
+data class ChatAttachment(
+    val id: String,
+    val filename: String,
+    val kind: String,
+    val bytes: Long,
+    @SerialName("sha256") val sha256: String,
+    @SerialName("created_at") val createdAt: Long = 0,
+)
+
+@Serializable
+internal data class ChatAttachmentResponse(val attachment: ChatAttachment)
+
+/** Why one photo could not be attached, in the words the composer shows. */
+enum class ChatAttachmentError(val message: String) {
+    UNSUPPORTED("JPEG·PNG 사진만 보낼 수 있어요."),
+    TOO_LARGE("사진이 너무 커요. 10 MiB 이하만 보낼 수 있어요."),
+    TOO_MANY("한 메시지에 넣을 수 있는 사진 수를 넘었어요."),
+    TOO_LARGE_TOGETHER("사진 용량 합계가 너무 커요. 20 MiB 이하로 줄여 주세요."),
+    UNREADABLE("사진을 읽지 못했어요."),
+    CAMERA_DENIED("카메라 권한이 없어 촬영할 수 없어요. 설정에서 허용하면 촬영할 수 있어요."),
+    NETWORK("사진을 보내지 못했어요. 잠시 뒤 다시 시도해 주세요."),
+    ;
+
+    companion object {
+        fun from(e: Exception): ChatAttachmentError = when ((e as? ApiException)?.status) {
+            415 -> UNSUPPORTED
+            413 -> TOO_LARGE
+            422 -> TOO_LARGE_TOGETHER
+            else -> NETWORK
+        }
+    }
+}
+
+/** Per-file and per-message ceilings, matching the backend and the platform. */
+const val CHAT_MAX_ATTACHMENT_BYTES = 10L * 1024 * 1024
+const val CHAT_MAX_MESSAGE_ATTACHMENT_BYTES = 20L * 1024 * 1024
+const val CHAT_MAX_ATTACHMENTS_PER_MESSAGE = 20
+
+/** Uploads one photo for the next message and returns what the server stored. */
+suspend fun ApiClient.uploadChatAttachment(filename: String, bytes: ByteArray): ChatAttachment =
+    postBytes(
+        "/api/chat/attachments?filename=" + java.net.URLEncoder.encode(filename, "UTF-8"),
+        bytes,
+        ChatAttachmentResponse.serializer(),
+    ).attachment
+
+/** Removes a photo the person took off the message before sending it. */
+suspend fun ApiClient.deleteChatAttachment(id: String) {
+    delete("/api/chat/attachments/$id")
+}
