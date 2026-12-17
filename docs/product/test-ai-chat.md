@@ -596,7 +596,7 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   - 7단계: 배지는 **「진행」 그대로**다 — 이미 도는 일에 저장한 요청은 상태를 뒤로 돌리지 않고, 재시도도 상태를
     다시 옮기지 않는다. 두 번째 저장은 턴을 늘리지 않는다.
 - **검증 AC**: AC10
-- **구현 상태**: 부분 구현 — 요청 저장과 그 결과 문구(`chatTaskRequestNote` — 저장·전달·처리됨의 세 사실을 가른다), 상세가 상태 배지를 그리는 것
+- **구현 상태**: 부분 구현 — 요청 저장과 그 결과 문구(`chatTaskReviewAnswerNote` — 저장·전달·처리됨의 세 사실을 가른다), 상세가 상태 배지를 그리는 것
   (`ChatTaskDetail.kt`, 목록과 같은 `StatusBadge`), 상태를 읽기만 하는 패널, 그리고 **저장 성공 뒤의 재조회**는
   구현됐다(`POST /api/chat/tasks/{작업}/review-answers`·`backend/internal/chat/task_review_answers.go`·`ChatViewModel`
   `runTaskRequest`). 6단계는 시나리오 12가 다룬다. `review` → `planned` 접수와 7단계의 불변은 **플랫폼의 저장 트랜잭션**이 적는 것이어서 이
