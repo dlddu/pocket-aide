@@ -99,18 +99,22 @@ fun newCameraCaptureUri(context: Context): Pair<Uri, File> {
 /**
  * The file picker's filter: the photos and documents a chat message can carry.
  *
- * `text/*` is one entry rather than a list of extensions because what makes a
- * file sendable is that its bytes are text — .md, .csv, .json, a log and a
- * source file are all the same thing to the server, which reads the bytes and
- * not the name. The server refuses anything these filters let through that is
- * not actually a photo or a readable document.
+ * The text wildcard is one entry rather than a list of extensions because what
+ * makes a file sendable is that its bytes are text — .md, .csv, .json, a log
+ * and a source file are all the same thing to the server, which reads the bytes
+ * and not the name. The server refuses anything these filters let through that
+ * is not actually a photo or a readable document.
+ *
+ * Note for anyone editing this comment: Kotlin block comments nest, so a literal
+ * slash-star inside one opens a comment that never closes. That is why the
+ * wildcard is spelled out in words here rather than quoted.
  */
 val CHAT_ATTACHMENT_MIME_TYPES = arrayOf(
     "image/jpeg",
     "image/png",
     "application/pdf",
     "text/*",
-    // Some providers label these as their own types rather than text/*.
+    // Some providers label these as their own types rather than the text wildcard.
     "application/json",
     "application/csv",
 )
