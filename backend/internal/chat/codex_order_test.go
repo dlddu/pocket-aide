@@ -128,8 +128,10 @@ func TestEngine_AQueuedRequestSitsBetweenTheRepliesItCameBetween(t *testing.T) {
 		t.Fatal("queued = nil, want the refused request to be waiting")
 	}
 
+	// Closing is enough to release the held replies. The field itself is read
+	// by the fake from the turn's own goroutine, so writing nil over it here is
+	// a data race (-race catches it) and nothing needs that write.
 	close(platform.hold)
-	platform.hold = nil
 	engine.Wait()
 
 	got := messages(t, store, 1)
