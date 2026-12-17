@@ -257,6 +257,7 @@ fun ChatScreen(api: ApiClient) {
             }
         },
         onRetryMonitor = viewModel::retryMonitor,
+        onSetMonitorRound = viewModel::setMonitorRound,
         onOpenMonitorLog = viewModel::openMonitorLog,
         onCloseMonitorLog = viewModel::closeMonitorLog,
         onRetryMonitorLog = viewModel::retryMonitorLog,
@@ -448,6 +449,7 @@ internal fun ChatPanes(
     // time the chat tab is.
     pollMonitor: suspend () -> Unit = {},
     onRetryMonitor: () -> Unit = {},
+    onSetMonitorRound: (Boolean) -> Unit = {},
     onOpenMonitorLog: (String) -> Unit = {},
     onCloseMonitorLog: () -> Unit = {},
     onRetryMonitorLog: () -> Unit = {},
@@ -555,6 +557,7 @@ internal fun ChatPanes(
                         listState = monitorListState,
                         onOpenLog = onOpenMonitorLog,
                         onRetry = onRetryMonitor,
+                        onSetRound = onSetMonitorRound,
                     )
                 }
             }
@@ -626,6 +629,7 @@ internal fun ChatPanes(
                         listState = monitorListState,
                         onOpenLog = onOpenMonitorLog,
                         onRetry = onRetryMonitor,
+                        onSetRound = onSetMonitorRound,
                     )
                 }
             }
