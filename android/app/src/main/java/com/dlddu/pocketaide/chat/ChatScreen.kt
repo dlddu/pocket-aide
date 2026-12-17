@@ -936,7 +936,7 @@ internal fun Messages(
         if (showsListEnd) {
             ListEndButton(
                 onClick = { follows.value = true },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(DesignTokens.Spacing.lg),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = DesignTokens.Spacing.xl, bottom = DesignTokens.Spacing.md),
             )
         }
     }
