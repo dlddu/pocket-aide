@@ -9,6 +9,13 @@ final class ChatViewModel: ObservableObject {
     @Published private(set) var queued: ChatQueued?
     @Published private(set) var hasLoaded = false
     @Published private(set) var isSending = false
+    /// Photos the composer is holding for the next message, in the order they
+    /// were picked. They are already on the server; a send names their ids.
+    @Published private(set) var attachments: [ChatAttachment] = []
+    /// Why the last pick could not be attached. Separate from `error` so a
+    /// refused photo does not read as a failed message.
+    @Published private(set) var attachmentError: ChatAttachmentError?
+    @Published private(set) var isAttaching = false
     @Published private(set) var isRefreshing = false
     @Published private(set) var isSyncing = false
     @Published var notice: String?
@@ -40,7 +47,7 @@ final class ChatViewModel: ObservableObject {
     var isReplying: Bool { pending != nil }
     // Sending while a reply is in progress queues instead of failing (server
     // decides), so only an already-queued message blocks the composer.
-    var canSend: Bool { hasLoaded && !isSending && queued == nil && !isRefreshing }
+    var canSend: Bool { hasLoaded && !isSending && queued == nil && !isRefreshing && !isAttaching }
     var canRefresh: Bool { hasLoaded && !isSending && !isReplying && !isRefreshing && !messages.isEmpty }
     // A plain re-read of the conversation, so it stays available even while a
     // reply is in progress, queued or sending — only guarded against itself
@@ -118,28 +125,108 @@ final class ChatViewModel: ObservableObject {
 
     func send(_ content: String) async -> Bool {
         let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let api, !text.isEmpty, canSend else { return false }
+        // Words, photos, or both — but not nothing.
+        guard let api, !text.isEmpty || !attachments.isEmpty, canSend else { return false }
         if text.utf8.count > ChatError.maxMessageBytes {
             error = .tooLarge
             return false
         }
+        let attached = attachments
         isSending = true
         error = nil
         notice = nil
+        attachmentError = nil
         defer { isSending = false }
         do {
-            switch try await api.sendChatMessage(text) {
+            switch try await api.sendChatMessage(text, attachmentIds: attached.map(\.id)) {
             case .sent(let sent):
                 messages.append(sent)
                 if pending == nil { pending = ChatPending() }
+                attachments = []
             case .queued(let held):
                 queued = held
+                attachments = []
             }
             return true
         } catch {
+            // The photos stay on the composer, so a retry sends the same
+            // message: the server holds the same ids and naming them again
+            // costs no second upload.
             self.error = ChatError(error)
             return false
         }
+    }
+
+    /// Attaches one picked photo to the next message.
+    ///
+    /// `bytes` is nil when the picker handed back something unreadable; a
+    /// cancelled pick never reaches here. The format is decided by the server
+    /// from the bytes themselves — a HEIC is refused rather than converted,
+    /// because a transcode would mean the session receives something other than
+    /// the photo that was picked.
+    @discardableResult
+    func attach(filename: String, bytes: Data?) async -> Bool {
+        guard let api else { return false }
+        guard let bytes else {
+            attachmentError = .unreadable
+            return false
+        }
+        if attachments.count >= ChatAttachmentError.maxAttachmentsPerMessage {
+            attachmentError = .tooMany
+            return false
+        }
+        if bytes.count > ChatAttachmentError.maxAttachmentBytes {
+            attachmentError = .tooLarge
+            return false
+        }
+        let total = attachments.reduce(0) { $0 + Int($1.bytes) }
+        if total + bytes.count > ChatAttachmentError.maxMessageAttachmentBytes {
+            attachmentError = .tooLargeTogether
+            return false
+        }
+        isAttaching = true
+        attachmentError = nil
+        defer { isAttaching = false }
+        do {
+            attachments.append(try await api.uploadChatAttachment(filename: filename, bytes: bytes))
+            return true
+        } catch {
+            attachmentError = ChatAttachmentError(error)
+            return false
+        }
+    }
+
+    /// Takes one photo back off the message before it is sent.
+    @discardableResult
+    func removeAttachment(id: String) async -> Bool {
+        // Dropped from the composer first: the chip goes on the tap even if the
+        // server call is slow, and a delete that fails leaves nothing the next
+        // send would name — the copy ages out on its own within a day.
+        attachments.removeAll { $0.id == id }
+        attachmentError = nil
+        guard let api else { return false }
+        do {
+            try await api.deleteChatAttachment(id: id)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Says that a pick could not happen for a named reason — a refused camera
+    /// permission today. Separate from `attach` so a refusal is reported as
+    /// itself rather than as a photo that "could not be read".
+    func reportAttachmentRefusal(_ reason: ChatAttachmentError) {
+        attachmentError = reason
+    }
+
+    func dismissAttachmentError() {
+        attachmentError = nil
+    }
+
+    /// A message is sendable with words, with photos, or with both.
+    func hasSomethingToSend(_ draft: String) -> Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
     }
 
     // Reads right away instead of waiting for the next poll tick, and reads the
