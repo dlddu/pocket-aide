@@ -121,17 +121,19 @@ fun ChatScreen(api: ApiClient) {
     val taskReviewAnswer by viewModel.taskReviewAnswer.collectAsStateWithLifecycle()
     val taskTurns by viewModel.taskTurns.collectAsStateWithLifecycle()
     val taskMaterials by viewModel.taskMaterials.collectAsStateWithLifecycle()
+    val draft by viewModel.draft.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
-    // The draft survives a fold, a rotation and a trip through the back stack,
-    // so it is not lost by the layout changing under the user.
-    var draft by rememberSaveable { mutableStateOf("") }
-    // The panel's open/closed choice, how its list is narrowed and which task is
-    // open outlive more than that: stepping to another tab takes this whole
-    // screen out of composition, so they are kept by the view model — the same
-    // place, and for the same reason, as the reading position it holds beside
-    // them. Coming back stands on the same task's detail, and a fold or a
-    // rotation still must not silently widen a narrowed list or close a task
-    // the user was working on.
+    // Two things on this screen outlive a fold, a rotation and a trip through
+    // the back stack — and more than that, because stepping to another tab
+    // takes this whole screen out of composition. So the view model keeps both,
+    // beside the reading position it already holds for the same reason:
+    //  - the composer's draft, read above, which is one unsent sentence
+    //    (PRD-AI채팅.AC14);
+    //  - and where the task panel is standing — its open/closed choice, how its
+    //    list is narrowed, and which task's detail is open (PRD-AI채팅.AC10).
+    // Coming back stands on the same task's detail, and a fold or a rotation
+    // still must not silently widen a narrowed list or close a task the user
+    // was working on.
     val panel by viewModel.panel.collectAsStateWithLifecycle()
     val openTaskId = panel.openTaskId
     // Whether the open task's exchanges are open. It is not saved across a
@@ -226,9 +228,9 @@ fun ChatScreen(api: ApiClient) {
     ChatPanes(
         state = state,
         tasks = tasks,
-        draft = draft,
-        onDraftChange = { draft = it },
-        onSend = { viewModel.send(draft) { draft = "" } },
+        draft = draft.text,
+        onDraftChange = viewModel::editDraft,
+        onSend = viewModel::send,
         onSync = viewModel::sync,
         onRefresh = viewModel::refreshPlugins,
         onDismissNotice = viewModel::dismissNotice,
