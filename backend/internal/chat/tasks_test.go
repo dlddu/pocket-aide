@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -36,6 +38,7 @@ type workPlatform struct {
 // workRow is one task as the platform's page carries it: the agreed task, its
 // turn count, its latest turn and whether it came from the retired ledger.
 type workRow struct {
+	Observation        *chat.TaskObservation
 	ID                 string
 	Title              string
 	Status             string
@@ -101,10 +104,11 @@ func (p *workPlatform) Do(_ context.Context, method, path string, _ []byte) (int
 		Status             string  `json:"status"`
 	}
 	type outRow struct {
-		Task       outTask  `json:"task"`
-		TurnsTotal int64    `json:"turns_total"`
-		LatestTurn *outTurn `json:"latest_turn,omitempty"`
-		Migrated   bool     `json:"migrated,omitempty"`
+		Observation *chat.TaskObservation `json:"monitor_observation,omitempty"`
+		Task        outTask               `json:"task"`
+		TurnsTotal  int64                 `json:"turns_total"`
+		LatestTurn  *outTurn              `json:"latest_turn,omitempty"`
+		Migrated    bool                  `json:"migrated,omitempty"`
 	}
 	page := struct {
 		Tasks      []outRow `json:"tasks"`
@@ -121,6 +125,7 @@ func (p *workPlatform) Do(_ context.Context, method, path string, _ []byte) (int
 			break
 		}
 		out := outRow{
+			Observation: row.Observation,
 			Task: outTask{
 				ID: row.ID, Title: row.Title, Status: row.Status,
 				Description: row.Description, CompletionCriteria: row.CompletionCriteria,
@@ -181,6 +186,12 @@ func bindSession(t *testing.T, store *chat.Store, userID int64, sessionID string
 
 func str(s string) *string { return &s }
 
+// legacyBlockedStatus is what a work record written before "blocked" and
+// "review" became one judgment status holds. The platform retired the word
+// (dlddu/session-platform#385) and this route no longer reads it as anything
+// but a status it does not know, so the tests spell the wire value out.
+const legacyBlockedStatus = "blocked"
+
 func row(id, status string) workRow {
 	return workRow{ID: id, Title: "작업 " + id, Status: status}
 }
@@ -208,11 +219,13 @@ func TestTasks_CarryTheAgreedModelAndWalkEveryPage(t *testing.T) {
 	for i := 0; i < 150; i++ {
 		rows = append(rows, row(fmt.Sprintf("t%03d", i), chat.TaskStatusRunning))
 	}
+	rows[0].Observation = &chat.TaskObservation{TurnID: 42, Owner: "worker", Evidence: "CI 접수 확인", Next: "CI 종료 뒤 결과 확인", ObservedAt: "2026-12-01T00:00:00Z"}
 	rows[0].Description = str("무엇을 why")
 	rows[0].CompletionCriteria = str("머지되면 끝")
 	rows[0].TurnsTotal = 3
 	rows[0].Migrated = true
-	rows[1].Status = chat.TaskStatusBlocked
+	// A task waiting on the person.
+	rows[1].Status = chat.TaskStatusReview
 	platform.rows["sess-1"] = rows
 
 	list, err := engine.Tasks(context.Background(), 1)
@@ -221,6 +234,9 @@ func TestTasks_CarryTheAgreedModelAndWalkEveryPage(t *testing.T) {
 	}
 	if len(list.Tasks) != 150 || list.Truncated {
 		t.Fatalf("tasks = %d truncated=%v, want the whole walk", len(list.Tasks), list.Truncated)
+	}
+	if list.Tasks[0].Observation == nil || *list.Tasks[0].Observation != *rows[0].Observation || list.Tasks[1].Observation != nil {
+		t.Fatal("monitor evidence lost or crossed tasks")
 	}
 	if platform.pages < 2 {
 		t.Fatalf("pages = %d, want more than one page walked", platform.pages)
@@ -234,13 +250,14 @@ func TestTasks_CarryTheAgreedModelAndWalkEveryPage(t *testing.T) {
 	if first.TurnsTotal != 3 || !first.Migrated {
 		t.Fatalf("task = %+v, want the turn count and the carried-over flag", first)
 	}
-	if list.Counts[chat.TaskStatusBlocked] != 1 || list.Counts[chat.TaskStatusRunning] != 149 {
+	if list.Counts[chat.TaskStatusReview] != 1 || list.Counts[chat.TaskStatusRunning] != 149 {
 		t.Fatalf("counts = %v", list.Counts)
 	}
 	// Every status is a key even at zero, so the panel's filter chips do not
 	// have to decide between "no such status" and "none of these".
 	for _, s := range []string{chat.TaskStatusPlanned, chat.TaskStatusReview,
-		chat.TaskStatusCompleted, chat.TaskStatusUnknown} {
+		chat.TaskStatusCompleted, chat.TaskStatusCancelled,
+		chat.TaskStatusUnknown, chat.TaskStatusRunning} {
 		if _, ok := list.Counts[s]; !ok {
 			t.Fatalf("counts = %v, want %s present at zero", list.Counts, s)
 		}
@@ -281,7 +298,7 @@ func TestTasks_DeduplicatesByTaskID(t *testing.T) {
 func TestTasks_WaitingComesFromTheLatestTurn(t *testing.T) {
 	store, engine, platform := workEngine(t)
 	bindSession(t, store, 1, "sess-1")
-	waiting := row("t-waiting", chat.TaskStatusBlocked)
+	waiting := row("t-waiting", chat.TaskStatusReview)
 	waiting.Latest = &workLatest{ID: 7, Request: str("이거 해 줘"), Question: str("어디까지 할까요?")}
 	running := row("t-running", chat.TaskStatusRunning)
 	running.Latest = &workLatest{ID: 8, Request: str("저것도"), StartedAt: str("2026-11-20T00:00:00Z")}
@@ -377,7 +394,7 @@ func TestTasks_ChoiceTurnWordsComeFromTheTurnThatOfferedThem(t *testing.T) {
 	}
 	// A turn that offered sentences without saying anything itself. Nothing to
 	// draw is not an empty frame.
-	mute := row("t-mute", chat.TaskStatusBlocked)
+	mute := row("t-mute", chat.TaskStatusReview)
 	mute.Latest = &workLatest{
 		ID: 50, Request: str("   "), Explanation: str(""),
 		Choices: []chat.TaskChoice{{Label: "그대로", RequestText: "그대로 진행해 줘"}},
@@ -600,6 +617,46 @@ func TestTasks_UnknownStatusIsNotGuessed(t *testing.T) {
 	}
 }
 
+// Cancelled is carried through as itself. Only the explicit word converts —
+// nothing near it does, and nothing is folded into completed, because the panel
+// hides the two together and would otherwise be reporting abandoned work as
+// delivered.
+func TestTasks_CancelledIsItsOwnStatusAndOnlyTheExplicitWordConverts(t *testing.T) {
+	store, engine, platform := workEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	platform.rows["sess-1"] = []workRow{
+		row("t1", "cancelled"), row("t2", "  CANCELLED  "), row("t3", "canceled"),
+		row("t4", "cancelling"), row("t5", "completed"),
+	}
+	list, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if taskByID(t, list, "t1").Status != chat.TaskStatusCancelled {
+		t.Fatalf("an explicit cancellation was not carried: %+v", list.Tasks)
+	}
+	// Case and padding are the platform's to write however it likes.
+	if taskByID(t, list, "t2").Status != chat.TaskStatusCancelled {
+		t.Fatalf("a padded cancellation was not normalised: %+v", list.Tasks)
+	}
+	// Neither the one-l American spelling nor the in-progress word is the
+	// agreed status, and guessing either would put a task in an ending it was
+	// never written into.
+	for _, id := range []string{"t3", "t4"} {
+		if got := taskByID(t, list, id).Status; got != chat.TaskStatusUnknown {
+			t.Fatalf("%s status = %q, want unknown rather than a guessed cancellation", id, got)
+		}
+	}
+	if taskByID(t, list, "t5").Status != chat.TaskStatusCompleted {
+		t.Fatalf("completed was not left alone: %+v", list.Tasks)
+	}
+	// The two endings are counted apart, which is what lets the panel offer
+	// either one back after hiding both.
+	if list.Counts[chat.TaskStatusCancelled] != 2 || list.Counts[chat.TaskStatusCompleted] != 1 {
+		t.Fatalf("counts = %v, want cancelled and completed counted separately", list.Counts)
+	}
+}
+
 // A monitoring loop is not a task and never arrives as one: the parent's loops
 // are a record of their own on the slot (platform AC-N10). The panel therefore
 // has no kind filter, and a task whose details once said "monitor" is just a
@@ -616,5 +673,128 @@ func TestTasks_NoMonitoringRowsArriveAsTasks(t *testing.T) {
 	}
 	if len(list.Tasks) != 2 {
 		t.Fatalf("tasks = %+v, want both — the platform sends no monitoring rows here", list.Tasks)
+	}
+}
+
+// The records' retired name for a judgment is not folded any more: a record
+// still holding it is a status this route does not know, counted once under
+// unknown, and what it was waiting on still reaches the person.
+func TestTasks_TheRetiredBlockedIsUnknown(t *testing.T) {
+	store, engine, platform := workEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	old := row("t-old", legacyBlockedStatus)
+	old.CompletionCriteria = str("권한이 생기면 끝")
+	old.Latest = &workLatest{ID: 7, Request: str("권한을 줘"), Question: str("이 저장소 읽기를 열어 줄까요?")}
+	platform.rows["sess-1"] = []workRow{
+		old,
+		row("t-pad", "  BLOCKED  "),
+		row("t-new", "  REVIEW  "),
+		row("t-future", "awaiting_something"),
+		row("t-empty", ""),
+		// Work that is not anybody's decision stays where it is.
+		row("t-waiting-for-a-slot", chat.TaskStatusPlanned),
+		row("t-under-way", chat.TaskStatusRunning),
+	}
+
+	list, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{
+		"t-old": chat.TaskStatusUnknown, "t-pad": chat.TaskStatusUnknown,
+		"t-new": chat.TaskStatusReview, "t-future": chat.TaskStatusUnknown, "t-empty": chat.TaskStatusUnknown,
+		"t-waiting-for-a-slot": chat.TaskStatusPlanned, "t-under-way": chat.TaskStatusRunning,
+	} {
+		if got := taskByID(t, list, id).Status; got != want {
+			t.Fatalf("%s status = %q, want %q", id, got, want)
+		}
+	}
+	if list.Counts[chat.TaskStatusReview] != 1 || list.Counts[chat.TaskStatusUnknown] != 4 ||
+		list.Counts[chat.TaskStatusPlanned] != 1 || list.Counts[chat.TaskStatusRunning] != 1 {
+		t.Fatalf("counts = %v", list.Counts)
+	}
+	if _, ok := list.Counts[legacyBlockedStatus]; ok {
+		t.Fatalf("counts = %v, want no %q key", list.Counts, legacyBlockedStatus)
+	}
+	// What the old record was waiting on is still on it.
+	carried := taskByID(t, list, "t-old")
+	if carried.CompletionCriteria != "권한이 생기면 끝" ||
+		carried.Waiting == nil || carried.Waiting.Question != "이 저장소 읽기를 열어 줄까요?" {
+		t.Fatalf("the old record lost what it was waiting on: %+v", carried)
+	}
+}
+
+// The state diagram in the product test document and the statuses this route
+// answers are one fact, so they are compared rather than kept in step by hand.
+// A diagram node this route cannot answer would be a status the panel is told
+// to draw and never gets; a status this route answers that the diagram does not
+// declare would be a chip nobody agreed to.
+//
+// Only the node set is pinned here. Which arrows the diagram draws is the
+// product owner's to revise, and a test that froze them would fail every time
+// that document is edited for a reason this package has no part in.
+func TestTasks_TheProductStateDiagramDeclaresExactlyTheStatusesWeAnswer(t *testing.T) {
+	const doc = "../../../docs/product/test-ai-chat.md"
+	raw, err := os.ReadFile(doc)
+	if err != nil {
+		t.Fatalf("read %s: %v", doc, err)
+	}
+	body := string(raw)
+	open := strings.Index(body, "```mermaid")
+	if open < 0 {
+		t.Fatalf("%s has no mermaid block — the diagram is the contract this compares against", doc)
+	}
+	diagram := body[open:]
+	if end := strings.Index(diagram[len("```mermaid"):], "```"); end >= 0 {
+		diagram = diagram[:len("```mermaid")+end]
+	}
+
+	// state "planned 「예정」" as planned
+	declared := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^\s*state\s+"[^"]*"\s+as\s+(\w+)\s*$`).
+		FindAllStringSubmatch(diagram, -1) {
+		declared[m[1]] = true
+	}
+	// 기대 집합은 손으로 적지 않는다 — 대시보드가 실제로 쓰는 경로를 불러
+	// 그 응답의 `counts` 키를 읽는다. 작업이 하나도 없어도 도메인마다 0 이
+	// 시드되므로(`emptyTaskList`), 이 키 집합이 곧 이 라우트가 답하는 상태
+	// 전부다. 여기에 이름을 다시 적으면 명단이 둘이 되고, 둘은 갈라진다.
+	store, engine, _ := workEngine(t)
+	bindSession(t, store, 1, "sess-1")
+	list, err := engine.Tasks(context.Background(), 1)
+	if err != nil {
+		t.Fatalf("tasks: %v", err)
+	}
+	answered := map[string]bool{}
+	for status := range list.Counts {
+		answered[status] = true
+	}
+	if len(answered) == 0 {
+		t.Fatal("the route answered no status counts — the comparison would pass on nothing")
+	}
+	for node := range declared {
+		if !answered[node] {
+			t.Fatalf("the diagram declares %q but this route never answers it", node)
+		}
+	}
+	for status := range answered {
+		if !declared[status] {
+			t.Fatalf("this route answers %q but the diagram declares no such state", status)
+		}
+	}
+	// The retired name is not a state of its own anywhere in the diagram.
+	if declared[legacyBlockedStatus] {
+		t.Fatalf("the diagram still declares a %q state", legacyBlockedStatus)
+	}
+	// Every arrow has to land on a declared state, or the diagram would promise
+	// a place the panel cannot show.
+	for _, m := range regexp.MustCompile(`(?m)^\s*(\w+)\s*-->\s*(\w+)\s*:`).
+		FindAllStringSubmatch(diagram, -1) {
+		for _, side := range []string{m[1], m[2]} {
+			if side == "[*]" || declared[side] {
+				continue
+			}
+			t.Fatalf("an arrow names %q, which is not a declared state", side)
+		}
 	}
 }

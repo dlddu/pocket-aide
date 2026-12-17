@@ -11,6 +11,7 @@ import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -68,8 +69,8 @@ class ChatTasksTest {
         server.enqueue(
             MockResponse().setBody(
                 tasksJson(
-                    tasks = task("t1", "blocked", question = "CI 가 막혔다", turns = 2),
-                    counts = """{"blocked":1,"running":0}""",
+                    tasks = task("t1", "review", question = "CI 가 막혔다", turns = 2),
+                    counts = """{"review":1,"running":0}""",
                 ),
             ),
         )
@@ -84,7 +85,7 @@ class ChatTasksTest {
         assertFalse(state.isEmpty)
         assertEquals("cx1", state.sessionId)
         val task = state.tasks.single()
-        assertEquals(ChatTaskStatus.BLOCKED, task.status)
+        assertEquals(ChatTaskStatus.REVIEW, task.status)
         // The two fields the ledger page had nowhere to put.
         assertEquals("무엇을 why", task.description)
         assertEquals("머지되면 끝", task.completionCriteria)
@@ -92,7 +93,63 @@ class ChatTasksTest {
         // beside it.
         assertEquals("CI 가 막혔다", task.waiting?.question)
         assertEquals(7L, task.waiting?.turnId)
-        assertEquals(1, state.counts["blocked"])
+        assertEquals(1, state.counts["review"])
+    }
+
+    /**
+     * The ledger's retired `blocked` is a status this build has no chip for:
+     * the task is drawn under 알 수 없음 and its count is added there, and
+     * what it was waiting on is still readable.
+     */
+    @Test
+    fun aRetiredBlockedIsUnknown() = runTest {
+        val vm = ChatViewModel(api())
+        server.enqueue(
+            MockResponse().setBody(
+                tasksJson(
+                    tasks = task("t-old", "blocked", question = "권한을 열어 줄까요?") + "," +
+                        task("t-new", "review") + "," + task("t-run", "running"),
+                    counts = """{"blocked":2,"review":3,"running":1,"planned":0,"completed":0,"unknown":0}""",
+                ),
+            ),
+        )
+
+        vm.loadTasks()
+        server.takeRequest()
+
+        val state = vm.tasks.value
+        assertEquals(
+            listOf(ChatTaskStatus.UNKNOWN, ChatTaskStatus.REVIEW, ChatTaskStatus.RUNNING),
+            state.tasks.map { it.status },
+        )
+        assertEquals("권한을 열어 줄까요?", state.tasks.first().waiting?.question)
+        assertEquals(3, state.counts[ChatTaskStatus.REVIEW])
+        assertEquals(2, state.counts[ChatTaskStatus.UNKNOWN])
+        assertFalse(state.counts.containsKey("blocked"))
+        assertEquals(ChatTaskStatus.order.toSet(), state.counts.keys)
+    }
+
+    /**
+     * A count under a status this build has no chip for is added to 알 수 없음
+     * rather than dropped. Dropping it would make the chips add up to less than
+     * the ledger holds, which reads as work having gone away.
+     */
+    @Test
+    fun aCountThisBuildCannotDrawBecomesUnknownRatherThanVanishing() = runTest {
+        val vm = ChatViewModel(api())
+        server.enqueue(
+            MockResponse().setBody(
+                tasksJson(tasks = task("t1", "review"), counts = """{"review":1,"deploying":4}"""),
+            ),
+        )
+
+        vm.loadTasks()
+        server.takeRequest()
+
+        val counts = vm.tasks.value.counts
+        assertEquals(1, counts[ChatTaskStatus.REVIEW])
+        assertEquals(4, counts[ChatTaskStatus.UNKNOWN])
+        assertEquals(5, counts.values.sum())
     }
 
     // 선택지를 올린 그 턴의 세 가지(보낸 요청·설명·질문)가 목록 응답으로
@@ -221,21 +278,124 @@ class ChatTasksTest {
     // A status the app does not know is shown as unknown rather than guessed.
     @Test
     fun anUnknownStatusIsLabelledNotGuessed() {
-        assertEquals("차단", ChatTaskStatus.label(ChatTaskStatus.BLOCKED))
         assertEquals("검토", ChatTaskStatus.label(ChatTaskStatus.REVIEW))
         assertEquals("알 수 없음", ChatTaskStatus.label("deploying"))
-        assertTrue(ChatTaskStatus.needsAttention(ChatTaskStatus.BLOCKED))
         assertTrue(ChatTaskStatus.needsAttention(ChatTaskStatus.REVIEW))
         assertFalse(ChatTaskStatus.needsAttention(ChatTaskStatus.RUNNING))
         assertFalse(ChatTaskStatus.needsAttention(ChatTaskStatus.COMPLETED))
     }
 
-    // Display order puts what needs a person first.
+    // Cancelled gets its own word. The one thing the panel must never do is
+    // read a called-off task as a delivered one, so the two labels are checked
+    // against each other rather than only against themselves.
+    @Test
+    fun cancelledIsLabelledApartFromCompleted() {
+        assertEquals("취소", ChatTaskStatus.label(ChatTaskStatus.CANCELLED))
+        assertEquals("완료", ChatTaskStatus.label(ChatTaskStatus.COMPLETED))
+        assertNotEquals(
+            ChatTaskStatus.label(ChatTaskStatus.CANCELLED),
+            ChatTaskStatus.label(ChatTaskStatus.COMPLETED),
+        )
+        // 끝난 것으로 묶이는 둘, 그리고 그 둘만.
+        assertEquals(
+            listOf(ChatTaskStatus.COMPLETED, ChatTaskStatus.CANCELLED),
+            ChatTaskStatus.finished,
+        )
+    }
+
+    // Display order puts what needs a person first — there is one such status
+    // now — and the two endings last, delivered before called off.
     @Test
     fun displayOrderPutsAttentionFirst() {
         assertEquals(
-            listOf("blocked", "review", "running", "planned", "completed", "unknown"),
+            listOf("review", "running", "planned", "completed", "cancelled", "unknown"),
             ChatTaskStatus.order,
         )
+        assertEquals(1, ChatTaskStatus.order.count { ChatTaskStatus.needsAttention(it) })
+    }
+
+    /**
+     * Nothing folds, and reading is case- and padding-proof because that is the
+     * platform's own column rather than a different status. A status this build
+     * does not know — the ledger's retired `blocked` included — stays 알 수
+     * 없음: telling somebody a decision is theirs on no evidence is worse than
+     * saying so.
+     */
+    @Test
+    fun nothingFoldsIntoAJudgment() {
+        assertEquals(ChatTaskStatus.UNKNOWN, ChatTaskStatus.normalise("blocked"))
+        assertEquals(ChatTaskStatus.UNKNOWN, ChatTaskStatus.normalise("  BLOCKED  "))
+        assertEquals(ChatTaskStatus.REVIEW, ChatTaskStatus.normalise("  REVIEW  "))
+        assertEquals(ChatTaskStatus.REVIEW, ChatTaskStatus.normalise("review"))
+        assertEquals(ChatTaskStatus.RUNNING, ChatTaskStatus.normalise("running"))
+        assertEquals(ChatTaskStatus.UNKNOWN, ChatTaskStatus.normalise("deploying"))
+        assertEquals(ChatTaskStatus.UNKNOWN, ChatTaskStatus.normalise(""))
+        // 기다리는 것은 물어보는 것이 아니다. 아직 세션에 넘기지 않은 일(승인된
+        // 슬롯이 나기를 기다리는 것도 여기다)은 「예정」에, 이미 도는 일은
+        // 「진행」에 남는다 — 사람에게 물을 것이 없으므로 「검토」로 올라오면
+        // 안 된다.
+        assertEquals(ChatTaskStatus.PLANNED, ChatTaskStatus.normalise("planned"))
+        assertEquals(ChatTaskStatus.PLANNED, ChatTaskStatus.normaliseFilter("planned"))
+        assertEquals(ChatTaskStatus.RUNNING, ChatTaskStatus.normaliseFilter("running"))
+    }
+
+    /**
+     * 기다리는 줄과 물어보는 줄은 화면에서 섞이지 않는다 — 「예정」·「진행」은
+     * 손댈 것으로 강조되지 않고, 검토 칩으로 좁혀도 끌려 들어오지 않는다.
+     * 승인된 슬롯 대기가 「검토」에 섞이면 사용자는 결정할 것이 없는 일을
+     * 결정하라는 줄로 읽는다.
+     */
+    @Test
+    fun waitingWorkIsNotDrawnAsSomethingToDecide() {
+        assertFalse(ChatTaskStatus.needsAttention(ChatTaskStatus.PLANNED))
+        assertFalse(ChatTaskStatus.needsAttention(ChatTaskStatus.RUNNING))
+        assertTrue(ChatTaskStatus.needsAttention(ChatTaskStatus.REVIEW))
+
+        val ledger = listOf(
+            ChatTask(id = "t-slot", status = ChatTaskStatus.normalise("planned")),
+            ChatTask(id = "t-run", status = ChatTaskStatus.normalise("running")),
+            ChatTask(id = "t-ask", status = ChatTaskStatus.normalise("review")),
+        )
+        assertEquals(
+            listOf("t-ask"),
+            ChatTaskFilter(ChatTaskStatus.REVIEW).select(ledger).map { it.id },
+        )
+        assertEquals(
+            listOf("t-slot"),
+            ChatTaskFilter(ChatTaskStatus.PLANNED).select(ledger).map { it.id },
+        )
+    }
+
+    /**
+     * A phone keeps the chip it was filtering by across a rotation, a fold and
+     * a process death, and that value was written by whichever build last ran.
+     * A saved status this build has no chip for — an older build's 차단
+     * included — falls back to 전체 rather than narrowing the list with no way
+     * to widen it again.
+     */
+    @Test
+    fun aSavedFilterFromAnotherBuildComesBackAsAChipThatIsOnScreen() {
+        assertNull("an older build's blocked has no chip here", ChatTaskStatus.normaliseFilter("blocked"))
+        assertEquals(ChatTaskStatus.REVIEW, ChatTaskStatus.normaliseFilter("review"))
+        assertEquals(ChatTaskStatus.UNKNOWN, ChatTaskStatus.normaliseFilter("unknown"))
+        assertNull(ChatTaskStatus.normaliseFilter(null))
+        assertNull("a status with no chip cannot be undone on screen", ChatTaskStatus.normaliseFilter("deploying"))
+    }
+
+    /**
+     * A phone restored with an older build's 차단 saved shows every task under
+     * 전체 instead of an empty list with the rows still there.
+     */
+    @Test
+    fun aRestoredBlockedFilterFallsBackToEverything() {
+        val tasks = listOf(
+            ChatTask(id = "t-old", status = ChatTaskStatus.normalise("blocked")),
+            ChatTask(id = "t-run", status = ChatTaskStatus.RUNNING),
+        )
+        val restored = ChatTaskFilter(ChatTaskStatus.normaliseFilter("blocked"))
+
+        assertNull(restored.status)
+        assertEquals(listOf("t-old", "t-run"), restored.select(tasks).map { it.id })
+        assertNull(restored.emptiness(tasks))
     }
 }
