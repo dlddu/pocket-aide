@@ -20,7 +20,7 @@ data class ChatConversation(
     @SerialName("updated_at") val updatedAt: Long = 0,
     /**
      * The codex session answering this conversation, empty until the first
-     * message opens one. The screen names it when it archives (PRD-1 AC14),
+     * message opens one. The screen names it when it archives (PRD-1 AC15),
      * so the archive cannot land on a session that took over since.
      */
     @SerialName("session_id") val sessionId: String = "",
@@ -61,6 +61,29 @@ data class ChatView(
     val queued: ChatQueued? = null,
 )
 
+/**
+ * The message being written but not sent, and the conversation it was written
+ * in.
+ *
+ * It is held beside the conversation rather than by the screen so that leaving
+ * the chat tab — which takes the screen out of composition entirely, there
+ * being no saved-state holder around the tab switch — does not take the words
+ * with it. Nothing of this reaches disk: coming back within the app is what it
+ * is for, and a restart starts empty.
+ *
+ * [conversationId] is what keeps two conversations' drafts apart. Null is a
+ * draft written before any conversation was known, which the first one read
+ * adopts; any *other* conversation arriving means these words were written
+ * somewhere else, and they are dropped rather than shown under it.
+ */
+data class ChatDraft(val conversationId: Long? = null, val text: String = "") {
+    fun belongingTo(conversationId: Long): ChatDraft = when (this.conversationId) {
+        conversationId -> this
+        null -> copy(conversationId = conversationId)
+        else -> ChatDraft(conversationId = conversationId)
+    }
+}
+
 /** A send either went out at once or, with a reply already in progress, is
  * held to go right after (PRD-1 AC1, 2026-11-09 개정). */
 sealed class ChatSendOutcome {
@@ -81,7 +104,7 @@ data class ChatPluginRefresh(
 
 /**
  * What became of the session, as the server read it back from the platform
- * (PRD-1 AC14). [archived] is false when the platform took the request without
+ * (PRD-1 AC15). [archived] is false when the platform took the request without
  * the record reading archived yet — the request was accepted, and saying the
  * environment is already handed back would be more than we know.
  */
@@ -136,7 +159,7 @@ enum class ChatError(val message: String) {
 }
 
 /**
- * Why an archive did not happen (PRD-1 AC14). The server gives each refusal
+ * Why an archive did not happen (PRD-1 AC15). The server gives each refusal
  * its own code because each is a different thing to say — and [DISABLED] is
  * not a failure at all: the session stays up and nothing is lost.
  */
@@ -250,7 +273,7 @@ suspend fun ApiClient.cancelQueuedChatMessage(id: String) {
 
 /**
  * Hands back the environment of [sessionId] — the session the person was
- * shown and confirmed (PRD-1 AC14). The server refuses if that is no longer
+ * shown and confirmed (PRD-1 AC15). The server refuses if that is no longer
  * the session answering this conversation, so a confirmation the screen drew
  * before a handover cannot archive the one that took over.
  */

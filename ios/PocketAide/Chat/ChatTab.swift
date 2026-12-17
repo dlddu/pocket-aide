@@ -9,13 +9,14 @@ import SwiftUI
 struct ChatTab: View {
     @EnvironmentObject private var auth: AppAuthCoordinator
     @Environment(\.scenePhase) private var scenePhase
-    @StateObject private var viewModel = ChatViewModel(api: nil)
-    @State private var draft = ""
+    // Held by the root rather than by this view, because the unsent draft it
+    // carries has to outlive leaving the tab (PRD-AI채팅.AC14).
+    @ObservedObject var viewModel: ChatViewModel
     @State private var followsLatest = true
     // The session the confirmation was drawn for. Held rather than read again
     // when the person confirms: drawing the confirmation and tapping it are two
     // steps, and if another session took over the conversation in between the
-    // server must refuse rather than archive the one that took over (AC14).
+    // server must refuse rather than archive the one that took over (AC15).
     @State private var archiveTarget: String?
     @State private var showsListEnd = false
 
@@ -67,7 +68,7 @@ struct ChatTab: View {
             composer
         }
         .background(DesignTokens.Color.surface(area).ignoresSafeArea())
-        // Asks before handing the environment back (PRD-1 AC14). It says what
+        // Asks before handing the environment back (PRD-1 AC15). It says what
         // goes and what stays: the environment is returned, and the
         // conversation is not — the next message restores this very session and
         // carries on (AC4). It is not the sessions tab's delete, so it does not
@@ -123,7 +124,7 @@ struct ChatTab: View {
     // message there is nothing to hand back) and while the server would refuse
     // anyway. A tap only opens the confirmation, and the loading state covers
     // the archive itself — so repeated taps while one is in flight send
-    // nothing (PRD-1 AC14).
+    // nothing (PRD-1 AC15).
     private var archiveButton: some View {
         headerIconButton(
             systemImage: "archivebox",
@@ -434,10 +435,10 @@ struct ChatTab: View {
     }
 
     private var composer: some View {
-        let canSend = viewModel.canSend && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let canSend = viewModel.canSend && !viewModel.draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return VStack(spacing: DesignTokens.Spacing.xs) {
             HStack(alignment: .bottom, spacing: DesignTokens.Spacing.sm) {
-                TextField("메시지를 입력하세요", text: $draft, axis: .vertical)
+                TextField("메시지를 입력하세요", text: $viewModel.draft.text, axis: .vertical)
                     .textInputAutocapitalization(.sentences)
                     .font(DesignTokens.Typography.font(size: DesignTokens.Typography.bodyLg))
                     .lineLimit(1...6)
@@ -453,10 +454,7 @@ struct ChatTab: View {
                     )
                     .accessibilityIdentifier("chat.composer.field")
                 Button {
-                    let text = draft
-                    Task {
-                        if await viewModel.send(text) { draft = "" }
-                    }
+                    Task { await viewModel.sendDraft() }
                 } label: {
                     Group {
                         if viewModel.isSending {

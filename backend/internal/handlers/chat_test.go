@@ -263,7 +263,7 @@ type chatView struct {
 		ID    int64  `json:"id"`
 		Title string `json:"title"`
 		// The session answering this conversation, which is what an action on
-		// it names so it cannot land on one that took over since (PRD-1 AC14).
+		// it names so it cannot land on one that took over since (PRD-1 AC15).
 		SessionID string `json:"session_id"`
 	} `json:"conversation"`
 	Messages []struct {
@@ -500,7 +500,7 @@ func archiveChat(t *testing.T, router http.Handler, sessionID string, userID int
 	return chatDo(t, router, http.MethodPost, "/api/chat/archive", map[string]string{"session_id": sessionID}, userID)
 }
 
-// PRD-1 AC14: the archive hands back the environment of the one session
+// PRD-1 AC15: the archive hands back the environment of the one session
 // answering the caller's conversation, and says what became of it by reading
 // the session back. The conversation and its history stay.
 func TestChat_ArchiveTheSessionAnsweringTheConversation(t *testing.T) {
