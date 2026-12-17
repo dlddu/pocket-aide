@@ -177,6 +177,73 @@ data class ChatTaskMaterialsUiState(
         this.taskId == taskId && signal == want && error == null && (hasLoaded || isLoading)
 }
 
+/**
+ * Which commit, of which pull request, for which required approval. The four
+ * together are what one press is about — and what a second press has to match
+ * to be the same press rather than a new one.
+ *
+ * The sha is part of it on purpose. A push moves the head, and an outcome shown
+ * under a button whose commit has changed would be reporting the earlier
+ * commit's result as this one's.
+ */
+data class ChatManualApprovalKey(
+    val repo: String = "",
+    val number: Int = 0,
+    val sha: String = "",
+    val context: String = "",
+)
+
+/**
+ * What the open task's pull requests are waiting on from a person, and what
+ * came of the last press (PRD-AI채팅 AC10, 수동 승인 요청).
+ *
+ * The read is the same shape the review materials use — once on opening, again
+ * when the task list says the task's exchanges moved, and whenever a request is
+ * filed, because filing one changes what the screen should now say. [signal] is
+ * what the task list said when this was read, so reopening the same task on the
+ * same signal reads nothing.
+ *
+ * [requesting], [filed] and [requestError] each carry the key they belong to.
+ * A task with two pull requests has two buttons, and an outcome has to appear
+ * under the one that was pressed.
+ */
+data class ChatTaskManualApprovalUiState(
+    val taskId: String = "",
+    val signal: ChatTaskHistorySignal = ChatTaskHistorySignal.none,
+    val approval: ChatTaskManualApproval = ChatTaskManualApproval(),
+    val isLoading: Boolean = false,
+    val hasLoaded: Boolean = false,
+    val readError: ChatManualApprovalReadError? = null,
+    // The press in flight. One at a time across the whole section: a person
+    // pressing twice means one request, and the second press is the first one
+    // again rather than a second thing to ask for.
+    val requesting: ChatManualApprovalKey? = null,
+    val filed: ChatManualApprovalFiled? = null,
+    val filedKey: ChatManualApprovalKey? = null,
+    val requestError: ChatManualApprovalError? = null,
+    val errorKey: ChatManualApprovalKey? = null,
+) {
+    /** Read, and nothing on this task needs a person's approval. */
+    val isEmpty: Boolean get() =
+        hasLoaded && readError == null && approval.readable && !approval.hasAny
+
+    /**
+     * Whether this already holds [taskId]'s answer as of [want]. A failure is
+     * not holding it: somebody who opens the task again is asking for another
+     * try.
+     */
+    fun holds(taskId: String, want: ChatTaskHistorySignal): Boolean =
+        this.taskId == taskId && signal == want && readError == null && (hasLoaded || isLoading)
+
+    /** The outcome to show under one button, when the last one was its. */
+    fun outcomeOf(key: ChatManualApprovalKey): ChatManualApprovalFiled? =
+        filed.takeIf { filedKey == key }
+
+    /** The refusal to show under one button, when the last one was its. */
+    fun errorOf(key: ChatManualApprovalKey): ChatManualApprovalError? =
+        requestError.takeIf { errorKey == key }
+}
+
 data class ChatTaskReviewAnswerUiState(
     val taskId: String = "",
     val isStoring: Boolean = false,
@@ -257,6 +324,9 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
     private val _taskMaterials = MutableStateFlow(ChatTaskMaterialsUiState())
     val taskMaterials: StateFlow<ChatTaskMaterialsUiState> = _taskMaterials.asStateFlow()
 
+    private val _taskManualApproval = MutableStateFlow(ChatTaskManualApprovalUiState())
+    val taskManualApproval: StateFlow<ChatTaskManualApprovalUiState> = _taskManualApproval.asStateFlow()
+
     // The newest message id a read has delivered — not one appended by send,
     // which could be newer than a reply the polls have not fetched yet.
     private var cursor: Long? = null
@@ -277,6 +347,13 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
     // answer for a task the pane has left lands nowhere instead of appearing
     // under whichever task is open by then.
     private var materialsReadSeq = 0L
+
+    // manualApprovalReadSeq does the same for the reads behind the manual
+    // approval section. It moves on every read *and* on every request, because
+    // filing one is followed by a re-read: an answer still in the air from
+    // before the request describes a head that may no longer be the one asked
+    // about.
+    private var manualApprovalReadSeq = 0L
 
     // turnsReadSeq does the same for the exchanges, which are read per task and
     // only when somebody opens them. Switching tasks or closing the pane moves
@@ -755,6 +832,163 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
         }
     }
 
+    /**
+     * Reads what [task]'s pull requests are waiting on from a person, or does
+     * nothing when the pane already holds that answer for this signal.
+     */
+    fun loadTaskManualApproval(task: ChatTask) {
+        viewModelScope.launch { openTaskManualApproval(task) }
+    }
+
+    /** The read, as one suspending step so it can be driven without a looper. */
+    internal suspend fun openTaskManualApproval(task: ChatTask): Boolean {
+        val want = ChatTaskHistorySignal.of(task)
+        if (_taskManualApproval.value.holds(task.id, want)) return false
+        return performTaskManualApproval(task.id, want)
+    }
+
+    /** Reads it again whatever the pane holds — the retry, and the re-read after a request. */
+    fun reloadTaskManualApproval(task: ChatTask) {
+        viewModelScope.launch { performTaskManualApproval(task.id, ChatTaskHistorySignal.of(task)) }
+    }
+
+    /** Forgets it once the pane is closed, and gives up on a read in the air. */
+    fun clearTaskManualApproval() {
+        manualApprovalReadSeq++
+        _taskManualApproval.value = ChatTaskManualApprovalUiState()
+    }
+
+    internal suspend fun performTaskManualApproval(
+        taskId: String,
+        signal: ChatTaskHistorySignal,
+    ): Boolean {
+        val current = _taskManualApproval.value
+        if (current.isLoading && current.taskId == taskId && current.signal == signal) return false
+        val mine = ++manualApprovalReadSeq
+        val sameTask = current.taskId == taskId
+        // What is on screen stays while a re-read runs, and so does the outcome
+        // of a press on this same task: a re-read is what *follows* a press, and
+        // blanking the sentence that says the request was filed would leave
+        // somebody who just pressed looking at a button again with no account of
+        // what their press did.
+        _taskManualApproval.value = ChatTaskManualApprovalUiState(
+            taskId = taskId,
+            signal = signal,
+            approval = if (sameTask) current.approval else ChatTaskManualApproval(),
+            isLoading = true,
+            hasLoaded = sameTask && current.hasLoaded,
+            requesting = if (sameTask) current.requesting else null,
+            filed = if (sameTask) current.filed else null,
+            filedKey = if (sameTask) current.filedKey else null,
+            requestError = if (sameTask) current.requestError else null,
+            errorKey = if (sameTask) current.errorKey else null,
+        )
+        return try {
+            val answer = api.chatTaskManualApproval(taskId)
+            if (mine != manualApprovalReadSeq) return false
+            // An answer about another task is not this task's, however it got
+            // here: it would put one task's pull requests under another's name.
+            if (answer.taskId.isNotEmpty() && answer.taskId != taskId) return false
+            _taskManualApproval.value = _taskManualApproval.value.copy(
+                approval = answer,
+                isLoading = false,
+                hasLoaded = true,
+                readError = null,
+            )
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (mine != manualApprovalReadSeq) return false
+            _taskManualApproval.value = _taskManualApproval.value.copy(
+                isLoading = false,
+                hasLoaded = true,
+                readError = ChatManualApprovalReadError.from(e),
+            )
+            false
+        }
+    }
+
+    /**
+     * Asks the owner to write one required human approval on one pull request's
+     * current head.
+     *
+     * Nothing here approves, merges, or writes a status. What it files is a
+     * request in the same inbox an agent's goes to, which only the owner's
+     * decision acts on.
+     *
+     * Two guards keep a second press from becoming a second request: this one,
+     * which refuses while a press is in flight, and the backend's, which refuses
+     * to file a second pending request for the same commit and context and says
+     * the waiting one is the answer. The second is the one that holds across a
+     * reconnect or a retry of a press whose answer never arrived — this one only
+     * saves the round trip.
+     */
+    fun requestTaskManualApproval(task: ChatTask, target: ChatManualApprovalTarget, context: String) {
+        viewModelScope.launch { performManualApprovalRequest(task, target, context) }
+    }
+
+    internal suspend fun performManualApprovalRequest(
+        task: ChatTask,
+        target: ChatManualApprovalTarget,
+        context: String,
+    ): Boolean {
+        val key = ChatManualApprovalKey(target.repo, target.number, target.headSha, context)
+        val current = _taskManualApproval.value
+        if (current.requesting != null) return false
+        // The screen disables the button for every one of these; this is the
+        // guard that holds when a press gets through anyway, and the reason it
+        // repeats the check rather than trusting the press.
+        if (current.taskId != task.id || !current.approval.inReview) return false
+        if (target.headSha.length != FULL_SHA_LENGTH) return false
+        _taskManualApproval.value = current.copy(
+            requesting = key,
+            filed = null,
+            filedKey = null,
+            requestError = null,
+            errorKey = null,
+        )
+        return try {
+            val filed = api.requestChatTaskManualApproval(
+                taskId = task.id,
+                repo = target.repo,
+                number = target.number,
+                sha = target.headSha,
+                context = context,
+            )
+            _taskManualApproval.value = _taskManualApproval.value.copy(
+                requesting = null, filed = filed, filedKey = key,
+            )
+            // What the screen should now say has changed — the context is
+            // waiting rather than requestable — so it is read again. The outcome
+            // above survives that read.
+            performTaskManualApproval(task.id, ChatTaskHistorySignal.of(task))
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val error = ChatManualApprovalError.from(e)
+            _taskManualApproval.value = _taskManualApproval.value.copy(
+                requesting = null, requestError = error, errorKey = key,
+            )
+            // A moved head means the screen is describing a commit that is no
+            // longer this pull request's. Reading again is what puts the new one
+            // on screen, so the next press is about the commit that is actually
+            // there — the earlier commit's request stays with that commit.
+            if (error == ChatManualApprovalError.HEAD_MOVED) {
+                performTaskManualApproval(task.id, ChatTaskHistorySignal.of(task))
+            }
+            false
+        }
+    }
+
+    /** Clears the last press's outcome once the pane has shown it. */
+    fun dismissTaskManualApproval() {
+        _taskManualApproval.update {
+            it.copy(filed = null, filedKey = null, requestError = null, errorKey = null)
+        }
+    }
+
     /** Clears the last request's outcome once the panel has shown it. */
     fun dismissTaskReviewAnswer() {
         _taskReviewAnswer.update { it.copy(stored = null, replayed = false, error = null) }
@@ -986,6 +1220,11 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
         // One history page: small enough that the first page is quick and the
         // rest is one tap away.
         const val CHAT_TASK_TURNS_PAGE = 20
+
+        // A commit sha in full. A request is written to one commit, and a prefix
+        // names whatever it resolves to later — so a head the server answered as
+        // anything shorter is not one this app will ask about.
+        const val FULL_SHA_LENGTH = 40
 
         const val REPLY_POLL_MILLIS = 1_500L
         const val IDLE_POLL_MILLIS = 15_000L

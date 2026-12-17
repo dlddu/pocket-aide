@@ -87,6 +87,10 @@ class ChatTaskPanelLayoutTest {
                     materials = ChatTaskMaterialsUiState(),
                     onLoadMaterials = {},
                     onRetryMaterials = {},
+                    manualApproval = ChatTaskManualApprovalUiState(),
+                    onLoadManualApproval = {},
+                    onRetryManualApproval = {},
+                    onRequestManualApproval = { _, _ -> },
                     onStoreRequest = {},
                 )
             }

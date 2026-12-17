@@ -125,6 +125,12 @@ func (s *Store) Create(ctx context.Context, caller approvals.Caller, in NewReque
 // the owner to approve the same commit twice. SQLite serialises writers, so the
 // `WHERE NOT EXISTS` is evaluated against the same state the insert lands on.
 //
+// The row it selects from is the caller's own key, which does two things with
+// one read: it is a row the engine finds by primary key rather than a constant
+// the planner has to scan, and a caller whose key is not this user's inserts
+// nothing. The values are still the parameters — the key row is read for its
+// existence, not for its columns.
+//
 // Pending is the only state that blocks: a request the owner rejected is a
 // decision about that commit and not a reason to refuse asking again, and an
 // approved one is reported by the commit's own status rather than by this row.
@@ -137,9 +143,12 @@ func (s *Store) CreateForTarget(ctx context.Context, caller approvals.Caller, in
 	res, err := s.db.ExecContext(ctx,
 		`INSERT INTO commit_status_requests (id, user_id, caller_key_id, owner, repo, sha, state, context, description, target_url, requester, reason, session_id, session_name, created_at)
 		 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-		 WHERE NOT EXISTS (SELECT 1 FROM commit_status_requests WHERE user_id = ? AND status = 'PENDING' AND owner = ? AND repo = ? AND sha = ? AND context = ?)`,
+		 FROM approval_caller_keys k
+		 WHERE k.id = ? AND k.user_id = ?
+		   AND NOT EXISTS (SELECT 1 FROM commit_status_requests WHERE user_id = ? AND status = 'PENDING' AND owner = ? AND repo = ? AND sha = ? AND context = ?)`,
 		id, caller.UserID, caller.KeyID, in.Owner, in.Repo, sha, in.State, in.Context, in.Description, in.TargetURL,
 		in.Requester, in.Reason, in.SessionID, in.SessionName, s.now().Unix(),
+		caller.KeyID, caller.UserID,
 		caller.UserID, in.Owner, in.Repo, sha, in.Context)
 	if err != nil {
 		return Request{}, false, fmt.Errorf("insert commit status request for target: %w", err)

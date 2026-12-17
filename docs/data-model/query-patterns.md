@@ -64,7 +64,7 @@
 | Q-55 | `update approval_requests \| eq(id, status, user_id) \| - \| -` | PK(approval_requests) | `backend/internal/approvals/store.go::Store::Decide` |
 | Q-56 | `select approval_caller_keys,approval_requests \| eq(approval_caller_keys.id=approval_requests.caller_key_id, approval_requests.id, approval_requests.user_id) \| - \| -` | approval_caller_keys: PK(approval_caller_keys); approval_requests: PK(approval_requests) | `backend/internal/approvals/store.go::Store::Get` |
 | Q-57 | `select approval_caller_keys,approval_requests \| eq(approval_caller_keys.id=approval_requests.caller_key_id, approval_requests.caller_key_id, approval_requests.id) \| - \| -` | approval_caller_keys: PK(approval_caller_keys); approval_requests: PK(approval_requests) | `backend/internal/approvals/store.go::Store::GetForCaller` |
-| Q-58 | `insert approval_caller_keys \| - \| - \| -` | — | `backend/internal/approvals/store.go::Store::IssueKey`, `backend/internal/approvals/store.go::Store::RegisterServiceAccount` |
+| Q-58 | `insert approval_caller_keys \| - \| - \| -` | — | `backend/internal/approvals/store.go::Store::AppCaller`, `backend/internal/approvals/store.go::Store::IssueKey`, `backend/internal/approvals/store.go::Store::RegisterServiceAccount` |
 | Q-59 | `select approval_caller_keys \| eq(user_id) \| - \| order(created_at desc, id desc)` | idx_approval_caller_keys_user_created | `backend/internal/approvals/store.go::Store::ListKeys` |
 | Q-60 | `select approval_caller_keys,approval_requests \| eq(approval_caller_keys.id=approval_requests.caller_key_id, approval_requests.status, approval_requests.user_id) \| - \| order(approval_requests.created_at desc, approval_requests.id desc)` | approval_caller_keys: PK(approval_caller_keys); approval_requests: idx_approval_requests_user_status_created | `backend/internal/approvals/store.go::Store::ListPending` |
 | Q-61 | `update approval_caller_keys \| eq(id, revoked_at, user_id) \| - \| -` | PK(approval_caller_keys) | `backend/internal/approvals/store.go::Store::RevokeKey` |
@@ -74,6 +74,7 @@
 | Q-65 | `select user_approval_settings \| eq(user_id) \| - \| -` | PK(user_approval_settings) | `backend/internal/approvals/store.go::Store::AutoResponse` |
 | Q-66 | `upsert user_approval_settings \| eq(user_id) \| - \| -` | — | `backend/internal/approvals/store.go::Store::SetAutoResponse` |
 | Q-67 | `select approval_caller_keys \| eq(kind, revoked_at, service_account) \| - \| -` | idx_approval_caller_keys_active_service_account | `backend/internal/approvals/store.go::Store::AuthenticateServiceAccount` |
+| Q-109 | `select approval_caller_keys \| eq(name, revoked_at, user_id) \| - \| -` | idx_approval_caller_keys_active_name | `backend/internal/approvals/store.go::Store::appCaller` |
 | Q-68 | `insert external_notifications \| - \| - \| -` | — | `backend/internal/externalnotify/store.go::Store::Insert` |
 | Q-69 | `update external_notifications \| eq(id) \| - \| -` | PK(external_notifications) | `backend/internal/externalnotify/store.go::Store::SetDelivery` |
 | Q-70 | `delete external_notifications \| eq(id) \| - \| -` | PK(external_notifications) | `backend/internal/externalnotify/store.go::Store::Delete` |
@@ -104,6 +105,9 @@
 | Q-100 | `select approval_caller_keys,commit_status_requests \| eq(approval_caller_keys.id=commit_status_requests.caller_key_id, commit_status_requests.status, commit_status_requests.user_id) \| - \| order(commit_status_requests.created_at desc, commit_status_requests.id desc)` | approval_caller_keys: PK(approval_caller_keys); commit_status_requests: idx_commit_status_requests_user_status_created | `backend/internal/commitstatus/store.go::Store::ListPending` |
 | Q-101 | `select approval_caller_keys,commit_status_requests \| eq(approval_caller_keys.id=commit_status_requests.caller_key_id, commit_status_requests.status, commit_status_requests.user_id) \| - \| order(commit_status_requests.processed_at desc, commit_status_requests.id desc)` | approval_caller_keys: PK(approval_caller_keys); commit_status_requests: idx_commit_status_requests_user_status_created | `backend/internal/commitstatus/store.go::Store::ListHistory` |
 | Q-102 | `update commit_status_requests \| eq(id, status, user_id) \| - \| -` | PK(commit_status_requests) | `backend/internal/commitstatus/store.go::Store::markApproved`, `backend/internal/commitstatus/store.go::Store::markRejected`, `backend/internal/commitstatus/store.go::Store::setLastError` |
+| Q-110 | `insert approval_caller_keys,commit_status_requests \| eq(approval_caller_keys.id, approval_caller_keys.user_id, commit_status_requests.context, commit_status_requests.owner, commit_status_requests.repo, commit_status_requests.sha, commit_status_requests.status, commit_status_requests.user_id) \| - \| -` | approval_caller_keys: PK(approval_caller_keys); commit_status_requests: idx_commit_status_requests_user_status_created | `backend/internal/commitstatus/store.go::Store::CreateForTarget` |
+| Q-111 | `select approval_caller_keys,commit_status_requests \| eq(approval_caller_keys.id=commit_status_requests.caller_key_id, commit_status_requests.owner, commit_status_requests.repo, commit_status_requests.status, commit_status_requests.user_id) \| - \| order(commit_status_requests.created_at desc, commit_status_requests.id desc)` | approval_caller_keys: PK(approval_caller_keys); commit_status_requests: idx_commit_status_requests_user_status_created | `backend/internal/commitstatus/store.go::Store::PendingForRepository` |
+| Q-112 | `select approval_caller_keys,commit_status_requests \| eq(approval_caller_keys.id=commit_status_requests.caller_key_id, commit_status_requests.context, commit_status_requests.owner, commit_status_requests.repo, commit_status_requests.sha, commit_status_requests.status, commit_status_requests.user_id) \| - \| order(commit_status_requests.created_at desc, commit_status_requests.id desc)` | approval_caller_keys: PK(approval_caller_keys); commit_status_requests: idx_commit_status_requests_user_status_created | `backend/internal/commitstatus/store.go::Store::PendingForTarget` |
 | Q-104 | `update chat_sessions \| eq(id, queued_id, user_id) \| - \| -` | PK(chat_sessions) | `backend/internal/chat/store.go::Store::ClearQueued` |
 
 ## 수동 형태
@@ -134,6 +138,5 @@
 | 인덱스 | 테이블 | 비고 |
 | --- | --- | --- |
 | `UNIQUE(approval_requests.caller_key_id,approval_requests.external_id)` | `approval_requests` | `Q-54` 삽입의 무결성 제약 — 위반이 `ErrDuplicateExternal` 이 된다 |
-| `idx_approval_caller_keys_active_name` | `approval_caller_keys` | `Q-58` 삽입의 무결성 제약(`revoked_at IS NULL` 부분 UNIQUE) — 위반이 `ErrDuplicateName` 이 된다 |
 | `idx_notif_history_user_created` | `notification_history` | - |
 | `idx_users_oidc_sub` | `users` | `UNIQUE(users.oidc_sub)` 와 컬럼이 같다 — 엔진은 `Q-06` 에 UNIQUE 쪽을 고른다 |

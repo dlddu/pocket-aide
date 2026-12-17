@@ -142,6 +142,12 @@ class ChatTaskTurnsRenderTest {
                     onLoadMaterials = {},
                     onRetryMaterials = {},
                     onOpenArtifact = {},
+                    // 이 테스트가 고정하는 것이 아닌 수동 승인 영역은 읽은
+                    // 빈 상태로 둔다 — 영역이 함께 그려지되 버튼은 없다.
+                    manualApproval = ChatTaskManualApprovalUiState(hasLoaded = true),
+                    onLoadManualApproval = {},
+                    onRetryManualApproval = {},
+                    onRequestManualApproval = { _, _ -> },
                     onBack = {},
                 )
             }
@@ -180,6 +186,12 @@ class ChatTaskTurnsRenderTest {
                     onLoadMaterials = {},
                     onRetryMaterials = {},
                     onOpenArtifact = {},
+                    // 이 테스트가 고정하는 것이 아닌 수동 승인 영역은 읽은
+                    // 빈 상태로 둔다 — 영역이 함께 그려지되 버튼은 없다.
+                    manualApproval = ChatTaskManualApprovalUiState(hasLoaded = true),
+                    onLoadManualApproval = {},
+                    onRetryManualApproval = {},
+                    onRequestManualApproval = { _, _ -> },
                     onBack = {},
                 )
             }
