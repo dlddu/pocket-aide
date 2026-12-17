@@ -546,6 +546,12 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
         if (_taskReviewAnswer.value.error == ChatTaskReviewAnswerError.CLOSED) {
             loadTasks()
         }
+        // The task left review under the open pane: re-read it so the pane
+        // shows it is no longer in review and stops offering the answer box
+        // the platform just refused.
+        if (_taskReviewAnswer.value.error == ChatTaskReviewAnswerError.NOT_IN_REVIEW) {
+            loadTasks()
+        }
     }
 
     /**
