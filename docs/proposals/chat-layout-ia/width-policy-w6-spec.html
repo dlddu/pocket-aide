@@ -1,0 +1,1155 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>채팅 탭 화면 구조 제안 3안 비교 — PocketAide (시안)</title>
+<style>
+  /* 토큰: docs/design-system/tokens.md §1.3 AI 채팅 · §2 중립 · §3 타이포 · §4 스페이싱 · §6 레이아웃 */
+  :root {
+    --paper:#FAFAF7; --ink:#1C2624; --sage:#5E8B73; --clay:#B65A3C;
+    --rule:#ECEAE3; --card:#FFFFFF;
+    --stone-200:#e7e5e4; --stone-300:#d6d3d1; --stone-400:#a8a29e; --stone-500:#78716c; --stone-700:#44403c;
+    --page:rgba(231,229,228,.7);
+    /* design-system-exception: --sage(#5E8B73) 를 그 자신의 12% 틴트 위에 올리면 3.26:1 로
+       WCAG AA(4.5:1, 12px) 에 못 미친다. 현재 Android 패널 구현(ChatTaskPanel.kt 의 accent +
+       CHIP_OPACITY)이 바로 그 조합이다. 시안에서는 읽히게 하려고 같은 hue 를 명도만 낮춘
+       톤을 쓴다. 채택 시 tokens.md §1.3 에 「틴트 위 accent」 토큰을 등재해야 한다. */
+    --sage-on-tint:#3F6B52;
+    /* design-system-exception: 같은 이유로 --clay(#B65A3C) 도 자기 12% 틴트 위에서는
+       3.98:1 이라 10px 배지 글자로 못 쓴다. hue 를 유지한 채 명도만 낮춘 톤. */
+    --clay-on-tint:#8E4228;
+    --sans:'Apple SD Gothic Neo','SF Pro Text',-apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+    --r-card:16px; --r-card-lg:24px; --r-bubble:20px; --r-input:24px; --r-frame:56px;
+    --pad-x:20px;
+  }
+  * { box-sizing:border-box; }
+  html,body {
+    margin:0; font-family:var(--sans); color:var(--ink); background:var(--page);
+    letter-spacing:-0.01em; -webkit-font-smoothing:antialiased; line-height:1.55;
+  }
+  :focus-visible { outline:2px solid var(--sage); outline-offset:2px; border-radius:4px; }
+  button { font-family:inherit; letter-spacing:inherit; cursor:pointer; }
+
+  /* ---------- 페이지 크롬(메타 영역 — stone 팔레트) ---------- */
+  .pp-wrap { max-width:1180px; margin:0 auto; padding:24px 16px 72px; }
+  .pp-head h1 { font-size:22px; margin:0 0 4px; font-weight:700; }
+  .pp-sub { margin:0; color:var(--stone-500); font-size:13px; }
+  .pp-banner {
+    margin:16px 0; padding:10px 14px; border:1px solid var(--stone-300);
+    border-left:3px solid var(--clay); border-radius:var(--r-card);
+    background:var(--card); color:var(--stone-700); font-size:12.5px;
+  }
+  .pp-banner b { color:var(--clay); }
+
+  .pp-controls { display:flex; flex-wrap:wrap; gap:16px; margin:16px 0 8px; }
+  .pp-group { min-width:0; }
+  .pp-group-label {
+    font-size:10.5px; text-transform:uppercase; letter-spacing:0.18em;
+    color:var(--stone-500); font-weight:700; margin-bottom:6px;
+  }
+  .pp-tabs { display:flex; flex-wrap:wrap; gap:6px; }
+  .pp-tab {
+    font-size:12px; padding:7px 12px; border-radius:999px;
+    border:1px solid var(--stone-300); background:var(--card); color:var(--stone-700);
+  }
+  .pp-tab[aria-selected="true"] { background:var(--ink); color:#fff; border-color:var(--ink); font-weight:600; }
+
+  .pp-note {
+    margin:12px 0 20px; padding:14px 16px; background:var(--card);
+    border:1px solid var(--stone-200); border-radius:var(--r-card-lg); font-size:13px;
+  }
+  .pp-note h2 { font-size:15px; margin:0 0 6px; }
+  .pp-note dl { margin:8px 0 0; display:grid; grid-template-columns:auto 1fr; gap:4px 10px; font-size:12.5px; }
+  .pp-note dt { color:var(--stone-500); white-space:nowrap; }
+  .pp-note dd { margin:0; }
+
+  .pp-stage { display:flex; flex-wrap:wrap; gap:20px; align-items:flex-start; }
+  .pp-frame-col { min-width:0; }
+  .pp-frame-cap { font-size:11.5px; color:var(--stone-500); margin-bottom:8px; }
+
+  /* ---------- 디바이스 셸 (tokens.md §6) ---------- */
+  .frame {
+    position:relative; overflow:hidden; background:var(--paper);
+    border-radius:var(--r-frame); height:852px; width:393px; max-width:100%;
+    box-shadow:0 30px 80px -20px rgba(28,38,36,.25), 0 0 0 12px #0a0a0a, 0 0 0 13px #2a2a2a;
+    display:flex; flex-direction:column;
+  }
+  .frame.wide { width:820px; }
+  @media (max-width:900px) {
+    .frame.wide { width:100%; }
+  }
+  .island { position:absolute; left:50%; transform:translateX(-50%); top:12px; width:118px; height:35px; border-radius:20px; background:#0a0a0a; z-index:40; }
+  .statusbar {
+    height:54px; flex:0 0 54px; display:flex; align-items:center; justify-content:space-between;
+    padding:0 36px; font-size:15px; font-weight:600; color:var(--ink); z-index:30;
+  }
+  .home-bar { position:absolute; bottom:8px; left:50%; transform:translateX(-50%); width:140px; height:5px; border-radius:3px; background:#0a0a0a; z-index:40; }
+
+  .panes { flex:1 1 auto; display:flex; min-height:0; }
+  .pane-rule { flex:0 0 1px; background:var(--rule); }
+  .pane { flex:1 1 0; min-width:0; display:flex; flex-direction:column; min-height:0; }
+
+  /* 헤더 */
+  .hd { padding:8px var(--pad-x) 12px; display:flex; align-items:flex-end; gap:8px; border-bottom:1px solid var(--rule); }
+  .hd-main { flex:1 1 auto; min-width:0; }
+  .hd-area { font-size:11px; text-transform:uppercase; letter-spacing:0.18em; color:var(--stone-500); font-weight:500; }
+  .hd-row { display:flex; align-items:baseline; gap:8px; margin-top:2px; flex-wrap:wrap; }
+  .hd-row h1 { font-size:22px; font-weight:700; margin:0; }
+  .hd-meta { font-size:12px; color:var(--stone-400); }
+  .icon-btn {
+    width:36px; height:36px; flex:0 0 36px; border-radius:999px; border:1px solid var(--stone-300);
+    background:transparent; display:grid; place-items:center; color:var(--ink);
+  }
+  .icon-btn[aria-pressed="true"] { background:rgba(94,139,115,.14); border-color:var(--sage); color:var(--sage); }
+
+  /* 메시지 */
+  .msgs { flex:1 1 auto; min-height:0; overflow-y:auto; padding:16px var(--pad-x); display:flex; flex-direction:column; gap:14px; }
+  .msgs::-webkit-scrollbar { display:none; }
+  .daystamp { text-align:center; }
+  .daystamp span { font-size:11px; color:var(--stone-500); padding:4px 12px; border-radius:999px; background:rgba(231,229,228,.6); }
+  .row { display:flex; }
+  .row.me { justify-content:flex-end; }
+  .row.ai { align-items:flex-end; gap:8px; }
+  .avatar { width:28px; height:28px; flex:0 0 28px; border-radius:999px; background:rgba(94,139,115,.15); color:var(--sage); font-size:10px; font-weight:700; display:grid; place-items:center; margin-bottom:4px; }
+  .bubble { max-width:80%; min-width:0; border-radius:var(--r-bubble); padding:10px 16px; font-size:15px; overflow-wrap:anywhere; }
+  .bubble.ai { background:var(--card); border:1px solid var(--rule); border-bottom-left-radius:6px; color:var(--ink); }
+  .bubble.me { background:var(--ink); color:#fff; border-bottom-right-radius:6px; }
+  .bubble.ai b { display:block; margin-bottom:6px; font-weight:600; }
+  .bubble ul { margin:0; padding-left:16px; font-size:14px; }
+  .bubble li { margin:2px 0; }
+
+  /* 입력창 */
+  .composer { flex:0 0 auto; padding:12px 16px 8px; border-top:1px solid var(--rule); background:var(--paper); }
+  .composer-row { display:flex; align-items:flex-end; gap:8px; }
+  .composer textarea {
+    flex:1 1 auto; min-width:0; resize:none; font:inherit; font-size:15px; color:var(--ink);
+    background:var(--card); border:1px solid var(--stone-300); border-radius:var(--r-input);
+    padding:10px 16px; height:44px; line-height:1.4;
+  }
+  .composer textarea::placeholder { color:var(--stone-400); }
+  .send-btn { width:44px; height:44px; flex:0 0 44px; border-radius:999px; border:none; background:var(--sage); color:#fff; display:grid; place-items:center; }
+  .composer-hint { margin-top:6px; text-align:center; font-size:11px; color:var(--stone-500); }
+  .draft-flag { margin-top:6px; font-size:11px; color:var(--ink); font-weight:600; text-align:center; }
+
+  /* 탭 바 (tokens.md §7 — 구현 실측 순서) */
+  .tabbar { flex:0 0 88px; height:88px; display:flex; align-items:flex-end; justify-content:space-around; padding:0 8px 28px; border-top:1px solid var(--rule); background:rgba(255,255,255,.95); }
+  .tabitem { display:flex; flex-direction:column; align-items:center; gap:2px; border:none; background:none; padding:4px 8px; color:var(--stone-400); }
+  .tabitem span { font-size:10px; font-weight:500; }
+  .tabitem.active { color:var(--ink); }
+  .tabitem.active span { font-weight:600; }
+
+  /* ---------- 원장(작업) 공통 ---------- */
+  .ledger { display:flex; flex-direction:column; min-height:0; flex:1 1 auto; background:var(--paper); }
+  .ledger-hd { padding:12px var(--pad-x); border-bottom:1px solid var(--rule); }
+  .ledger-hd-top { display:flex; align-items:center; gap:8px; }
+  .ledger-title { font-size:15px; font-weight:600; flex:1 1 auto; min-width:0; }
+  .pills { display:flex; gap:8px; margin-top:8px; overflow-x:auto; padding-bottom:2px; }
+  .pills::-webkit-scrollbar { display:none; }
+  .pill {
+    flex:0 0 auto; font-size:12px; padding:4px 10px; border-radius:999px;
+    border:1px solid transparent; background:rgba(28,38,36,.12); color:var(--ink);
+  }
+  .pill.attn { background:rgba(94,139,115,.12); color:var(--sage-on-tint); }
+  .pill[aria-pressed="true"] { background:rgba(28,38,36,.22); border-color:var(--ink); font-weight:600; }
+  .pill.attn[aria-pressed="true"] { background:rgba(94,139,115,.22); border-color:var(--sage); }
+
+  .ledger-body { flex:1 1 auto; min-height:0; overflow-y:auto; padding:16px var(--pad-x); display:flex; flex-direction:column; gap:8px; }
+  .ledger-body::-webkit-scrollbar { display:none; }
+
+  .task-card {
+    width:100%; text-align:left; background:var(--card); border:1px solid var(--rule);
+    border-radius:var(--r-card); padding:12px; display:flex; flex-direction:column; gap:4px; color:var(--ink);
+  }
+  .task-top { display:flex; gap:8px; align-items:flex-start; }
+  .task-title { flex:1 1 auto; min-width:0; font-size:14px; overflow-wrap:anywhere; }
+  .badge { flex:0 0 auto; font-size:12px; padding:2px 8px; border-radius:999px; background:rgba(28,38,36,.12); color:rgba(28,38,36,.6); }
+  .badge.attn { background:rgba(94,139,115,.12); color:var(--sage-on-tint); font-weight:600; }
+  .task-desc { font-size:12px; color:rgba(28,38,36,.55); overflow-wrap:anywhere; }
+  .task-note { font-size:12px; overflow-wrap:anywhere; }
+  .task-note.unrec { color:rgba(28,38,36,.55); }
+
+  /* 상세 */
+  .detail { display:flex; flex-direction:column; min-height:0; flex:1 1 auto; background:var(--paper); }
+  .detail-hd { padding:10px var(--pad-x) 12px; border-bottom:1px solid var(--rule); display:flex; align-items:center; gap:8px; }
+  .back-btn { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--stone-300); background:transparent; border-radius:999px; padding:6px 12px; font-size:12px; color:var(--ink); flex:0 0 auto; }
+  .detail-hd-main { min-width:0; flex:1 1 auto; }
+  .detail-title { font-size:15px; font-weight:600; overflow-wrap:anywhere; }
+  .detail-id { font-size:11px; color:var(--stone-500); }
+  .detail-body { flex:1 1 auto; min-height:0; overflow-y:auto; padding:16px var(--pad-x) 24px; display:flex; flex-direction:column; gap:16px; }
+  .detail-body::-webkit-scrollbar { display:none; }
+
+  .sec { background:var(--card); border:1px solid var(--rule); border-radius:var(--r-card); padding:12px; }
+  .sec-h { font-size:12px; font-weight:700; letter-spacing:0.02em; margin-bottom:8px; display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+  .field { font-size:13px; margin-bottom:8px; overflow-wrap:anywhere; }
+  .field:last-child { margin-bottom:0; }
+  .field-l { font-size:11px; color:var(--stone-500); display:block; }
+  .unrec { color:rgba(28,38,36,.5); font-style:italic; }
+
+  .mat-item { border-top:1px solid var(--rule); padding-top:8px; margin-top:8px; font-size:13px; overflow-wrap:anywhere; }
+  .mat-item:first-of-type { border-top:none; padding-top:0; margin-top:0; }
+  .mat-src { font-size:11px; color:var(--stone-500); }
+  .alt-name { font-size:13px; font-weight:600; margin-bottom:4px; }
+  .alt-line { font-size:12.5px; display:flex; gap:6px; }
+  .alt-k { flex:0 0 34px; color:var(--stone-500); }
+  .alt-v { min-width:0; overflow-wrap:anywhere; }
+
+  .choice {
+    width:100%; text-align:left; background:var(--card); border:1px solid var(--sage);
+    color:var(--sage-on-tint); border-radius:var(--r-card); padding:10px 12px; font-size:13px; margin-top:8px; overflow-wrap:anywhere;
+  }
+  .choice[aria-pressed="true"] { background:rgba(94,139,115,.14); font-weight:600; }
+  .guard { margin-top:10px; font-size:11.5px; color:var(--stone-500); border-top:1px dashed var(--stone-300); padding-top:8px; }
+  .guard b { color:var(--clay); }
+
+  .req-field { width:100%; min-width:0; resize:none; font:inherit; font-size:13px; color:var(--ink); background:var(--paper); border:1px solid var(--stone-300); border-radius:12px; padding:10px; height:68px; margin-top:8px; }
+  .req-field::placeholder { color:var(--stone-400); }
+  .store-btn { margin-top:8px; border:1px solid var(--sage); background:rgba(94,139,115,.12); color:var(--sage-on-tint); border-radius:999px; padding:7px 14px; font-size:12px; font-weight:600; }
+  .store-done { margin-top:8px; font-size:12px; color:var(--sage-on-tint); }
+
+  .turns-toggle {
+    width:100%; display:flex; align-items:center; justify-content:space-between; gap:8px;
+    background:var(--card); border:1px solid var(--rule); border-radius:var(--r-card);
+    padding:12px; font-size:13px; color:var(--ink); text-align:left;
+  }
+  .turns-state { font-size:11.5px; color:var(--stone-500); margin-top:6px; }
+  .turn-card { background:var(--card); border:1px solid var(--rule); border-radius:var(--r-card); padding:12px; margin-top:8px; }
+  .turn-when { font-size:11px; color:var(--stone-500); margin-bottom:6px; }
+  .more-btn { width:100%; margin-top:8px; border:1px solid var(--stone-300); background:transparent; border-radius:999px; padding:8px; font-size:12px; color:var(--ink); }
+
+  /* A안 — 시트 */
+  .stack { position:relative; flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
+  /* 어두워지는 면은 장식이라 포커스를 받지 않고, 닫기는 시트가 덮지 않은 윗 띠에서만 눌린다 */
+  .scrim { position:absolute; inset:0; background:rgba(28,38,36,.32); z-index:10; pointer-events:none; }
+  .backdrop { position:absolute; left:0; right:0; top:0; height:56px; background:transparent; border:none; padding:0; z-index:12; }
+  /* 대화 영역만 덮는다 — 입력창은 시트 아래에 그대로 남아 초안이 계속 보인다(A안의 핵심) */
+  .stack-msgs { position:relative; flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
+  .sheet {
+    position:absolute; left:0; right:0; bottom:0; top:56px; z-index:11;
+    background:var(--paper); border-top:1px solid var(--rule);
+    border-radius:var(--r-card-lg) var(--r-card-lg) 0 0; display:flex; flex-direction:column;
+    overflow:hidden; box-shadow:0 -12px 32px -16px rgba(28,38,36,.3);
+  }
+  .handle-row { padding:8px 0 2px; display:grid; place-items:center; flex:0 0 auto; }
+  /* components.md §9 Handle — 36×4, radius full, 색은 영역 --rule */
+  .handle { width:36px; height:4px; border-radius:999px; background:var(--rule); }
+
+  /* B안 — 세그먼트 */
+  .seg { display:flex; gap:4px; padding:8px var(--pad-x) 10px; background:var(--paper); border-bottom:1px solid var(--rule); flex:0 0 auto; }
+  .seg-btn { flex:1 1 0; min-width:0; font-size:12.5px; padding:7px 10px; border-radius:999px; border:1px solid var(--stone-300); background:transparent; color:var(--stone-700); }
+  .seg-btn[aria-selected="true"] { background:var(--ink); color:#fff; border-color:var(--ink); font-weight:600; }
+
+  /* C안 — 작업 레일 */
+  .rail { flex:0 0 auto; padding:8px var(--pad-x) 10px; border-bottom:1px solid var(--rule); background:var(--paper); }
+  .rail-l { font-size:10.5px; text-transform:uppercase; letter-spacing:0.16em; color:var(--stone-500); font-weight:700; margin-bottom:6px; }
+  .rail-row { display:flex; gap:8px; overflow-x:auto; padding-bottom:2px; }
+  .rail-row::-webkit-scrollbar { display:none; }
+  .rail-chip {
+    flex:0 0 auto; max-width:230px; text-align:left; background:var(--card);
+    border:1px solid var(--sage); color:var(--ink); border-radius:var(--r-card); padding:8px 12px;
+  }
+  .rail-chip.quiet { border-color:var(--stone-300); }
+  .rail-chip-t { font-size:12.5px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .rail-chip-s { font-size:11px; color:var(--sage-on-tint); }
+  .rail-chip.quiet .rail-chip-s { color:var(--stone-500); }
+  .overlay-cover { position:absolute; inset:0; z-index:11; background:var(--paper); display:flex; flex-direction:column; }
+
+  /* 상태/출처 배지 */
+  .tag { font-size:10px; font-weight:700; letter-spacing:0.04em; padding:2px 6px; border-radius:4px; white-space:nowrap; }
+  .tag.now { background:rgba(28,38,36,.1); color:rgba(28,38,36,.65); }
+  /* 구현돼 있지만 닿는 범위가 한정된 것 — 「있다」와 「어디서나 있다」는 다르다 */
+  .tag.scope { background:rgba(94,139,115,.16); color:var(--sage-on-tint); }
+  .tag.prop { background:rgba(182,90,60,.12); color:var(--clay-on-tint); }
+
+  /* 범례 */
+  .pp-legend { flex:1 1 300px; min-width:280px; background:var(--card); border:1px solid var(--stone-200); border-radius:var(--r-card-lg); padding:16px; font-size:12.5px; }
+  .pp-legend h3 { font-size:13px; margin:0 0 8px; }
+  .pp-legend ul { margin:0 0 14px; padding-left:18px; }
+  .pp-legend li { margin:4px 0; }
+  .pp-legend .k { display:inline-flex; gap:6px; align-items:center; margin:2px 8px 2px 0; }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+</style>
+<style>
+  /* ---------- 목록→상세 5안 전용 ---------- */
+  .screen { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
+  .topbar { flex:0 0 auto; display:flex; align-items:center; gap:8px;
+            padding:10px var(--pad-x); border-bottom:1px solid var(--rule); background:var(--paper); }
+  .topbar .grow { flex:1 1 auto; min-width:0; }
+  .topbar h2 { font-size:15px; font-weight:700; margin:0; }
+  /* 훑는 기준은 잘리면 안 된다 — 좁은 폭에서는 두 줄까지 접는다 */
+  .topbar .sub { font-size:11px; color:var(--stone-500); line-height:1.45; overflow-wrap:anywhere; }
+  .listbody { flex:1 1 auto; min-height:0; overflow-y:auto; padding:12px var(--pad-x) 20px; }
+  .listbody::-webkit-scrollbar { display:none; }
+  .grouph { font-size:10.5px; font-weight:700; letter-spacing:.14em; text-transform:uppercase;
+            color:var(--stone-500); margin:14px 0 6px; }
+  .grouph:first-child { margin-top:0; }
+  .grouph.attn { color:var(--sage-on-tint); }
+  .row { width:100%; text-align:left; background:var(--card); border:1px solid var(--rule);
+         border-radius:var(--r-card); padding:12px; margin-bottom:8px; color:var(--ink);
+         display:flex; flex-direction:column; gap:5px; }
+  .row.seen { border-color:var(--sage); background:rgba(94,139,115,.06); }
+  .row-top { display:flex; gap:8px; align-items:flex-start; }
+  .row-title { flex:1 1 auto; min-width:0; font-size:14px; overflow-wrap:anywhere; }
+  .row-meta { font-size:11.5px; color:var(--stone-500); overflow-wrap:anywhere; }
+  .row-q { font-size:13px; overflow-wrap:anywhere; }
+  .seen-flag { font-size:10.5px; color:var(--sage-on-tint); font-weight:600; }
+  .delta { font-size:12px; overflow-wrap:anywhere; }
+  .when { font-size:11px; color:var(--stone-500); white-space:nowrap; }
+  .artif { font-size:11.5px; color:var(--sage-on-tint); font-weight:600; }
+  .bar { height:5px; border-radius:999px; background:rgba(28,38,36,.1); overflow:hidden; }
+  .bar > i { display:block; height:100%; background:var(--sage); }
+  .barlab { font-size:11px; color:var(--stone-500); }
+  .ck { font-size:12.5px; display:flex; gap:7px; align-items:flex-start; }
+  .ck .mk { flex:0 0 auto; width:14px; color:var(--sage-on-tint); font-weight:700; }
+  .ck.no .mk { color:var(--stone-400); }
+  .ck .tx { min-width:0; overflow-wrap:anywhere; }
+  .lead { background:rgba(94,139,115,.09); border:1px solid var(--sage);
+          border-radius:var(--r-card); padding:10px 12px; margin-bottom:16px; }
+  .lead-h { font-size:10.5px; font-weight:700; letter-spacing:.12em; text-transform:uppercase;
+            color:var(--sage-on-tint); margin-bottom:5px; }
+  .lead-b { font-size:13px; overflow-wrap:anywhere; }
+  .qbig { background:var(--card); border:1px solid var(--sage); border-radius:var(--r-card); padding:12px; }
+  .qbig .q { font-size:15px; font-weight:600; margin-bottom:4px; overflow-wrap:anywhere; }
+  .qbig .src { font-size:11px; color:var(--stone-500); }
+  .empty { font-size:12.5px; color:rgba(28,38,36,.55); text-align:center; padding:24px 0; }
+  .detail-wrap { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
+  .frame.wide .detail-body, .frame.wide .listbody { padding-left:40px; padding-right:40px; }
+  .frame.wide .inner { max-width:720px; margin:0 auto; width:100%; }
+  .pp-note dl { grid-template-columns:auto 1fr; }
+</style>
+<style>
+  /* ---------- 폭별 노출 정책 5안 전용 ---------- */
+  .surf-strip { flex:0 0 auto; display:flex; gap:4px; padding:6px var(--pad-x);
+                border-bottom:1px solid var(--rule); background:rgba(94,139,115,.06); }
+  .surf-chip { font-size:10px; font-weight:700; letter-spacing:.06em; padding:2px 7px; border-radius:4px;
+               background:rgba(28,38,36,.08); color:rgba(28,38,36,.5); }
+  .surf-chip.on { background:rgba(94,139,115,.2); color:var(--sage-on-tint); }
+  .cols { flex:1 1 auto; min-height:0; display:flex; }
+  .col { flex:1 1 0; min-width:0; display:flex; flex-direction:column; min-height:0; }
+  .col.narrowcol { flex:0 0 300px; }
+  .colrule { flex:0 0 1px; background:var(--rule); }
+  .screen { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
+  .topbar { flex:0 0 auto; display:flex; align-items:center; gap:8px;
+            padding:10px var(--pad-x); border-bottom:1px solid var(--rule); background:var(--paper); }
+  .topbar .grow { flex:1 1 auto; min-width:0; }
+  .topbar h2 { font-size:15px; font-weight:700; margin:0; }
+  .topbar .sub { font-size:11px; color:var(--stone-500); line-height:1.45; overflow-wrap:anywhere; }
+  .listbody { flex:1 1 auto; min-height:0; overflow-y:auto; padding:12px var(--pad-x) 20px; }
+  .listbody::-webkit-scrollbar { display:none; }
+  .grouph { font-size:10.5px; font-weight:700; letter-spacing:.14em; text-transform:uppercase;
+            color:var(--stone-500); margin:14px 0 6px; }
+  .grouph:first-child { margin-top:0; }
+  .grouph.attn { color:var(--sage-on-tint); }
+  .row { width:100%; text-align:left; background:var(--card); border:1px solid var(--rule);
+         border-radius:var(--r-card); padding:11px; margin-bottom:8px; color:var(--ink);
+         display:flex; flex-direction:column; gap:5px; }
+  .row.seen { border-color:var(--sage); background:rgba(94,139,115,.08); }
+  .row-top { display:flex; gap:8px; align-items:flex-start; }
+  .row-title { flex:1 1 auto; min-width:0; font-size:13.5px; overflow-wrap:anywhere; }
+  .row-meta { font-size:11.5px; color:var(--stone-500); overflow-wrap:anywhere; }
+  .seen-flag { font-size:10.5px; color:var(--sage-on-tint); font-weight:600; }
+  .pill-btn { flex:0 0 auto; border:1px solid var(--sage); background:rgba(94,139,115,.12);
+              color:var(--sage-on-tint); border-radius:999px; padding:6px 12px; font-size:12px; font-weight:600; white-space:nowrap; }
+  .ghost-btn { flex:0 0 auto; border:1px solid var(--stone-300); background:transparent; color:var(--ink);
+               border-radius:999px; padding:6px 12px; font-size:12px; white-space:nowrap; }
+  .detail-wrap { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
+  .sheetwrap { position:relative; flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
+  .ovl-scrim { position:absolute; inset:0; background:rgba(28,38,36,.32); z-index:10; pointer-events:none; }
+  .ovl { position:absolute; left:0; right:0; bottom:0; top:52px; z-index:11; background:var(--paper);
+         border-radius:var(--r-card-lg) var(--r-card-lg) 0 0; display:flex; flex-direction:column; overflow:hidden;
+         box-shadow:0 -12px 32px -16px rgba(28,38,36,.3); }
+  .ovl-full { position:absolute; inset:0; z-index:11; background:var(--paper); display:flex; flex-direction:column; }
+  /* 비교 매트릭스 */
+  .mx { width:100%; border-collapse:collapse; font-size:12.5px; background:var(--card); }
+  .mx th, .mx td { border:1px solid var(--stone-200); padding:7px 9px; text-align:left; vertical-align:top; }
+  .mx th { background:rgba(231,229,228,.5); font-size:11.5px; color:var(--stone-700); font-weight:700; }
+  .mx td.k { font-weight:600; white-space:nowrap; }
+  .mx .w-lab { font-size:10.5px; color:var(--stone-500); }
+  .sv { display:inline-block; font-size:10.5px; font-weight:700; padding:1px 6px; border-radius:4px; margin:1px 2px 1px 0; white-space:nowrap; }
+  .sv.c { background:rgba(28,38,36,.1); color:rgba(28,38,36,.68); }
+  .sv.l { background:rgba(94,139,115,.18); color:var(--sage-on-tint); }
+  .sv.d { background:rgba(182,90,60,.14); color:var(--clay-on-tint); }
+  .mxwrap { overflow-x:auto; }
+  .mxwrap::-webkit-scrollbar { height:6px; }
+  @media (max-width:760px) { .mx { font-size:11.5px; } .mx th, .mx td { padding:5px 6px; } }
+</style>
+<style>
+  /* ---------- W6 다듬기: 구현에 넘길 수 있는 수준의 사양 ----------
+     움직임 값은 전부 변수 하나로 모아 둔다 — 디자인 시스템에 모션 토큰이 없어서
+     (tokens.md 에 duration/easing 항목 없음) 이 시안이 임시로 들고 있는 값이다. */
+  :root {
+    --w6-dur: 240ms;                               /* motion.slide (제안) */
+    --w6-ease: cubic-bezier(.2,.7,.2,1);           /* motion.ease-out (제안) */
+    --w6-listw: 50%;                               /* ③ 목록 칸 비율 — 50% 또는 40% */
+  }
+  .rm-sim { --w6-dur: 0ms; }                       /* 「움직임 줄이기」 흉내 */
+  @media (prefers-reduced-motion: reduce) { :root { --w6-dur: 0ms; } }
+
+  .w6win { flex:1 1 auto; min-height:0; overflow:hidden; position:relative; }
+  .w6rail { display:flex; height:100%; width:100%; will-change:transform;
+            transition:transform var(--w6-dur) var(--w6-ease); }
+  .w6rail > .w6p {
+    flex:0 0 50%; height:100%; min-width:0; display:flex; flex-direction:column; overflow:hidden;
+    background:var(--paper); border-right:1px solid var(--rule);
+    transition:flex-basis var(--w6-dur) var(--w6-ease);
+  }
+  /* 넓은 화면 */
+  .w6rail[data-w="wide"][data-stage="chat"] > .w6p-chat   { flex-basis:100%; }
+  .w6rail[data-w="wide"][data-stage="chat"]   { transform:translateX(0); }
+  .w6rail[data-w="wide"][data-stage="list"]   { transform:translateX(0); }
+  .w6rail[data-w="wide"][data-stage="detail"] { transform:translateX(-50%); }
+  .w6rail[data-w="wide"][data-stage="detail"] > .w6p-list   { flex-basis:var(--w6-listw); }
+  .w6rail[data-w="wide"][data-stage="detail"] > .w6p-detail { flex-basis:calc(100% - var(--w6-listw)); }
+  /* 좁은 화면 */
+  .w6rail[data-w="narrow"] > .w6p { flex-basis:100%; }
+  .w6rail[data-w="narrow"][data-stage="chat"]   { transform:translateX(0); }
+  .w6rail[data-w="narrow"][data-stage="list"]   { transform:translateX(-100%); }
+  .w6rail[data-w="narrow"][data-stage="detail"] { transform:translateX(-200%); }
+
+  .stepbar { flex:0 0 auto; display:flex; align-items:center; gap:6px;
+             padding:6px var(--pad-x); border-bottom:1px solid var(--rule); background:rgba(94,139,115,.06); }
+  .stepdot { font-size:10.5px; font-weight:700; letter-spacing:.04em; padding:2px 8px; border-radius:999px;
+             background:rgba(28,38,36,.08); color:rgba(28,38,36,.45); white-space:nowrap; }
+  .stepdot.on { background:rgba(94,139,115,.22); color:var(--sage-on-tint); }
+  .stepdot.done { background:rgba(28,38,36,.1); color:rgba(28,38,36,.6); }
+  .steparrow { font-size:11px; color:var(--stone-400); }
+  .stepbar .tail { margin-left:auto; font-size:10.5px; color:var(--stone-500); white-space:nowrap; }
+  .pane-hd { flex:0 0 auto; display:flex; align-items:center; gap:8px;
+             padding:10px var(--pad-x); border-bottom:1px solid var(--rule); background:var(--paper); }
+  .pane-hd .grow { flex:1 1 auto; min-width:0; }
+  .pane-hd h2 { font-size:15px; font-weight:700; margin:0; }
+  .pane-hd .sub { font-size:11px; color:var(--stone-500); line-height:1.45; overflow-wrap:anywhere; }
+  .listbody { flex:1 1 auto; min-height:0; overflow-y:auto; padding:12px var(--pad-x) 20px; }
+  .listbody::-webkit-scrollbar { display:none; }
+  .grouph { font-size:10.5px; font-weight:700; letter-spacing:.14em; text-transform:uppercase;
+            color:var(--stone-500); margin:14px 0 6px; }
+  .grouph:first-child { margin-top:0; }
+  .grouph.attn { color:var(--sage-on-tint); }
+  .row { width:100%; text-align:left; background:var(--card); border:1px solid var(--rule);
+         border-radius:var(--r-card); padding:11px; margin-bottom:8px; color:var(--ink);
+         display:flex; flex-direction:column; gap:5px; }
+  .row.seen { border-color:var(--sage); background:rgba(94,139,115,.08); }
+  .row-top { display:flex; gap:8px; align-items:flex-start; }
+  .row-title { flex:1 1 auto; min-width:0; font-size:13.5px; overflow-wrap:anywhere; }
+  .row-meta { font-size:11.5px; color:var(--stone-500); overflow-wrap:anywhere; }
+  .seen-flag { font-size:10.5px; color:var(--sage-on-tint); font-weight:600; }
+  .pill-btn { flex:0 0 auto; border:1px solid var(--sage); background:rgba(94,139,115,.12);
+              color:var(--sage-on-tint); border-radius:999px; padding:6px 12px; font-size:12px; font-weight:600; white-space:nowrap; }
+  .ghost-btn { flex:0 0 auto; border:1px solid var(--stone-300); background:transparent; color:var(--ink);
+               border-radius:999px; padding:6px 12px; font-size:12px; white-space:nowrap; }
+  .detail-wrap, .chatwrap { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
+  .spec { width:100%; border-collapse:collapse; font-size:12.5px; background:var(--card); }
+  .spec th, .spec td { border:1px solid var(--stone-200); padding:7px 9px; text-align:left; vertical-align:top; }
+  .spec th { background:rgba(231,229,228,.5); font-size:11.5px; color:var(--stone-700); font-weight:700; }
+  .spec td.k { font-weight:600; white-space:nowrap; }
+  .specwrap { overflow-x:auto; }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+</style>
+</head>
+<body>
+<div class="pp-wrap">
+  <header class="pp-head">
+    <h1>W6 다듬기 — 구현에 넘길 수 있는 사양</h1>
+    <p class="pp-sub">턴 779 의 W6 미닫이를 고른 뒤, <b>거기 적어 둔 한계부터</b> 메운 버전입니다.
+      칸 비율·전환 타이밍·움직임 줄이기·두 단계 비용·키보드·포커스·스크린리더 레이블·폭 전환 시 단계 유지를 정하고 실제로 눌러 볼 수 있게 했습니다.</p>
+
+    <div class="pp-banner">
+      <b>시안이다.</b> 합성 데이터이고 네트워크를 쓰지 않는다. <b>제품 코드·공식 목업·디자인 SSOT 는 바꾸지 않았다.</b>
+      기존 W1–W6 시안과 렌더는 그대로 두고 이 파일만 더했다. 구현 착수 여부는 이 결과를 보고 따로 정한다.
+    </div>
+
+    <div class="pp-controls">
+      <div class="pp-group">
+        <div class="pp-group-label" id="l-width">화면 폭</div>
+        <div class="pp-tabs" role="tablist" aria-labelledby="l-width" id="width-tabs"></div>
+      </div>
+      <div class="pp-group">
+        <div class="pp-group-label">단계</div>
+        <div class="pp-tabs" id="stage-tabs"></div>
+      </div>
+      <div class="pp-group">
+        <div class="pp-group-label" id="l-ratio">③ 목록 : 상세</div>
+        <div class="pp-tabs" role="tablist" aria-labelledby="l-ratio" id="ratio-tabs"></div>
+      </div>
+      <div class="pp-group">
+        <div class="pp-group-label">움직임</div>
+        <div class="pp-tabs">
+          <button class="pp-tab" data-act="rm" id="rm-btn">움직임 줄이기</button>
+          <button class="pp-tab" data-act="slow" id="slow-btn">천천히</button>
+          <button class="pp-tab" data-act="reset">처음으로</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="pp-note" id="note" aria-live="polite"></div>
+
+    <h2 style="font-size:16px;margin:22px 0 6px">구현 인계용 사양</h2>
+    <div class="specwrap" id="spec"></div>
+  </header>
+
+  <main class="pp-stage">
+    <div class="pp-frame-col">
+      <div class="pp-frame-cap" id="frame-cap"></div>
+      <div id="frame-host"></div>
+    </div>
+
+    <aside class="pp-legend">
+      <h3>W6 에서 달라진 것</h3>
+      <ul>
+        <li><b>두 단계 비용을 줄였다</b> — 이미 고른 작업이 있으면 ① 대화에 「<b>상세로 바로</b>」가 서고,
+          한 번에 ①→③ 으로 두 칸을 미끄러집니다(방향은 그대로 오른쪽).</li>
+        <li><b>③ 칸 비율을 고를 수 있다</b> — 목록:상세 <b>1:1</b>(현재 토큰)과 <b>2:3</b>(제안)을 눌러 비교합니다.</li>
+        <li><b>움직임 줄이기</b>를 화면에서 켜 볼 수 있고, OS 설정(<code>prefers-reduced-motion</code>)도 같은 경로를 탑니다.</li>
+        <li><b>Esc</b> 로 한 칸 뒤로, <b>← →</b> 로 레일을 밉니다(입력 중에는 동작하지 않음).</li>
+        <li><b>폭이 바뀌어도 단계가 유지</b>됩니다 — 820↔393 을 오갈 때 보던 단계 그대로입니다.</li>
+        <li>칸마다 <b>role·aria-label</b>, 화면 밖 칸은 <b>aria-hidden</b>, 단계 변경은 <b>aria-live</b> 로 알립니다.</li>
+      </ul>
+
+      <h3>이건 제안이고, 이건 지금 구현이다</h3>
+      <ul>
+        <li><b>지금 main</b>: 작업 패널은 <b>넓은 폭 전용</b>이고 좁은 폭엔 토글조차 없습니다.
+          상세는 오른쪽 창 안에서 한 단계 들어가고 뒤로는 목록으로 옵니다. <b>iOS 엔 패널·분할이 없습니다.</b></li>
+        <li><b>이 시안이 새로 제안</b>: 세 화면을 한 레일에 놓는 것, 단계별 노출 조합, 미끄러짐 전환과 그 타이밍,
+          ③ 비율, 「상세로 바로」, 폭 전환 시 단계 유지, 좁은 폭에서도 같은 방향감.</li>
+        <li><b>선결</b>: 디자인 시스템에 <b>모션 토큰이 없습니다</b>(duration·easing 항목 자체가 없음).
+          ③ 2:3 을 고르면 <code>tokens.md §6.2 split.ratio 1:1</code> 개정도 필요합니다.</li>
+      </ul>
+    </aside>
+  </main>
+</div>
+
+<script>
+"use strict";
+/* ------------------------------------------------------------------
+   시안용 가상 데이터. 실제 원장에서 읽지 않는다.
+   필드 이름과 라벨은 main(251cc68) 의 ChatTaskDetail.kt / ChatTaskPanel.kt 를 따른다.
+   「검토 자료」 네 칸도 #440 이 2026-11-28 에 병합되면서 main 구현이 됐다 — 다만
+   Android 넓은 폭의 작업 패널 안에서만 닿고, iOS 에는 아직 없다.
+------------------------------------------------------------------- */
+const STATUS = {
+  review:    { label:"검토",    attn:true  },
+  blocked:   { label:"막힘",    attn:true  },
+  running:   { label:"진행 중", attn:false },
+  completed: { label:"완료",    attn:false },
+};
+
+const TASKS = [
+  {
+    id:"TSK-7120", status:"review", turnsTotal:4,
+    title:"검토 자료 접기 방식 정하기",
+    desc:"턴 이력을 한 번 접어 검토에 필요한 짧은 사실만 남긴다",
+    criteria:"네 칸이 각각 출처 턴과 함께 보인다",
+    question:"가장 최근 턴 하나를 매번 다시 읽을까요?",
+    materials:{
+      prs:[
+        { id:"dlddu/pocket-aide#440", title:"작업 상세에서 검토 대상 자료 모아보기", src:"턴 4 · 산출물" },
+        { id:"dlddu/pocket-aide#425", title:"「주고받은 내용」을 맨 아래로 두기",     src:"턴 2 · 산출물" },
+      ],
+      alts:[
+        { name:"백엔드에서 접기", pros:["모바일이 이력을 받지 않는다","작업당 1회로 끝난다"], cons:["서버 메모리를 쓴다"] },
+        { name:"앱에서 접기",     pros:["서버 상태가 없다"],                                  cons:["이력 전체를 내려받아야 한다"] },
+      ],
+      decided:[ { text:"접기는 작업 하나를 열 때 한 번만 한다", src:"턴 3 · 세션의 답" } ],
+      open:[ { text:"가장 최근 턴 하나를 매번 다시 읽을까요?", src:"마지막 턴 · 질문" } ],
+    },
+    choices:[
+      "매번 다시 읽기 — 같은 턴 ID 로 늘어나는 결과를 놓치지 않는다",
+      "새 턴만 읽기 — 읽기 비용이 가장 낮다",
+    ],
+    turns:[
+      { n:4, when:"오늘 14:08", req:"장단점 정리해서 올려 줘",       resp:"표로 정리했습니다. 접기 위치가 남은 판단입니다.", q:"가장 최근 턴 하나를 매번 다시 읽을까요?", art:"dlddu/pocket-aide#440" },
+      { n:3, when:"오늘 11:52", req:"읽기 비용을 줄여 줘",           resp:"작업 하나를 열 때 한 번만 접도록 했습니다.",       q:"", art:"" },
+      { n:2, when:"어제 17:30", req:"긴 이력을 먼저 펼치지 말아 줘", resp:"맨 아래로 내리고 접어 두었습니다.",               q:"", art:"dlddu/pocket-aide#425" },
+      { n:1, when:"어제 09:14", req:"작업 상세에 뭘 둘지 정리해 줘", resp:"무엇을·왜, 완료 기준, 묻는 것으로 시작합니다.",   q:"", art:"" },
+    ],
+  },
+  {
+    id:"TSK-7118", status:"running", turnsTotal:6,
+    title:"폴링은 새 메시지만 받기",
+    desc:"바뀐 게 없으면 304 로 답한다",
+    criteria:"같은 상태에서 본문을 다시 내려보내지 않는다",
+    question:"",
+    materials:{ prs:[], alts:[], decided:[], open:[] },
+    choices:[], turns:[],
+  },
+  {
+    id:"TSK-7103", status:"completed", turnsTotal:3,
+    title:"탭 순서 목업을 구현에 맞추기",
+    desc:"하단 둘째 칸을 구현 실측에 맞춘다",
+    criteria:"탭 바가 있는 화면이 모두 같은 구성을 그린다",
+    question:"",
+    materials:{ prs:[], alts:[], decided:[], open:[] },
+    choices:[], turns:[],
+  },
+];
+
+const MESSAGES = [
+  { who:"me", text:"작업 원장에서 검토 기다리는 거 있으면 정리해 줘." },
+  { who:"ai", title:"검토 대기 1건", list:[
+      "검토 자료 접기 방식 정하기 — 남은 판단 1개",
+      "진행 중 1건 · 완료 1건은 판단이 필요하지 않다",
+    ] },
+  { who:"me", text:"장단점까지 봐야 정하겠네." },
+];
+
+/* ---------------- 합성 데이터 보강 (다섯 안이 공유) ----------------
+   #443 의 세 작업은 그대로 두고, 목록을 훑는 기준이 드러나도록 네 건을 더했다.
+   추가 필드: when(최근 턴) · order(최신순 정렬키) · delta(무엇이 바뀌었나) · checks(완료 기준 쪼갬) */
+const EXTRA = {
+  "TSK-7120": { when:"오늘 14:08", order:1, delta:"장단점 표가 올라왔고 접기 위치만 남았어요",
+                checks:[["네 칸이 각각 출처 턴과 함께 보인다",false],["장단점을 표에서 읽는다",true],["결정 절을 원문 그대로 싣는다",true]] },
+  "TSK-7118": { when:"오늘 11:30", order:2, delta:"304 응답 경로가 들어왔어요",
+                checks:[["같은 상태에서 본문을 다시 내려보내지 않는다",true],["마지막 메시지 이후만 조회한다",false]] },
+  "TSK-7103": { when:"어제 16:02", order:5, delta:"목업 12화면을 구현 실측에 맞췄어요",
+                checks:[["탭 바가 있는 화면이 모두 같은 구성을 그린다",true]] },
+};
+const MORE = [
+  { id:"TSK-7131", status:"blocked", turnsTotal:2, when:"오늘 13:41", order:0,
+    title:"세션 아카이브 확인창 문구 정하기",
+    desc:"현재 대화를 맡은 세션을 아카이브할 때 무엇을 되돌릴 수 없는지 적는다",
+    criteria:"확인창이 사라지는 것과 남는 것을 모두 말한다",
+    question:"아카이브하면 대화 이력도 같이 감추나요, 세션만 닫나요?",
+    delta:"문구 후보 두 개에서 막혔어요",
+    checks:[["사라지는 것을 적는다",false],["남는 것을 적는다",false]],
+    materials:{ prs:[], alts:[
+        { name:"세션만 닫기", pros:["되돌리기 쉽다"], cons:["목록이 계속 길어진다"] },
+        { name:"대화까지 감추기", pros:["목록이 깔끔해진다"], cons:["되돌리는 길을 따로 둬야 한다"] }],
+      decided:[], open:[{ text:"아카이브하면 대화 이력도 같이 감추나요, 세션만 닫나요?", src:"마지막 턴 · 질문" }] },
+    choices:["세션만 닫기 — 대화 이력은 그대로 둔다","대화까지 감추기 — 되돌리기 버튼을 따로 둔다"],
+    turns:[ { n:2, when:"오늘 13:41", req:"확인창 문구 후보 줘", resp:"두 가지로 좁혔습니다.", q:"어느 쪽으로 갈까요?", art:"" },
+            { n:1, when:"오늘 10:05", req:"아카이브 동선 정리해 줘", resp:"헤더에서 시작하는 것으로 정리했습니다.", q:"", art:"" } ] },
+  { id:"TSK-7127", status:"review", turnsTotal:5, when:"오늘 12:55", order:3,
+    title:"읽던 자리 복원 경계 정하기",
+    desc:"탭을 떠났다 오면 읽던 메시지 앞으로 돌려놓는다",
+    criteria:"읽던 메시지가 사라졌을 때도 엉뚱한 자리에 서지 않는다",
+    question:"앱을 완전히 종료한 뒤에도 자리를 기억할까요?",
+    delta:"끝 판정 경계 버그가 고쳐졌어요",
+    checks:[["자리를 메시지 id 로 기억한다",true],["지워진 메시지면 끝으로 간다",true],["프로세스 종료 후 동작을 정한다",false]],
+    materials:{ prs:[{ id:"dlddu/pocket-aide#411", title:"읽던 자리로 돌아오고 「맨 아래로」로 끝에 복귀", src:"턴 5 · 산출물" }],
+      alts:[{ name:"프로세스 종료 후에도 기억", pros:["다시 켜도 이어 읽는다"], cons:["디스크에 써야 한다"] },
+            { name:"앱이 떠 있는 동안만", pros:["저장할 것이 없다"], cons:["재시작하면 끝으로 간다"] }],
+      decided:[{ text:"자리는 index 가 아니라 메시지 id 로 기억한다", src:"턴 3 · 세션의 답" }],
+      open:[{ text:"앱을 완전히 종료한 뒤에도 자리를 기억할까요?", src:"마지막 턴 · 질문" }] },
+    choices:["앱이 떠 있는 동안만 기억 — 저장할 것이 없다","종료 후에도 기억 — 디스크에 한 줄 쓴다"],
+    turns:[ { n:5, when:"오늘 12:55", req:"끝 판정이 왜 튀는지 봐 줘", resp:"첫 수집값을 버리게 고쳤습니다.", q:"종료 후에도 기억할까요?", art:"dlddu/pocket-aide#411" },
+            { n:4, when:"오늘 09:20", req:"복원 규칙 정리해 줘", resp:"메시지 id 기준으로 정리했습니다.", q:"", art:"" } ] },
+  { id:"TSK-7126", status:"running", turnsTotal:3, when:"오늘 08:12", order:4,
+    title:"말풍선 구분선·칩 처리 정하기",
+    desc:"채팅 말풍선 안의 시각 구분선과 액션 칩을 어떻게 둘지 정한다",
+    criteria:"목업과 구현이 같은 규칙을 그린다",
+    question:"",
+    delta:"제안 문서가 올라왔어요",
+    checks:[["구분선 규칙을 적는다",true],["칩 위치를 적는다",false]],
+    materials:{ prs:[{ id:"dlddu/pocket-aide#428", title:"screen-chat-text 목업의 구분선·칩 처리 제안", src:"턴 3 · 산출물" }],
+      alts:[], decided:[], open:[] },
+    choices:[],
+    turns:[ { n:3, when:"오늘 08:12", req:"구분선 어떻게 할지 제안해 줘", resp:"제안 문서로 올렸습니다.", q:"", art:"dlddu/pocket-aide#428" } ] },
+  { id:"TSK-7099", status:"completed", turnsTotal:4, when:"그제 18:40", order:6,
+    title:"폴링 상한 없애기",
+    desc:"답을 받는 데 40분 상한을 두지 않는다",
+    criteria:"오래 걸리는 작업도 끊기지 않는다",
+    question:"",
+    delta:"머지되어 닫혔어요",
+    checks:[["상한을 제거한다",true],["오래 걸리는 작업을 테스트한다",true]],
+    materials:{ prs:[{ id:"dlddu/pocket-aide#435", title:"답을 받는 데 40분 상한을 두지 않는다", src:"턴 4 · 산출물" }],
+      alts:[], decided:[{ text:"상한 대신 사용자가 직접 취소한다", src:"턴 2 · 설명" }], open:[] },
+    choices:[],
+    turns:[ { n:4, when:"그제 18:40", req:"상한 없애 줘", resp:"제거하고 취소 버튼을 뒀습니다.", q:"", art:"dlddu/pocket-aide#435" } ] },
+];
+for (const t of TASKS) Object.assign(t, EXTRA[t.id] || {});
+TASKS.push(...MORE);
+const BY_ORDER = [...TASKS].sort((a, b) => a.order - b.order);
+const artCount = (t) => (t.materials?.prs || []).length;
+const checksOf = (t) => t.checks || [];
+const metCount = (t) => checksOf(t).filter(([, m]) => m).length;
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;" }[c]));
+const task = (id) => TASKS.find((t) => t.id === id) || null;
+const attnTasks = () => TASKS.filter((t) => STATUS[t.status].attn);
+
+/* ---------------- 아이콘 ---------------- */
+const IC = {
+  heart:'<svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M12 21s-7-4.5-7-11a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 6.5-7 11-7 11z"/></svg>',
+  chat:'<svg width="24" height="24" fill="currentColor" viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4V5z"/></svg>',
+  shield:'<svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>',
+  term:'<svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7.5 9.5l3 2.5-3 2.5M12.5 15h4"/></svg>',
+  more:'<svg width="24" height="24" fill="currentColor" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>',
+  mic:'<svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
+  panel:'<svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/></svg>',
+  chevL:'<svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>',
+  chevD:'<svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
+  chevU:'<svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M18 15l-6-6-6 6"/></svg>',
+  x:'<svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+};
+
+/* ---------------- 공통 조각 ---------------- */
+function statusBar() {
+  return `<div class="statusbar"><span>9:41</span><span aria-hidden="true">●●● ▮</span></div><div class="island" aria-hidden="true"></div>`;
+}
+
+function tabBar() {
+  // 구현 실측 순서: android RootTab.kt:37 / ios RootView.swift:116-149 — 다짐·채팅·승인·세션·더 보기
+  const items = [
+    ["다짐", IC.heart, false], ["채팅", IC.chat, true], ["승인", IC.shield, false],
+    ["세션", IC.term, false], ["더 보기", IC.more, false],
+  ];
+  return `<div class="tabbar" role="tablist" aria-label="하단 탭">` + items.map(([l, i, on]) =>
+    `<button class="tabitem${on ? " active" : ""}" role="tab" aria-selected="${on}" tabindex="${on ? 0 : -1}">${i}<span>${l}</span></button>`
+  ).join("") + `</div>`;
+}
+
+function chatHeader(opts) {
+  const o = opts || {};
+  const n = attnTasks().length;
+  return `<div class="hd">
+    <div class="hd-main">
+      <div class="hd-area">AI 채팅</div>
+      <div class="hd-row"><h1>목요일 오후</h1><span class="hd-meta">${MESSAGES.length}개의 메시지</span></div>
+    </div>
+    ${o.ledgerChip ? `<button class="pill attn" data-act="open-ledger" style="flex:0 0 auto;padding:7px 12px;font-size:12px;font-weight:600">작업 ${n}</button>` : ""}
+    ${o.panelToggle ? `<button class="icon-btn" data-act="toggle-panel" aria-pressed="${S.panelOpen}"
+        aria-label="${S.panelOpen ? "작업 패널 접기" : "작업 패널 펼치기"}" title="${S.panelOpen ? "작업 패널 접기" : "작업 패널 펼치기"}">${IC.panel}</button>` : ""}
+  </div>`;
+}
+
+function messages() {
+  const rows = MESSAGES.map((m) => {
+    if (m.who === "me") return `<div class="row me"><div class="bubble me">${esc(m.text)}</div></div>`;
+    return `<div class="row ai"><div class="avatar" aria-hidden="true">PA</div><div class="bubble ai">
+      <b>${esc(m.title)}</b><ul>${m.list.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div></div>`;
+  }).join("");
+  return `<div class="msgs"><div class="daystamp"><span>오늘 · 14:22</span></div>${rows}</div>`;
+}
+
+function composer(note) {
+  const has = S.draft.trim().length > 0;
+  return `<div class="composer">
+    <div class="composer-row">
+      <textarea data-act="draft" aria-label="메시지 입력 (시안 — 전송되지 않음)" placeholder="메시지를 입력하거나…">${esc(S.draft)}</textarea>
+      <button class="send-btn" data-act="send" aria-label="음성 모드로 전환 (시안)">${IC.mic}</button>
+    </div>
+    ${has ? `<div class="draft-flag">쓰던 초안이 그대로 있어요 · ${S.draft.trim().length}자</div>` : ""}
+    <div class="composer-hint">${note || "시안이라 전송되지 않아요"}</div>
+  </div>`;
+}
+
+/* ---------------- 원장 목록 ---------------- */
+function ledger(opts) {
+  const o = opts || {};
+  const counts = {};
+  TASKS.forEach((t) => { counts[t.status] = (counts[t.status] || 0) + 1; });
+  const order = ["review", "blocked", "running", "completed"].filter((s) => counts[s]);
+  const shown = S.filter ? TASKS.filter((t) => t.status === S.filter) : TASKS;
+
+  const pills = `<div class="pills" role="group" aria-label="상태로 좁히기">
+    <button class="pill" data-act="filter" data-v="" aria-pressed="${S.filter === null}">전체 ${TASKS.length}</button>
+    ${order.map((s) => `<button class="pill${STATUS[s].attn ? " attn" : ""}" data-act="filter" data-v="${s}"
+      aria-pressed="${S.filter === s}">${STATUS[s].label} ${counts[s]}</button>`).join("")}
+  </div>`;
+
+  const cards = shown.length ? shown.map((t) => {
+    const st = STATUS[t.status];
+    const notes = (st.attn || t.question || t.criteria) ? `
+      <div class="task-note${t.question ? "" : " unrec"}">묻는 것 · ${t.question ? esc(t.question) : "미기록"}</div>
+      <div class="task-note${t.criteria ? "" : " unrec"}">완료 기준 · ${t.criteria ? esc(t.criteria) : "미기록"}</div>` : "";
+    return `<button class="task-card" data-act="open-task" data-v="${t.id}">
+      <div class="task-top"><div class="task-title">${esc(t.title)}</div>
+        <span class="badge${st.attn ? " attn" : ""}">${st.label}</span></div>
+      <div class="task-desc">${esc(t.desc)}</div>${notes}</button>`;
+  }).join("") : `<div class="task-note unrec" style="padding:24px 0;text-align:center">「${STATUS[S.filter] ? STATUS[S.filter].label : ""}」 작업이 없어요.</div>`;
+
+  return `<div class="ledger">
+    <div class="ledger-hd">
+      <div class="ledger-hd-top">
+        <div class="ledger-title">작업${o.tag ? ` <span class="tag ${o.tagKind || "prop"}">${esc(o.tag)}</span>` : ""}</div>
+        ${o.close ? `<button class="icon-btn" data-act="close-ledger" aria-label="작업 시트 닫기" title="작업 시트 닫기">${IC.x}</button>` : ""}
+        ${o.toConv ? `<button class="back-btn" data-act="to-conv">${IC.chevL}<span>대화로</span></button>` : ""}
+      </div>
+      ${pills}
+    </div>
+    <div class="ledger-body">${cards}</div>
+  </div>`;
+}
+
+/* ---------------- 검토 자료 네 칸 (#440 병합 — main 구현) ----------------
+   빈 칸 문구는 main 의 ChatTaskDetail.kt 가 실제로 쓰는 문장 그대로다.
+   네 칸 모두 「없다」가 아니라 「기록에 적혀 있지 않다」라고 말한다. */
+function reviewMaterials(t) {
+  const m = t.materials;
+  const none = (text) => `<div class="field unrec">${esc(text)}</div>`;
+
+  const prs = m.prs.length ? m.prs.map((p) => `<div class="mat-item">
+      <div>${esc(p.title)}</div>
+      <div class="mat-src">${esc(p.id)} · ${esc(p.src)} · 시안이라 열리지 않아요</div></div>`).join("") : none("이 작업 기록에 적힌 산출물이 없어요.");
+
+  const alts = m.alts.length ? m.alts.map((a) => `<div class="mat-item">
+      <div class="alt-name">${esc(a.name)}</div>
+      <div class="alt-line"><span class="alt-k">장점</span><span class="alt-v">${a.pros.length ? a.pros.map(esc).join("<br>") : "<span class='unrec'>미기록</span>"}</span></div>
+      <div class="alt-line"><span class="alt-k">단점</span><span class="alt-v">${a.cons.length ? a.cons.map(esc).join("<br>") : "<span class='unrec'>미기록</span>"}</span></div>
+    </div>`).join("") : none("기록에 대안별 장점·단점이 적혀 있지 않아요. 선택지 문구나 설명을 장단점으로 보여 주지는 않아요.");
+
+  const dec = m.decided.length ? m.decided.map((d) => `<div class="mat-item">
+      <div>${esc(d.text)}</div><div class="mat-src">${esc(d.src)}</div></div>`).join("") : none("기록에 「결정 사항」으로 적힌 것이 없어요. 설명을 결정으로 보여 주지는 않아요.");
+
+  const open = m.open.length ? m.open.map((d) => `<div class="mat-item">
+      <div>${esc(d.text)}</div><div class="mat-src">${esc(d.src)}</div></div>`).join("") : none("기록에 아직 묻고 있는 것이 없어요.");
+
+  return `<div class="sec">
+    <div class="sec-h">검토 자료 <span class="tag scope">현재 · Android 넓은 폭</span></div>
+    <div class="sec" style="border:none;padding:0">
+      <div class="sec-h" style="font-weight:600;font-size:11.5px;color:var(--stone-500)">연결된 PR · 산출물</div>${prs}
+      <div class="sec-h" style="font-weight:600;font-size:11.5px;color:var(--stone-500);margin-top:12px">대안별 장단점</div>${alts}
+      <div class="sec-h" style="font-weight:600;font-size:11.5px;color:var(--stone-500);margin-top:12px">이미 결정된 것</div>${dec}
+      <div class="sec-h" style="font-weight:600;font-size:11.5px;color:var(--stone-500);margin-top:12px">아직 판단이 필요한 것</div>${open}
+    </div>
+    <div class="guard">네 칸은 기록에 <b>표시된 것만</b> 읽는다. 아무것도 표시돼 있지 않으면 네 칸이 각각
+      「기록에 … 적혀 있지 않아요」라고 말한다 — 침묵을 「없었다」로 읽지 않기 위해서다.
+      <br><b>이 네 칸 자체는 이미 main 구현이다</b>(#440, 2026-11-28 병합). 세 안이 제안하는 것은
+      이 상세에 <b>좁은 폭에서 어떻게 닿느냐</b>다 — 지금은 Android 넓은 폭에서만 닿는다.</div>
+  </div>`;
+}
+
+/* ---------------- 주고받은 내용 (맨 아래, 접힘 — #425 머지됨) ---------------- */
+function turnsBlock(t) {
+  if (!t.turnsTotal) return "";
+  const label = `주고받은 내용 ${t.turnsTotal}개`;
+  const head = `<button class="turns-toggle" data-act="toggle-turns" aria-expanded="${S.turnsOpen}">
+      <span>${label}</span><span>${S.turnsOpen ? IC.chevU : IC.chevD}</span></button>`;
+
+  if (!S.turnsOpen) {
+    return `<div>${head}<div class="turns-state">접혀 있는 동안에는 <b>아무것도 읽지 않아요</b> — 펼칠 때 그때 읽어요. <span class="tag now">현재</span></div></div>`;
+  }
+  if (S.turnsLoading) {
+    return `<div>${head}<div class="turns-state" role="status">지금 읽고 있어요…</div></div>`;
+  }
+  const list = t.turns.slice(0, S.turnsShown).map((x) => `<div class="turn-card">
+      <div class="turn-when">턴 ${x.n} · ${esc(x.when)}</div>
+      <div class="field"><span class="field-l">보낸 요청</span>${esc(x.req)}</div>
+      <div class="field"><span class="field-l">세션의 답(원문)</span>${esc(x.resp)}</div>
+      ${x.q ? `<div class="field"><span class="field-l">질문</span>${esc(x.q)}</div>` : ""}
+      ${x.art ? `<div class="field"><span class="field-l">산출물</span>${esc(x.art)}</div>` : ""}
+    </div>`).join("");
+  const more = S.turnsShown < t.turns.length
+    ? `<button class="more-btn" data-act="more-turns">이전 내용 더 보기 (${t.turns.length - S.turnsShown}개 남음)</button>` : "";
+  return `<div>${head}<div class="turns-state">최근 것이 위 · 펼친 뒤에만 읽었어요</div>${list}${more}</div>`;
+}
+
+/* ---------------- 작업 상세 ---------------- */
+function detail(t, opts) {
+  const o = opts || {};
+  const st = STATUS[t.status];
+  const backLabel = o.backLabel || "작업 목록";
+
+  const choices = t.choices.length
+    ? t.choices.map((c, i) => `<button class="choice" data-act="pick" data-v="${i}" aria-pressed="${S.picked === i}">${esc(c)}</button>`).join("")
+    : `<div class="field unrec">세션이 올려 둔 선택지가 없어요. 직접 써서 보낼 수 있어요.</div>`;
+
+  return `<div class="detail">
+    <div class="detail-hd">
+      <button class="back-btn" data-act="back-detail" aria-label="${esc(backLabel)}으로">${IC.chevL}<span>${esc(backLabel)}</span></button>
+      <div class="detail-hd-main">
+        <div class="detail-title">${esc(t.title)}</div>
+        <div class="detail-id">작업 ID ${esc(t.id)}</div>
+      </div>
+      <span class="badge${st.attn ? " attn" : ""}">${st.label}</span>
+    </div>
+    <div class="detail-body">
+      <div class="sec">
+        <div class="sec-h">작업 진행 <span class="tag now">현재</span></div>
+        <div class="field"><span class="field-l">무엇을 · 왜</span>${esc(t.desc)}</div>
+        <div class="field"><span class="field-l">완료 기준</span>${esc(t.criteria)}</div>
+        <div class="field"><span class="field-l">묻는 것</span>${t.question ? esc(t.question) : "<span class='unrec'>원장에 적혀 있지 않아요.</span>"}</div>
+      </div>
+
+      ${reviewMaterials(t)}
+
+      <div class="sec">
+        <div class="sec-h">이 작업에 보낼 요청 <span class="tag now">현재</span></div>
+        ${choices}
+        <label class="sr" for="reqf">이 작업에 보낼 요청</label>
+        <textarea class="req-field" id="reqf" data-act="request" placeholder="직접 쓰거나 위에서 골라요">${esc(S.request)}</textarea>
+        ${S.stored
+          ? `<div class="store-done">요청 저장됨 · 부모가 다음 확인 때 접수해요 — <b>시안이라 실제로는 저장되지 않았어요</b></div>`
+          : `<button class="store-btn" data-act="store">요청 등록</button>`}
+        <div class="guard">선택지를 누르면 위 칸이 <b>채워지기만</b> 한다 — 대화로 보내지 않고, 승인도 아니다.
+          등록해도 이 작업의 원장에 남을 뿐 대화에는 올라가지 않는다. <b>이 시안에서는 아무것도 전송·저장되지 않는다.</b></div>
+      </div>
+
+      ${turnsBlock(t)}
+    </div>
+  </div>`;
+}
+function blkProgress(t) {
+  return `<div class="sec">
+    <div class="sec-h">작업 진행 <span class="tag now">현재</span></div>
+    <div class="field"><span class="field-l">무엇을 · 왜</span>${esc(t.desc)}</div>
+    <div class="field"><span class="field-l">완료 기준</span>${esc(t.criteria)}</div>
+    <div class="field"><span class="field-l">묻는 것</span>${t.question ? esc(t.question) : "<span class='unrec'>원장에 적혀 있지 않아요.</span>"}</div>
+  </div>`;
+}
+function blkChoices(t) {
+  const choices = t.choices.length
+    ? t.choices.map((c, i) => `<button class="choice" data-act="pick" data-v="${i}" aria-pressed="${S.picked === i}">${esc(c)}</button>`).join("")
+    : `<div class="field unrec">세션이 올려 둔 선택지가 없어요. 직접 써서 보낼 수 있어요.</div>`;
+  return `<div class="sec">
+    <div class="sec-h">이 작업에 보낼 요청 <span class="tag now">현재</span></div>
+    ${choices}
+    <label class="sr" for="reqf">이 작업에 보낼 요청</label>
+    <textarea class="req-field" id="reqf" data-act="request" placeholder="직접 쓰거나 위에서 골라요">${esc(S.request)}</textarea>
+    ${S.stored
+      ? `<div class="store-done">요청 저장됨 · 부모가 다음 확인 때 접수해요 — <b>시안이라 실제로는 저장되지 않았어요</b></div>`
+      : `<button class="store-btn" data-act="store">요청 등록</button>`}
+    <div class="guard">선택지를 누르면 위 칸이 <b>채워지기만</b> 한다 — 대화로 보내지 않고, 승인도 아니다.
+      등록해도 이 작업의 원장에 남을 뿐 대화에는 올라가지 않는다. <b>이 시안에서는 아무것도 전송·저장되지 않는다.</b></div>
+  </div>`;
+}
+function lead(h, b) { return `<div class="lead"><div class="lead-h">${h}</div><div class="lead-b">${b}</div></div>`; }
+
+/* ---------------- 상태 ---------------- */
+const S = {
+  width:"wide",
+  stage:"chat",
+  openId:null,
+  listScroll:0,
+  ratio:50,              // ③ 목록 칸 % — 50(1:1) | 40(2:3)
+  rm:false, slow:false,
+  turnsOpen:false, turnsLoaded:false, turnsLoading:false, turnsShown:2,
+  draft:"검토 결과 반영해서 다음 단계는",
+  request:"", picked:null, stored:false, filter:null,
+  focusAfter:null, announce:"",
+};
+const cur = () => task(S.openId) || BY_ORDER[0];
+const WIDTHS = {
+  wide:  { key:"wide",   name:"넓은 화면 (820dp)", cap:"가용 폭 820dp (≥ breakpoint.wide 600dp)" },
+  narrow:{ key:"narrow", name:"좁은 화면 (393dp)", cap:"가용 폭 393dp (< breakpoint.wide 600dp)" },
+};
+const STAGES = { chat:"대화", list:"목록", detail:"상세" };
+const ORDER = ["chat", "list", "detail"];
+const RATIOS = { 50:{ v:50, name:"1:1 (현재 토큰)" }, 40:{ v:40, name:"2:3 (제안)" } };
+
+function shownPanes() {
+  if (S.width === "narrow") return [S.stage];
+  return S.stage === "chat" ? ["chat"] : S.stage === "list" ? ["chat", "list"] : ["list", "detail"];
+}
+
+/* ---------------- 레일 위 세 칸 ---------------- */
+function paneChat() {
+  const t = S.openId ? task(S.openId) : null;
+  return `<div class="chatwrap">
+    ${chatHeader({})}
+    <div class="pane-hd" style="border-top:0">
+      <div class="grow"><div class="sub">대화는 레일에서 사라지지 않고 왼쪽으로 밀릴 뿐이에요</div></div>
+      ${t ? `<button class="ghost-btn" data-act="to-detail" title="목록을 건너뛰고 보던 작업으로">상세로 바로</button>` : ""}
+      <button class="pill-btn" data-act="to-list">작업 목록 →</button>
+    </div>
+    ${messages()}${composer("돌아왔을 때 초안이 그대로인지 보세요")}
+  </div>`;
+}
+function paneList() {
+  const groups = [
+    ["지금 판단이 필요한 것", TASKS.filter((t) => STATUS[t.status].attn), true],
+    ["돌아가는 중", TASKS.filter((t) => t.status === "running"), false],
+    ["끝난 것", TASKS.filter((t) => t.status === "completed"), false],
+  ];
+  const rows = groups.filter(([, a]) => a.length).map(([h, arr, attn]) =>
+    `<div class="grouph${attn ? " attn" : ""}">${h} ${arr.length}</div>` +
+    arr.map((t) => `<button class="row${S.openId === t.id ? " seen" : ""}" data-act="open" data-v="${t.id}"
+        ${S.openId === t.id ? 'aria-current="true"' : ""}
+        aria-label="${esc(t.title)} · ${STATUS[t.status].label}${S.openId === t.id ? " · 지금 보고 있는 작업" : ""}">
+      <div class="row-top"><div class="row-title">${esc(t.title)}</div>
+        <span class="badge${STATUS[t.status].attn ? " attn" : ""}">${STATUS[t.status].label}</span></div>
+      <div class="row-meta">${t.question ? "묻는 것 · " + esc(t.question) : "완료 기준 · " + esc(t.criteria)}</div>
+      ${S.openId === t.id ? '<div class="seen-flag">지금 보고 있는 작업</div>' : ""}
+    </button>`).join("")).join("");
+  return `<div class="chatwrap">
+    <div class="pane-hd">
+      <button class="ghost-btn" data-act="to-chat" aria-label="대화로 한 칸 되돌아가기">← 대화</button>
+      <div class="grow"><h2 id="list-focus" tabindex="-1">작업 ${TASKS.length}</h2>
+        <div class="sub">고르면 오른쪽에서 상세가 들어와요</div></div>
+    </div>
+    <div class="listbody" id="listbody"><div class="inner">${rows}</div></div>
+  </div>`;
+}
+function paneDetail() {
+  const t = cur(), st = STATUS[t.status];
+  return `<div class="detail-wrap">
+    <div class="detail-hd">
+      <button class="back-btn" data-act="to-list" aria-label="작업 목록으로 한 칸 되돌아가기">${IC.chevL}<span>목록</span></button>
+      <div class="detail-hd-main">
+        <div class="detail-title" id="detail-focus" tabindex="-1">${esc(t.title)}</div>
+        <div class="detail-id">작업 ID ${esc(t.id)}</div>
+      </div>
+      <span class="badge${st.attn ? " attn" : ""}">${st.label}</span>
+    </div>
+    <div class="detail-body"><div class="inner">
+      ${blkProgress(t)}${reviewMaterials(t)}${blkChoices(t)}${turnsBlock(t)}
+    </div></div>
+  </div>`;
+}
+function stepBar() {
+  const i = ORDER.indexOf(S.stage);
+  const dots = ORDER.map((k, n) =>
+    `<span class="stepdot${n === i ? " on" : n < i ? " done" : ""}">${STAGES[k]}</span>`).join('<span class="steparrow">›</span>');
+  const seen = shownPanes().map((k) => STAGES[k]).join(" + ");
+  return `<div class="stepbar">${dots}<span class="tail">보이는 칸 · ${seen}</span></div>`;
+}
+
+/* ---------------- 그리기 ---------------- */
+let built = false;
+const dirty = { chat:true, list:true, detail:true };
+function buildFrame() {
+  document.getElementById("frame-host").innerHTML =
+    `<div class="frame${S.width === "wide" ? " wide" : ""}" id="frame">
+       ${statusBar()}
+       <div id="stepbar-host"></div>
+       <div class="w6win">
+         <div class="w6rail" id="w6rail" data-w="${S.width}" data-stage="${S.stage}">
+           <div class="w6p w6p-chat"   id="w6p-chat"   role="region" aria-label="대화"></div>
+           <div class="w6p w6p-list"   id="w6p-list"   role="region" aria-label="작업 목록"></div>
+           <div class="w6p w6p-detail" id="w6p-detail" role="region" aria-label="작업 상세"></div>
+         </div>
+       </div>
+       <p class="sr" id="w6-live" role="status" aria-live="polite"></p>
+       ${tabBar()}<div class="home-bar" aria-hidden="true"></div>
+     </div>`;
+  built = true; dirty.chat = dirty.list = dirty.detail = true;
+}
+function render() {
+  if (!built) buildFrame();
+  document.getElementById("frame").classList.toggle("wide", S.width === "wide");
+  const rail = document.getElementById("w6rail");
+  if (dirty.chat)   { document.getElementById("w6p-chat").innerHTML   = paneChat();   dirty.chat = false; }
+  if (dirty.list)   { document.getElementById("w6p-list").innerHTML   = paneList();   dirty.list = false;
+                      const lb = document.getElementById("listbody"); if (lb) lb.scrollTop = S.listScroll; }
+  if (dirty.detail) { document.getElementById("w6p-detail").innerHTML = paneDetail(); dirty.detail = false; }
+  document.getElementById("stepbar-host").innerHTML = stepBar();
+  rail.dataset.w = S.width;
+  rail.dataset.stage = S.stage;
+  // 화면 밖 칸은 보조기술에서도 빼 둔다
+  const vis = shownPanes();
+  for (const k of ORDER) {
+    const el = document.getElementById("w6p-" + k);
+    const on = vis.includes(k);
+    el.setAttribute("aria-hidden", String(!on));
+    el.querySelectorAll("button, textarea, input, a, [tabindex]").forEach((n) => {
+      if (on) n.removeAttribute("inert-ish"), n.tabIndex = n.dataset.tabrestore !== undefined ? Number(n.dataset.tabrestore) : (n.tabIndex < 0 && n.id ? -1 : 0);
+      else { if (n.dataset.tabrestore === undefined) n.dataset.tabrestore = String(n.tabIndex); n.tabIndex = -1; }
+    });
+  }
+  // OS 의 「움직임 줄이기」가 언제나 이긴다.
+  // 인라인으로 --w6-dur 을 박으면 스타일시트의 @media (prefers-reduced-motion) 를 이겨 버려서
+  // OS 설정이 무시된다 — 검증에서 실제로 0.24s 가 남는 것을 잡았다. 그래서 끌 때는 아예 지운다.
+  const osReduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const rootStyle = document.documentElement.style;
+  if (S.rm || osReduce) rootStyle.setProperty("--w6-dur", "0ms");
+  else if (S.slow) rootStyle.setProperty("--w6-dur", "1.2s");
+  else rootStyle.removeProperty("--w6-dur");
+  document.documentElement.style.setProperty("--w6-listw", S.ratio + "%");
+  document.documentElement.classList.toggle("rm-sim", S.rm);
+  const live = document.getElementById("w6-live");
+  if (live && S.announce) live.textContent = S.announce;
+  document.getElementById("frame-cap").textContent = WIDTHS[S.width].cap + " · 보이는 칸 " + vis.map((k) => STAGES[k]).join(" + ");
+  renderChrome();
+  if (S.focusAfter) { const el = document.querySelector(S.focusAfter); if (el) el.focus({ preventScroll:true }); S.focusAfter = null; }
+}
+function renderChrome() {
+  document.getElementById("width-tabs").innerHTML = Object.values(WIDTHS).map((x) =>
+    `<button class="pp-tab" role="tab" aria-selected="${S.width === x.key}" data-act="width" data-v="${x.key}">${esc(x.name)}</button>`).join("");
+  document.getElementById("stage-tabs").innerHTML = ORDER.map((k, n) =>
+    `<button class="pp-tab" aria-selected="${S.stage === k}" data-act="stage" data-v="${k}">${n + 1}. ${STAGES[k]}</button>`).join("");
+  document.getElementById("ratio-tabs").innerHTML = Object.values(RATIOS).map((r) =>
+    `<button class="pp-tab" role="tab" aria-selected="${S.ratio === r.v}" data-act="ratio" data-v="${r.v}">${esc(r.name)}</button>`).join("");
+  const rb = document.getElementById("rm-btn"); if (rb) { rb.setAttribute("aria-selected", String(S.rm)); rb.textContent = S.rm ? "움직임 줄이기 (켜짐)" : "움직임 줄이기"; }
+  const sb = document.getElementById("slow-btn"); if (sb) { sb.setAttribute("aria-selected", String(S.slow)); sb.textContent = S.slow ? "천천히 (켜짐)" : "천천히"; }
+  document.getElementById("note").innerHTML = `
+    <h2>${ORDER.indexOf(S.stage) + 1}단계 · ${esc(STAGES[S.stage])}</h2>
+    <dl>
+      <dt>보이는 칸</dt><dd>${shownPanes().map((k) => STAGES[k]).join(" + ")}</dd>
+      <dt>전환</dt><dd>${(S.rm || window.matchMedia("(prefers-reduced-motion: reduce)").matches) ? "<b>0ms</b> — 움직임 줄이기 (OS 설정이 켜져 있으면 그쪽이 언제나 이김)" : (S.slow ? "1.2s (천천히 보기)" : "240ms · cubic-bezier(.2,.7,.2,1)")}</dd>
+      <dt>③ 비율</dt><dd>목록 ${S.ratio}% : 상세 ${100 - S.ratio}% ${S.ratio === 40 ? "<b>(제안 — 토큰 개정 필요)</b>" : "(현재 토큰 1:1)"}</dd>
+      <dt>초안</dt><dd>${S.draft.trim() ? esc(S.draft) + ` <b>(${S.draft.trim().length}자)</b>` : "<i>비어 있음</i>"}</dd>
+      <dt>고른 작업</dt><dd>${S.openId ? esc(cur().title) + " — ① 에서 「상세로 바로」로 건너뜀 가능" : "<i>아직 없음</i>"}</dd>
+    </dl>`;
+  renderSpec();
+}
+function renderSpec() {
+  const rows = [
+    ["① 대화", "넓음: 대화 100% · 좁음: 대화 100%", "—", "입력창 (<code>draft</code>)", "진입 시 레일 translateX(0)"],
+    ["② 대화+목록", `넓음: 대화 50% + 목록 50% · 좁음: 목록 100%`, "①→② 대화 100%→50%, 목록 진입", "목록 제목 (<code>list-focus</code>)", "넓음 translateX(0) · 좁음 −100%"],
+    ["③ 목록+상세", `넓음: 목록 ${S.ratio}% + 상세 ${100 - S.ratio}% · 좁음: 상세 100%`, "②→③ 레일 −50%(넓음) / −200%(좁음)", "작업 제목 (<code>detail-focus</code>)", "①→③ 지름길도 같은 방향"],
+  ];
+  document.getElementById("spec").innerHTML = `<table class="spec">
+    <thead><tr><th>상태</th><th>노출 칸·비율</th><th>전환</th><th>포커스</th><th>비고</th></tr></thead>
+    <tbody>${rows.map((r) => `<tr><td class="k">${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td><td>${r[4]}</td></tr>`).join("")}</tbody>
+    <tbody><tr><td class="k">공통</td><td colspan="4">
+      폭 기준점 <code>breakpoint.wide 600dp</code> · 칸 사이 <code>split.rule 1dp</code> ·
+      전환 <code>${S.rm ? "0ms" : "240ms"} ${S.rm ? "" : "cubic-bezier(.2,.7,.2,1)"}</code> ·
+      뒤로/Esc 는 한 칸씩, ← → 도 같음(입력 중 제외) · 폭이 바뀌어도 단계 유지 ·
+      화면 밖 칸은 <code>aria-hidden</code> + 탭 순서에서 제외 · 단계 변경은 <code>aria-live</code> 로 알림
+    </td></tr></tbody></table>`;
+}
+
+function resetTaskScoped() { S.turnsOpen = false; S.turnsLoaded = false; S.turnsLoading = false; S.turnsShown = 2; S.request = ""; S.picked = null; S.stored = false; }
+function saveScroll() { const lb = document.getElementById("listbody"); if (lb) S.listScroll = lb.scrollTop; }
+const FOCUS = { chat:'[data-act="draft"]', list:'#list-focus', detail:'#detail-focus' };
+function go(stage) {
+  saveScroll(); S.stage = stage; S.focusAfter = FOCUS[stage];
+  S.announce = `${ORDER.indexOf(stage) + 1}단계 ${STAGES[stage]} · 보이는 칸 ${shownPanes().map((k) => STAGES[k]).join(", ")}`;
+  render();
+}
+
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-act]"); if (!el) return;
+  const act = el.dataset.act, v = el.dataset.v;
+  if (act === "width") { saveScroll(); S.width = v; render(); return; }      // 단계는 그대로 둔다
+  if (act === "ratio") { S.ratio = Number(v); render(); return; }
+  if (act === "rm")    { S.rm = !S.rm; if (S.rm) S.slow = false; render(); return; }
+  if (act === "slow")  { S.slow = !S.slow; if (S.slow) S.rm = false; render(); return; }
+  if (act === "reset") { saveScroll(); S.stage = "chat"; S.openId = null; S.listScroll = 0;
+                         resetTaskScoped(); dirty.chat = dirty.list = dirty.detail = true; S.focusAfter = FOCUS.chat; render(); return; }
+  if (act === "stage") { if (v === "detail" && !S.openId) { S.openId = BY_ORDER[0].id; resetTaskScoped(); dirty.list = dirty.detail = true; }
+                         dirty.chat = true; go(v); return; }
+  if (act === "to-list")   { go("list"); return; }
+  if (act === "to-chat")   { go("chat"); return; }
+  if (act === "to-detail") { if (!S.openId) { S.openId = BY_ORDER[0].id; resetTaskScoped(); dirty.list = dirty.detail = true; } go("detail"); return; }
+  if (act === "open") { saveScroll(); S.openId = v; resetTaskScoped();
+                        dirty.list = true; dirty.detail = true; dirty.chat = true; go("detail"); return; }
+  if (act === "pick")  { const t = cur(); S.picked = Number(v); S.request = t.choices[Number(v)].split(" — ")[0]; S.stored = false; dirty.detail = true; render(); return; }
+  if (act === "store") { if (S.request.trim()) S.stored = true; dirty.detail = true; render(); return; }
+  if (act === "toggle-turns") {
+    if (S.turnsOpen) { S.turnsOpen = false; dirty.detail = true; render(); return; }
+    S.turnsOpen = true;
+    if (!S.turnsLoaded) { S.turnsLoading = true; dirty.detail = true; render();
+      setTimeout(() => { S.turnsLoading = false; S.turnsLoaded = true; dirty.detail = true; render(); }, 420); return; }
+    dirty.detail = true; render(); return;
+  }
+  if (act === "more-turns") { S.turnsShown += 2; dirty.detail = true; render(); return; }
+  if (act === "send") { return; }
+});
+
+document.addEventListener("input", (e) => {
+  const el = e.target.closest("[data-act]"); if (!el) return;
+  if (el.dataset.act === "draft") {
+    S.draft = el.value;
+    const f = document.querySelector(".draft-flag");
+    if (f) f.textContent = `쓰던 초안이 그대로 있어요 · ${S.draft.trim().length}자`;
+    renderChrome(); return;
+  }
+  if (el.dataset.act === "request") { S.request = el.value; S.stored = false; }
+});
+
+document.addEventListener("keydown", (e) => {
+  const t = e.target;
+  if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT")) return;   // 입력 중에는 레일을 밀지 않는다
+  const i = ORDER.indexOf(S.stage);
+  if (e.key === "Escape" && i > 0) { e.preventDefault(); go(ORDER[i - 1]); return; }
+  if (e.key === "ArrowRight" && i < 2) {
+    if (ORDER[i + 1] === "detail" && !S.openId) { S.openId = BY_ORDER[0].id; resetTaskScoped(); dirty.list = dirty.detail = true; }
+    dirty.chat = true; go(ORDER[i + 1]);
+  }
+  if (e.key === "ArrowLeft" && i > 0) go(ORDER[i - 1]);
+});
+
+render();
+</script>
+</body>
+</html>
