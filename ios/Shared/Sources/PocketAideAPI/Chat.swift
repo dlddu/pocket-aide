@@ -332,3 +332,14 @@ extension APIClient {
         try await delete("/api/chat/attachments/\(id)")
     }
 }
+
+/// Formats a size the way the composer's chip shows it.
+public func formatAttachmentSize(_ bytes: Int64) -> String {
+    if bytes >= 1024 * 1024 {
+        return String(format: "%.1f MB", Double(bytes) / (1024.0 * 1024.0))
+    }
+    if bytes >= 1024 {
+        return "\(bytes / 1024) KB"
+    }
+    return "\(bytes) B"
+}

@@ -1,6 +1,8 @@
 import DesignSystem
+import PhotosUI
 import PocketAideAPI
 import SwiftUI
+import UniformTypeIdentifiers
 
 // docs/mockups/screen-chat-text.html — header, bubbles, composer. The header's
 // two actions sync the conversation on demand and refresh plugin skills (one
@@ -11,6 +13,13 @@ struct ChatTab: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var viewModel = ChatViewModel(api: nil)
     @State private var draft = ""
+    // The three pick paths' presentation, and the photo-library selection the
+    // picker writes back. Held here rather than in the view model because they
+    // are the sheet's state, not the message's.
+    @State private var showCamera = false
+    @State private var showPhotos = false
+    @State private var showFiles = false
+    @State private var pickedPhoto: PhotosPickerItem?
     @State private var followsLatest = true
     @State private var showsListEnd = false
 
@@ -365,6 +374,99 @@ struct ChatTab: View {
         .accessibilityIdentifier(pending ? "chat.message.pending" : "chat.message.ai")
     }
 
+    /// The three ways to attach a photo (PRD-AI채팅 AC1).
+    ///
+    /// The photo library and the file importer need no permission at all —
+    /// `PhotosPicker` and `fileImporter` hand back what the person chose
+    /// without the app asking for access to everything. Only the camera needs
+    /// one, and it is asked for at the moment it is used.
+    private var attachMenu: some View {
+        Menu {
+            Button("카메라") { showCamera = true }
+            Button("갤러리") { showPhotos = true }
+            Button("파일") { showFiles = true }
+        } label: {
+            Text("＋")
+                .font(DesignTokens.Typography.font(size: DesignTokens.Typography.bodyLg))
+                .foregroundStyle(DesignTokens.Color.ink(area))
+                .frame(width: Self.sendSize, height: Self.sendSize)
+                .background(Circle().fill(DesignTokens.Color.card(area)))
+        }
+        .disabled(viewModel.isAttaching)
+        .accessibilityIdentifier("chat.composer.attach")
+        .photosPicker(isPresented: $showPhotos, selection: $pickedPhoto, matching: .images)
+        .onChange(of: pickedPhoto) { _, item in
+            guard let item else { return }
+            Task {
+                // A cancelled pick never sets this, so reaching here means
+                // something was chosen; nil bytes mean it could not be read.
+                let data = try? await item.loadTransferable(type: Data.self)
+                await viewModel.attach(filename: item.itemIdentifier ?? "photo.jpg", bytes: data)
+                pickedPhoto = nil
+            }
+        }
+        .fileImporter(
+            isPresented: $showFiles,
+            // This build sends photos, so the importer offers photos. A person
+            // who picks something else anyway is refused by what its bytes are.
+            allowedContentTypes: [.jpeg, .png],
+            allowsMultipleSelection: false
+        ) { result in
+            // .failure here includes the person tapping Cancel, which says
+            // nothing — only a real read problem is reported.
+            guard case .success(let urls) = result, let url = urls.first else { return }
+            Task { await attachFromFile(url) }
+        }
+        .fullScreenCover(isPresented: $showCamera) {
+            ChatCameraPicker { data in
+                Task {
+                    if let data {
+                        await viewModel.attach(filename: "photo.jpg", bytes: data)
+                    }
+                    // data nil is a cancelled capture, which says nothing.
+                }
+            } onDenied: {
+                viewModel.reportAttachmentRefusal(.cameraDenied)
+            }
+        }
+    }
+
+    /// Reads a file the importer handed back, inside its security scope.
+    private func attachFromFile(_ url: URL) async {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let data = try? Data(contentsOf: url, options: .mappedIfSafe)
+        await viewModel.attach(filename: url.lastPathComponent, bytes: data)
+    }
+
+    /// One attached photo as the composer shows it before sending: the name,
+    /// its format and size, and a tap to take it off the message.
+    ///
+    /// No thumbnail: the bytes are on the server by now, and reading them back
+    /// to draw a preview would be a second trip for a picture the person just
+    /// chose.
+    private func attachmentChip(_ attachment: ChatAttachment) -> some View {
+        Button {
+            Task { await viewModel.removeAttachment(id: attachment.id) }
+        } label: {
+            HStack(spacing: DesignTokens.Spacing.xs) {
+                Text("\(attachment.filename) · \(attachment.kind.uppercased()) · \(formatAttachmentSize(attachment.bytes))")
+                    .font(DesignTokens.Typography.font(size: DesignTokens.Typography.captionSm))
+                    .foregroundStyle(DesignTokens.Color.ink(area).opacity(0.75))
+                Text("×")
+                    .font(DesignTokens.Typography.font(size: DesignTokens.Typography.captionSm, weight: .bold))
+                    .foregroundStyle(DesignTokens.Color.ink(area))
+            }
+            .padding(.horizontal, DesignTokens.Spacing.md)
+            .padding(.vertical, DesignTokens.Spacing.xs)
+            .background(Capsule().fill(DesignTokens.Color.card(area)))
+            .overlay(Capsule().stroke(DesignTokens.Color.rule(area), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("첨부 제거: \(attachment.filename)")
+        .accessibilityIdentifier("chat.composer.attachment.\(attachment.id)")
+    }
+
     private var composerHint: String {
         if viewModel.queued != nil {
             return "대기 중인 메시지가 있어요 — 답이 끝나면 보낼게요"
@@ -376,9 +478,36 @@ struct ChatTab: View {
     }
 
     private var composer: some View {
-        let canSend = viewModel.canSend && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        // Words, photos, or both — a photo on its own is a message too.
+        let canSend = viewModel.canSend && viewModel.hasSomethingToSend(draft)
         return VStack(spacing: DesignTokens.Spacing.xs) {
+            // What is attached, before it is sent: each chip says the name, the
+            // format and the size, and removes that one photo on tap.
+            if !viewModel.attachments.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: DesignTokens.Spacing.xs) {
+                        ForEach(viewModel.attachments) { attachment in
+                            attachmentChip(attachment)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("chat.composer.attachments")
+            }
+            if let attachmentError = viewModel.attachmentError {
+                HStack(spacing: DesignTokens.Spacing.xs) {
+                    Text(attachmentError.message)
+                        .font(DesignTokens.Typography.font(size: DesignTokens.Typography.captionSm))
+                        .foregroundStyle(DesignTokens.StatusColor.failure)
+                    Spacer(minLength: 0)
+                    Button("닫기") { viewModel.dismissAttachmentError() }
+                        .font(DesignTokens.Typography.font(size: DesignTokens.Typography.captionSm))
+                        .buttonStyle(.plain)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("chat.composer.attachment.error")
+            }
             HStack(alignment: .bottom, spacing: DesignTokens.Spacing.sm) {
+                attachMenu
                 TextField("메시지를 입력하세요", text: $draft, axis: .vertical)
                     .textInputAutocapitalization(.sentences)
                     .font(DesignTokens.Typography.font(size: DesignTokens.Typography.bodyLg))
