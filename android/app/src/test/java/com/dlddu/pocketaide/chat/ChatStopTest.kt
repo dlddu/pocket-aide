@@ -175,6 +175,36 @@ class ChatStopTest {
         assertTrue("the words must not be said to carry over", said.contains("다른 요청으로 넘어가지 않아요"))
     }
 
+    // The refusal says where that request is **and** why the platform said no.
+    // One of the two alone leaves a person guessing which request was refused,
+    // or what the platform objected to.
+    @Test
+    fun aRefusalSaysWhereTheRequestIsAndWhyThePlatformSaidNo() {
+        val outcome = ChatStopOutcome(
+            key = "2",
+            lane = ChatRequestLane.PARENT,
+            messageId = 2,
+            delivery = ChatStopDelivery.REFUSED,
+            reason = "the receipt is not the running turn: done",
+            ended = true,
+            endStatus = "ok",
+            target = ChatInFlightRequest(
+                key = "2",
+                lane = ChatRequestLane.PARENT,
+                messageId = 2,
+                state = ChatRequestState.DONE,
+                endStatus = "ok",
+            ),
+        )
+
+        val said = chatStopOutcomeText(outcome)
+
+        assertTrue("the request's own state has to be there", said.contains("끝났어요"))
+        assertTrue("the platform's reason has to be there", said.contains("the receipt is not the running turn: done"))
+        assertTrue("the reason has to read as the platform's", said.contains("플랫폼의 사유"))
+        assertTrue("the words must not be said to carry over", said.contains("다른 요청으로 넘어가지 않아요"))
+    }
+
     // A request this server has no receipt for cannot be named at all. Its own
     // sentence: neither "not yours" nor "it has finished".
     @Test

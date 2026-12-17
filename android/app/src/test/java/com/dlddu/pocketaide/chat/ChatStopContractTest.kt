@@ -103,7 +103,13 @@ class ChatStopContractTest {
         assertEquals(ChatRequestState.DONE, outcome.target?.state)
         assertEquals("ok", outcome.target?.endStatus)
         assertNull("a refusal stores nothing", outcome.message)
-        assertTrue(chatStopOutcomeText(outcome).contains("다른 요청으로 넘어가지 않아요"))
+        // The recorded bytes carry the platform's reason, and the screen has to
+        // show it next to the request's state — the state alone says nothing
+        // about why the platform refused.
+        val said = chatStopOutcomeText(outcome)
+        assertTrue("the platform's reason has to reach the screen", said.contains(outcome.reason))
+        assertTrue("the request's own state has to reach the screen too", said.contains("끝났어요"))
+        assertTrue(said.contains("다른 요청으로 넘어가지 않아요"))
     }
 
     // The three codes that are not about one request. The app maps each to its
