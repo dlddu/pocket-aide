@@ -1,0 +1,248 @@
+package com.dlddu.pocketaide.chat
+
+import com.dlddu.pocketaide.api.ApiClient
+import com.dlddu.pocketaide.auth.InMemoryTokenStore
+import com.dlddu.pocketaide.auth.TokenBundle
+import kotlinx.coroutines.test.runTest
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * The composer's photos (PRD-AI채팅 AC1), from a pick to a send.
+ *
+ * Synthetic photos only — a real signature plus filler. No user file is
+ * involved and no attachment content reaches an assertion message.
+ */
+class ChatAttachmentsTest {
+    private val server = MockWebServer()
+    private val now = 1_000_000L
+    private val requests = CopyOnWriteArrayList<RecordedRequest>()
+
+    @Before
+    fun setUp() {
+        server.start()
+    }
+
+    @After
+    fun tearDown() = server.shutdown()
+
+    private fun api(): ApiClient {
+        val store = InMemoryTokenStore(TokenBundle("access", "refresh", now + 3_600_000))
+        return ApiClient(server.url("/").toString(), store, clock = { now })
+    }
+
+    private fun png(size: Int): ByteArray {
+        val head = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 0x0D, 0x0A, 0x1A, 0x0A)
+        return head + ByteArray(size - head.size) { 'p'.code.toByte() }
+    }
+
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    /** Answers the upload with a stored photo, and everything else with a send. */
+    private fun serve(uploadStatus: Int = 201, sendStatus: Int = 202) {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests += request
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/api/chat/attachments") && request.method == "POST" -> {
+                        if (uploadStatus != 201) {
+                            MockResponse().setResponseCode(uploadStatus).setBody("""{"error":"no"}""")
+                        } else {
+                            val body = request.body.readByteArray()
+                            MockResponse().setResponseCode(201).setBody(
+                                """{"attachment":{"id":"a-${sha256(body).take(8)}","filename":"p.png",""" +
+                                    """"kind":"png","bytes":${body.size},"sha256":"${sha256(body)}","created_at":1}}""",
+                            )
+                        }
+                    }
+                    path.startsWith("/api/chat/attachments") && request.method == "DELETE" ->
+                        MockResponse().setResponseCode(204)
+                    path == "/api/chat/messages" ->
+                        MockResponse().setResponseCode(sendStatus).setBody(
+                            """{"message":{"id":1,"role":"user","content":"hi","created_at":1}}""",
+                        )
+                    else -> MockResponse().setResponseCode(200).setBody("""{"conversation":{"id":1,"title":"","created_at":1,"updated_at":1},"messages":[],"pending":null,"queued":null}""")
+                }
+            }
+        }
+    }
+
+    /** A view model whose first poll has landed, which is what canSend waits on. */
+    private suspend fun loadedViewModel(): ChatViewModel {
+        val vm = ChatViewModel(api())
+        vm.load()
+        requests.clear()
+        return vm
+    }
+
+    @Test
+    fun `uploads the picked photo and keeps it on the composer`() = runTest {
+        serve()
+        val vm = loadedViewModel()
+        val photo = png(2048)
+
+        assertTrue(vm.performAttach("receipt.png", photo))
+
+        val state = vm.state.value
+        assertEquals(1, state.attachments.size)
+        // What the server was told is what was picked: same count, same hash.
+        assertEquals(photo.size.toLong(), state.attachments[0].bytes)
+        assertEquals(sha256(photo), state.attachments[0].sha256)
+        assertNull(state.attachmentError)
+    }
+
+    @Test
+    fun `a cancelled pick changes nothing`() = runTest {
+        serve()
+        val vm = loadedViewModel()
+        // A cancelled pick never calls attach at all, so the composer is
+        // untouched; this is the state that has to hold for that to be true.
+        assertTrue(vm.state.value.attachments.isEmpty())
+        assertNull(vm.state.value.attachmentError)
+        assertEquals(0, requests.size)
+    }
+
+    @Test
+    fun `an unreadable pick says so and sends nothing`() = runTest {
+        serve()
+        val vm = loadedViewModel()
+        assertFalse(vm.performAttach("gone.png", null))
+        assertEquals(ChatAttachmentError.UNREADABLE, vm.state.value.attachmentError)
+        assertTrue(vm.state.value.attachments.isEmpty())
+    }
+
+    @Test
+    fun `a refused camera permission is reported as itself`() = runTest {
+        val vm = loadedViewModel()
+        vm.reportAttachmentRefusal(ChatAttachmentError.CAMERA_DENIED)
+        assertEquals(ChatAttachmentError.CAMERA_DENIED, vm.state.value.attachmentError)
+        // And it is not confused with a photo that could not be read.
+        assertTrue(vm.state.value.attachmentError!!.message.contains("카메라"))
+    }
+
+    @Test
+    fun `a photo over the per-file ceiling is refused before it is uploaded`() = runTest {
+        serve()
+        val vm = loadedViewModel()
+        val over = png((CHAT_MAX_ATTACHMENT_BYTES + 1).toInt())
+        assertFalse(vm.performAttach("big.png", over))
+        assertEquals(ChatAttachmentError.TOO_LARGE, vm.state.value.attachmentError)
+        assertEquals(0, requests.count { it.path.orEmpty().startsWith("/api/chat/attachments") })
+    }
+
+    @Test
+    fun `exactly the per-file ceiling is accepted`() = runTest {
+        serve()
+        val vm = loadedViewModel()
+        assertTrue(vm.performAttach("exact.png", png(CHAT_MAX_ATTACHMENT_BYTES.toInt())))
+        assertEquals(1, vm.state.value.attachments.size)
+    }
+
+    @Test
+    fun `an unsupported format is refused with the server's reason`() = runTest {
+        serve(uploadStatus = 415)
+        val vm = loadedViewModel()
+        // A HEIC or a PDF: the bytes decide, and the server is what decides on
+        // them, so the app shows the reason it answered with.
+        assertFalse(vm.performAttach("photo.heic", png(512)))
+        assertEquals(ChatAttachmentError.UNSUPPORTED, vm.state.value.attachmentError)
+        assertTrue(vm.state.value.attachments.isEmpty())
+    }
+
+    @Test
+    fun `removing a photo takes it off the message`() = runTest {
+        serve()
+        val vm = loadedViewModel()
+        assertTrue(vm.performAttach("p.png", png(512)))
+        val id = vm.state.value.attachments[0].id
+
+        assertTrue(vm.performRemoveAttachment(id))
+        assertTrue(vm.state.value.attachments.isEmpty())
+        assertTrue(requests.any { it.method == "DELETE" && it.path.orEmpty().endsWith(id) })
+    }
+
+    @Test
+    fun `sends the attachment ids and clears the tray`() = runTest {
+        serve()
+        val vm = loadedViewModel()
+        assertTrue(vm.performAttach("p.png", png(512)))
+        val id = vm.state.value.attachments[0].id
+
+        assertTrue(vm.performSend("이 사진 뭐야?"))
+
+        val send = requests.last { it.path == "/api/chat/messages" }
+        val body = send.body.readUtf8()
+        assertTrue("send must name the attachment: $body", body.contains(id))
+        assertTrue(vm.state.value.attachments.isEmpty())
+    }
+
+    @Test
+    fun `photos with no words is a message`() = runTest {
+        serve()
+        val vm = loadedViewModel()
+        assertTrue(vm.performAttach("p.png", png(512)))
+
+        assertTrue(vm.performSend(""))
+        val body = requests.last { it.path == "/api/chat/messages" }.body.readUtf8()
+        assertTrue("attachment-only send must carry the id: $body", body.contains("attachment_ids"))
+    }
+
+    @Test
+    fun `nothing at all is not a message`() = runTest {
+        serve()
+        val vm = loadedViewModel()
+        assertFalse(vm.performSend(""))
+        assertEquals(0, requests.count { it.path == "/api/chat/messages" })
+    }
+
+    @Test
+    fun `a failed send keeps the photos so the retry is the same message`() = runTest {
+        serve(sendStatus = 503)
+        val vm = loadedViewModel()
+        assertTrue(vm.performAttach("p.png", png(512)))
+        val id = vm.state.value.attachments[0].id
+
+        assertFalse(vm.performSend("try"))
+        // The photo is still attached, and it is the same one — a retry names
+        // the same id rather than uploading a second copy.
+        assertEquals(1, vm.state.value.attachments.size)
+        assertEquals(id, vm.state.value.attachments[0].id)
+        assertEquals(1, requests.count { it.method == "POST" && it.path.orEmpty().startsWith("/api/chat/attachments") })
+    }
+
+    @Test
+    fun `text-only sending is unchanged`() = runTest {
+        serve()
+        val vm = loadedViewModel()
+        assertTrue(vm.performSend("plain"))
+        val body = requests.last { it.path == "/api/chat/messages" }.body.readUtf8()
+        assertFalse("a text-only send must not name attachments: $body", body.contains("attachment_ids"))
+        assertEquals(0, requests.count { it.path.orEmpty().startsWith("/api/chat/attachments") })
+    }
+
+    @Test
+    fun `the send button needs words or photos`() {
+        val empty = ChatUiState(hasLoaded = true)
+        assertFalse(empty.hasSomethingToSend(""))
+        assertTrue(empty.hasSomethingToSend("hi"))
+        val withPhoto = empty.copy(
+            attachments = listOf(ChatAttachment("a1", "p.png", "png", 10, "d", 1)),
+        )
+        assertTrue(withPhoto.hasSomethingToSend(""))
+        // And never while a photo is still going up.
+        assertFalse(withPhoto.copy(isAttaching = true).canSend)
+    }
+}
