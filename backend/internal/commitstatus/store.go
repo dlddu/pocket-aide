@@ -116,6 +116,82 @@ func (s *Store) Create(ctx context.Context, caller approvals.Caller, in NewReque
 	return s.Get(ctx, caller.UserID, id)
 }
 
+// CreateForTarget stores a pending request unless the user already has one
+// pending for the same commit and context, and says which of the two happened.
+//
+// The check and the insert are one statement on purpose. Two taps of the same
+// button — or a tap and a retry of one whose answer never arrived — reach here
+// concurrently, and a read followed by an insert would let both through and ask
+// the owner to approve the same commit twice. SQLite serialises writers, so the
+// `WHERE NOT EXISTS` is evaluated against the same state the insert lands on.
+//
+// Pending is the only state that blocks: a request the owner rejected is a
+// decision about that commit and not a reason to refuse asking again, and an
+// approved one is reported by the commit's own status rather than by this row.
+func (s *Store) CreateForTarget(ctx context.Context, caller approvals.Caller, in NewRequest) (Request, bool, error) {
+	id, err := randomID()
+	if err != nil {
+		return Request{}, false, err
+	}
+	sha := strings.ToLower(in.SHA)
+	res, err := s.db.ExecContext(ctx,
+		`INSERT INTO commit_status_requests (id, user_id, caller_key_id, owner, repo, sha, state, context, description, target_url, requester, reason, session_id, session_name, created_at)
+		 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		 WHERE NOT EXISTS (SELECT 1 FROM commit_status_requests WHERE user_id = ? AND status = 'PENDING' AND owner = ? AND repo = ? AND sha = ? AND context = ?)`,
+		id, caller.UserID, caller.KeyID, in.Owner, in.Repo, sha, in.State, in.Context, in.Description, in.TargetURL,
+		in.Requester, in.Reason, in.SessionID, in.SessionName, s.now().Unix(),
+		caller.UserID, in.Owner, in.Repo, sha, in.Context)
+	if err != nil {
+		return Request{}, false, fmt.Errorf("insert commit status request for target: %w", err)
+	}
+	inserted, err := res.RowsAffected()
+	if err != nil {
+		return Request{}, false, fmt.Errorf("insert commit status request for target: %w", err)
+	}
+	if inserted > 0 {
+		created, err := s.Get(ctx, caller.UserID, id)
+		return created, false, err
+	}
+	held, err := s.PendingForTarget(ctx, caller.UserID, in.Owner, in.Repo, sha, in.Context)
+	if err != nil {
+		return Request{}, false, err
+	}
+	return held, true, nil
+}
+
+// PendingForTarget is the user's undecided request for one commit and context.
+//
+// It is keyed by the full sha because a request belongs to the commit it names:
+// a push that moves the head leaves this one behind rather than carrying it
+// forward, and the caller shows it as the earlier commit's rather than as this
+// head's.
+func (s *Store) PendingForTarget(ctx context.Context, userID int64, owner, repo, sha, context string) (Request, error) {
+	r, err := scanRequest(s.db.QueryRowContext(ctx,
+		`SELECT `+requestColumns+` FROM commit_status_requests r JOIN approval_caller_keys k ON k.id = r.caller_key_id
+		 WHERE r.user_id = ? AND r.status = 'PENDING' AND r.owner = ? AND r.repo = ? AND r.sha = ? AND r.context = ?
+		 ORDER BY r.created_at DESC, r.id DESC LIMIT 1`,
+		userID, owner, repo, strings.ToLower(sha), context))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Request{}, ErrNotFound
+	}
+	if err != nil {
+		return Request{}, fmt.Errorf("select pending commit status request: %w", err)
+	}
+	return r, nil
+}
+
+// PendingForRepository is every undecided request the user has on one
+// repository, newest first — whatever commit each names. The caller tells this
+// head's apart from an earlier commit's by the sha on the row.
+func (s *Store) PendingForRepository(ctx context.Context, userID int64, owner, repo string) ([]Request, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+requestColumns+` FROM commit_status_requests r JOIN approval_caller_keys k ON k.id = r.caller_key_id
+		 WHERE r.user_id = ? AND r.status = 'PENDING' AND r.owner = ? AND r.repo = ?
+		 ORDER BY r.created_at DESC, r.id DESC`,
+		userID, owner, repo)
+	return collect(rows, err)
+}
+
 // Get returns one of the user's requests.
 func (s *Store) Get(ctx context.Context, userID int64, id string) (Request, error) {
 	r, err := scanRequest(s.db.QueryRowContext(ctx,

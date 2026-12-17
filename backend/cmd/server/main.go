@@ -101,7 +101,19 @@ func main() {
 	}
 	approvalStore := approvals.New(conn)
 	commitStatusStore := commitstatus.New(conn)
-	commitStatusDecider := commitstatus.NewDecider(commitStatusStore, commitStatusWriter(cfg))
+	// One App for both directions: the credential that writes an approved status
+	// is the credential that reads what a pull request's head still needs, and a
+	// second client would be a second place for the key to be configured wrong.
+	// Both stay nil interfaces when the App is not configured, so the routes
+	// answer "this server cannot tell" rather than "nothing is needed".
+	var (
+		commitStatusWriter   commitstatus.Writer
+		commitStatusReviewer commitstatus.Reviewer
+	)
+	if app := commitStatusApp(cfg); app != nil {
+		commitStatusWriter, commitStatusReviewer = app, app
+	}
+	commitStatusDecider := commitstatus.NewDecider(commitStatusStore, commitStatusWriter)
 	chatStore := chat.New(conn)
 	chatPlatform, err := tenantPlatformClient(cfg.SessionPlatformURL, cfg.ChatServiceAccount, inClusterPlatformTokens)
 	if err != nil {
@@ -217,6 +229,10 @@ func main() {
 		p.Post("/api/chat/tasks/{taskID}/review-answers", handlers.PostChatTaskReviewAnswer(chatEngine))
 		p.Get("/api/chat/tasks/{taskID}/turns", handlers.GetChatTaskTurns(chatEngine))
 		p.Get("/api/chat/tasks/{taskID}/materials", handlers.GetChatTaskMaterials(chatEngine, historyStore))
+		p.Get("/api/chat/tasks/{taskID}/manual-approval",
+			handlers.GetChatTaskManualApproval(chatEngine, commitStatusReviewer, commitStatusStore))
+		p.Post("/api/chat/tasks/{taskID}/manual-approval-requests",
+			handlers.PostChatTaskManualApprovalRequest(chatEngine, commitStatusReviewer, commitStatusStore, approvalStore))
 		// Where the separate monitor stands, and one of its turns. The first is
 		// passive like the task reads beside it; the second reads the monitor's
 		// own conversation and so is a person's explicit gesture, never
@@ -476,7 +492,7 @@ func loadConfig() config {
 	return c
 }
 
-func commitStatusWriter(cfg config) commitstatus.Writer {
+func commitStatusApp(cfg config) *commitstatus.App {
 	if cfg.GitHubAppClientID == "" || cfg.GitHubAppPrivateKey == "" {
 		log.Printf("commit status requests: approvals cannot write (GITHUB_APP_CLIENT_ID / GITHUB_APP_PRIVATE_KEY not set)")
 		return nil
