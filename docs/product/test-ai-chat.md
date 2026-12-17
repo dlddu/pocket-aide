@@ -5,9 +5,8 @@
 > 남은 판단이 없고 정책에 따른 재시도가 도는 동안은 **‘진행’에 두고** 모니터가 근거와 다음 행동을 기록에 적는다.
 >
 > **적용 범위**: 이 문서의 상태도·상태표·범례·화면 도표·필터·fixture·시나리오와 기대값 전부. 이 문서는 그 목표
-> 모델을 기준으로 쓴다. **앱이 읽고 보이는 쪽은 이 모델이다** — 백엔드가 읽기 한 자리에서 기록의 `blocked` 를
-> `review` 로 접고 앱이 정식 여섯 값을 그린다(pocket-aide#441, **열려 있다**). 플랫폼 작업 기록이 정식이 아닌 `blocked` 를 **보낼 수 있다는
-> 호환**은 그것과 별개이고, 둘의 범위는 아래 「[현행 구현과 상위 계약 호환](#현행-구현과-상위-계약-호환)」 한 절에만
+> 모델을 기준으로 쓴다. **앱이 읽고 보이는 쪽은 이 모델이다** — 앱은 정식 여섯 값만 그린다. 플랫폼이 옛
+> `blocked` 를 퇴역시킨 뒤의 호환은 아래 「[현행 구현과 상위 계약 호환](#현행-구현과-상위-계약-호환)」 한 절에만
 > 적는다. 상위 플랫폼·writer 쪽 변경이나 머지·배포·마이그레이션이 됐다고 이 문서가 쓰지 않는다.
 
 이 문서가 검증하는 그림이다. 주어는 셋이다 — **사용자**, **부모 채팅**(사람과 말하는 레인), **모니터**(작업을 움직이는 레인).
@@ -82,24 +81,20 @@ stateDiagram-v2
 
 ## 현행 구현과 상위 계약 호환
 
-**앱이 보이는 값은 여섯이다.** 백엔드가 읽기 한 자리(`normaliseStatus`)에서 기록의 `blocked` 를 `review` 로 접어
-작업 목록·`counts`·작업 턴 라우트가 모두 `planned`·`running`·`review`·`completed`·`cancelled`·`unknown` 으로만 답하고
-(`backend/internal/chat/tasks.go`·`task_turns.go`), 안드로이드가 같은 규칙으로 서버 응답과 **기기에 저장된 필터**를
-접는다(`ChatTasks.kt`). 그래서 **별도 「차단」 칩·배지·개수가 없고** 같은 판단이 두 칩으로 갈리지 않는다. 이 구현은
-pocket-aide#441 이고 **아직 열려 있다** — 머지·배포·마이그레이션이 됐다고 이 문서가 쓰지 않는다.
+**앱이 보이는 값은 여섯이다.** 백엔드가 읽기 한 자리(`normaliseStatus`)에서 작업 목록·`counts`·작업 턴 라우트를
+모두 `planned`·`running`·`review`·`completed`·`cancelled`·`unknown` 으로만 답하고(`backend/internal/chat/tasks.go`·
+`task_turns.go`), 안드로이드가 같은 규칙으로 서버 응답과 **기기에 저장된 필터**를 읽는다(`ChatTasks.kt`). **아무 값도
+접지 않는다.**
 
-**플랫폼 작업 기록의 상태 도메인은 그대로 여섯이다.** `dlddu/session-platform` `docs/manager-work-system-contract.md` 는 도메인을
-`planned`·`running`·`blocked`·`review`·`completed`·`unknown` 으로 두고(「the ledger's own domain unchanged」) 도메인
-밖 상태는 거부하며, 상태 이름을 바꾸는 마이그레이션은 사용자가 이미 본 작업을 옮기는 일이라고 적어 둔다. 그래서
-**옛 기록과 아직 그 이름으로 쓰는 writer 의 응답은 `blocked` 를 계속 보낼 수 있다** — 접기는 그 값을 지우는 것이
-아니라 **읽어서** 하나로 보이는 것이다. 상위 플랫폼·writer 스킬 쪽 통합 변경과 그 운영 반영은 이 저장소의 PR·
-테스트로 확인되는 범위가 아니므로, 이 문서는 그 진행 상태를 적지 않는다.
+**옛 `blocked` 는 퇴역했다(2026-12-12).** 이 앱은 예전에 기록의 `blocked` 를 `review` 로 접었다(pocket-aide#441).
+플랫폼이 그 낱말을 퇴역시켜(`dlddu/session-platform#385`) 입력에서 거절하고, 그 낱말로 저장된 옛 행은 플랫폼이
+먼저 `unknown` 으로 답하므로 접기를 없앴다. 그래도 어디선가 `blocked` 가 오면 정식 여섯 값 밖이라 `unknown`(「알 수
+없음」)이고, 옛 빌드가 기기에 저장한 「차단」 필터는 누를 칩이 없으므로 전체로 돌아간다.
 
-**접는 값은 `blocked` 하나다.** 기다리는 일은 사용자에게 물을 것이 없으므로 접히지 않는다 — 아직 작업 세션에
-맡기지 않은 일(승인된 슬롯이 나기를 기다리는 것도 여기)은 `planned`, 이미 도는 일은 `running` 에 남는다. 정식 여섯 값도
-`blocked` 도 아닌 값은 `review` 가 아니라 `unknown` 이다(근거 없이 사용자의 결정이 필요하다고 말하지 않는다).
-**예전 기록의 원인·근거 설명은 그대로 읽고**(작업의 「무엇을 · 왜」·완료 기준과 그 턴의 설명·질문), 칩·「완료
-숨기기」·개수·빈 목록 세 가지 이유·잘림 문구는 전과 같다. 이 접기가 모으는 것은 **읽는 쪽의 표시**뿐이다.
+기다리는 일은 사용자에게 물을 것이 없으므로 `review` 가 아니다 — 아직 작업 세션에 맡기지 않은 일(승인된 슬롯이
+나기를 기다리는 것도 여기)은 `planned`, 이미 도는 일은 `running` 에 남는다. 정식 여섯 값이 아닌 값은 `review` 가
+아니라 `unknown` 이다(근거 없이 사용자의 결정이 필요하다고 말하지 않는다). `unknown` 기록의 원인·근거 설명도 그대로
+읽는다(작업의 「무엇을 · 왜」·완료 기준과 그 턴의 설명·질문).
 
 이 절이 **상위 계약의 도메인과 이 저장소가 보이는 값의 범위 차이**를 적는 유일한 자리다. 아래의 상태표·범례·화면
 도표·필터·fixture·시나리오와 기대값은 모두 **목표 모델**을 기준으로 쓰며, 「차단」을 이름만 바꾼 하위 상태·필터·
@@ -126,8 +121,8 @@ pocket-aide#441 이고 **아직 열려 있다** — 머지·배포·마이그레
   아래에서 파일명만 적은 안드로이드 코드(`ChatTasks.kt`·`ChatTaskPanel.kt`·`ChatTaskDetail.kt`·`ChatViewModel.kt`)는
   모두 `android/app/src/main/java/com/dlddu/pocketaide/chat/` 아래에 있다.
 - **상태 값과 라벨은 실제 값이다** — `planned`·`running`·`review`·`completed`·`unknown` 과 「예정」·「진행」·
-  「검토」·「완료」·「알 수 없음」, 그리고 「…」로 인용한 화면 문구는 코드·계약에서 그대로 옮긴 것이다. 목표 모델이
-  쓰지 않는 `blocked`·「차단」은 위 「현행 구현과 상위 계약 호환」에만 나온다.
+  「검토」·「완료」·「알 수 없음」, 그리고 「…」로 인용한 화면 문구는 코드·계약에서 그대로 옮긴 것이다. 퇴역한
+  `blocked`·「차단」은 위 「현행 구현과 상위 계약 호환」에만 나온다.
   반면 작업 제목·ID(`예시-권한` …)와 건수는 시나리오를 돌리기 위한 **fixture** 이고 제품의 값이 아니다.
   fixture 는 **실 사용자의 대화나 운영 기록에 적용하지 않는다** — 읽는 사람이 상황을 재구성하기 위한 가정이다.
 - 기록은 pocket-aide 의 DB에 없다. 이 대화를 맡은 `dlddu/session-platform` 세션의 슬롯 SQLite(`sp_work_tasks`·`sp_work_turns`)에
@@ -164,7 +159,7 @@ pocket-aide#441 이고 **아직 열려 있다** — 머지·배포·마이그레
 
 | 무엇의 상태 | 값 | 어디에 있나 |
 |---|---|---|
-| **작업 status** (이 문서의 대상) | 목표 모델: `planned`·`running`·`review`·`completed`·`cancelled`·`unknown` | 슬롯 SQLite `sp_work_tasks.status` — 모니터가 쓰고 앱이 읽는다. 앱이 답하고 보이는 정식 값은 이 여섯이고, 플랫폼 작업 기록 도메인은 `cancelled` 대신 `blocked` 를 든 여섯이다(「현행 구현과 상위 계약 호환」) |
+| **작업 status** (이 문서의 대상) | 목표 모델: `planned`·`running`·`review`·`completed`·`cancelled`·`unknown` | 슬롯 SQLite `sp_work_tasks.status` — 모니터가 쓰고 앱이 읽는다. 앱이 답하고 보이는 정식 값은 이 여섯이고, 플랫폼 작업 기록 도메인도 같은 여섯이다(옛 `blocked` 는 퇴역 — 「현행 구현과 상위 계약 호환」) |
 | **모니터 실행상태** | `desired_state`·`observed_state`·`operation`·`generation`, `schedule_lost` 등 | 작업·세션과 **분리된** monitor 레코드. 작업 status 가 아니며 패널에 나오지 않는다 |
 | **턴·세션 실행상태** | 턴: `queued`·`running`·`done`(`lane_answer`) / 세션: 실행 중·대기·아카이브됨 | 턴과 세션의 수명주기다. 패널에서는 「읽을 수 없는 기록」(시나리오 6)으로만 드러난다 |
 
@@ -181,7 +176,7 @@ pocket-aide#441 이고 **아직 열려 있다** — 머지·배포·마이그레
 
 표시 순서는 `review` → `running` → `planned` → `completed` → `cancelled` → `unknown` 이다 — 사용자가
 손대야 하는 것이 먼저, 그다음 도는 것과 기다리는 것, 끝으로 끝난 둘(해낸 것 다음에 그만둔 것)이다
-(`taskStatuses` / `ChatTaskStatus.order` 의 순서 그대로이고, 정식이 아닌 `blocked` 자리는 없다). 이것은 **칩의 순서**이고 작업 줄의 순서가 아니다. 줄은 기록이 준 순서 그대로 그려진다.
+(`taskStatuses` / `ChatTaskStatus.order` 의 순서 그대로다). 이것은 **칩의 순서**이고 작업 줄의 순서가 아니다. 줄은 기록이 준 순서 그대로 그려진다.
 
 「손댈 것」은 `review` **하나**다(`needsAttention`) — 그 칩과 배지가 영역 강조색을 쓰고, 그 작업 줄은
 「묻는 것」·「완료 기준」을 적힌 대로(없으면 「미기록」) 함께 보인다. 사용자가 손대야 하는 자리가 둘로 갈리지
@@ -205,7 +200,7 @@ pocket-aide#441 이고 **아직 열려 있다** — 머지·배포·마이그레
 
 | | 누가 정하나 | 이 레포에서 테스트할 수 있나 |
 |---|---|---|
-| 앱이 답하는 **값의 집합**(정식 여섯)과, 기록의 `blocked` 가 `review` 로·그 밖의 값이 `unknown` 이 되는 것 | 플랫폼 계약(도메인 여섯, `cancelled` 대신 `blocked`) + 백엔드 `normaliseStatus`(읽어서 정식 여섯으로) | **그렇다** — 시나리오 2 |
+| 앱이 답하는 **값의 집합**(정식 여섯)과, 그 밖의 값(퇴역한 `blocked` 포함)이 `unknown` 이 되는 것 | 플랫폼 계약(도메인 여섯) + 백엔드 `normaliseStatus`(읽어서 정식 여섯으로) | **그렇다** — 시나리오 2 |
 | 그 값이 패널에서 어떤 라벨·순서·강조로 보이는지 | 이 레포(안드로이드 `ChatTasks.kt`·`ChatTaskPanel.kt`) | **그렇다** — 시나리오 1·5 |
 | 사용자가 고른 칩·끝난 작업 숨김이 기록을 바꾸지 않는 것 | 이 레포(`ChatTaskFilter`) | **그렇다** — 시나리오 3·4 |
 | 읽을 수 없는 기록이 「작업 없음」으로 보이지 않는 것 | 백엔드 상태 코드 + 앱의 분기 | **그렇다** — 시나리오 6 |
@@ -302,7 +297,7 @@ dlddu/session-platform#343). 플랫폼은 끝난 작업에 대한 요청을 409 
   `ChatTaskStatus.CANCELLED`·`finished`; pocket-aide#424 가 main 에 squash 로 들어갔다 — `36445f35`). 적혀 있지
   않은 것은 **어느 상태에서 여기로 오는지**다: 그 값을 쓰는 것은 플랫폼 작업 기록을 맡은 모니터이고 상위 계약
   (`dlddu/session-platform` AC-N12)의 소관이어서, 이 저장소의 PR·테스트로 보장되는 범위가 아니다. 그래서
-  상태도는 이 값을 **선언만 하고 들어오는 화살표를 두지 않으며**, 미제출 `review` 나 옛 `blocked` 에서 바로
+  상태도는 이 값을 **선언만 하고 들어오는 화살표를 두지 않으며**, 미제출 `review` 에서 바로
   취소로 가는 길을 이 문서가 만들지 않는다. 앱이 **읽어 표시하는 것**과 서버가 **보장하는 전이**는 다른 주장이다.
 - **단계(stage)·사유·다음 행동.** 옛 원장(`sp_ledger_tasks`)의 칸이고 **관리 세션의 기장**이다. 지금 패널이 읽는
   `sp_work_tasks` 에는 그 칸이 없어, 화면은 대신 작업의 `description`·`completion_criteria` 와 열린 턴의 `question`
@@ -427,14 +422,14 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   - 4단계: 「알 수 없음」 두 줄은 그대로 남는다(완료가 아니다).
   - 이 결과는 세 주체의 행동이 아니라 **백엔드의 정규화**로 생긴다 — 모니터가 「알 수 없음」을 고른 것이 아니다.
 - **검증 AC**: AC10
-- **구현 상태**: 구현됨 — `normaliseStatus` 가 소문자·트림 후 기록의 `blocked` 를 `review` 로 접고 정식 여섯 값과
+- **구현 상태**: 구현됨 — `normaliseStatus` 가 소문자·트림 후 정식 여섯 값과
   맞춰 보고 어느 것도 아니면 `unknown` 을 돌려주며(`backend/internal/chat/tasks.go`), 앱의
   `ChatTaskStatus.label` 은 그 여섯 값만 번역하고 나머지를 「알 수 없음」으로 적는다. `unknown` 은
-  `needsAttention` 이 아니고 숨김 대상도 아니다 — 끝난 둘(`completed`·`cancelled`)만 숨김이 덜어낸다. 접는 값은 `blocked` 하나여서 `planned`·`running` 은 그대로 지난다.
+  `needsAttention` 이 아니고 숨김 대상도 아니다 — 끝난 둘(`completed`·`cancelled`)만 숨김이 덜어낸다. 아무 값도 접지 않으므로 퇴역한 `blocked` 도 `unknown` 이고, `planned`·`running` 은 그대로 지난다.
 - **관련 코드 테스트**: `backend/internal/chat/tasks_test.go` — `TestTasks_UnknownStatusIsNotGuessed`·
-  `TestTasks_OnlyBlockedFolds`·`TestTasks_BlockedAndReviewAreOneJudgmentStatus`,
+  `TestTasks_TheRetiredBlockedIsUnknown`,
   `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTasksTest.kt` — `anUnknownStatusIsLabelledNotGuessed`·
-  `onlyTheLedgersOtherNameForAJudgmentFolds`·`waitingWorkIsNotDrawnAsSomethingToDecide`
+  `nothingFoldsIntoAJudgment`·`aRetiredBlockedIsUnknown`·`waitingWorkIsNotDrawnAsSomethingToDecide`
 
 
 ### 시나리오 3: 사용자가 칩과 끝난 작업 숨김을 함께 걸어도 기록은 바뀌지 않는다
@@ -683,6 +678,11 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   - 9단계: 초안과 두 목록의 읽던 자리가 **그대로다**.
   - 모든 단계에서 한 줄과 패널은 모니터의 **대화를 한 번도 읽지 않고**, 모니터에 프롬프트를 **0건** 맡긴다.
     회차 기록만 그 경로를 쓰고 **폴링되지 않는다**.
+- **📌 보완 (2026-12-13) — 맡긴 요청 목록이 없다**(PRD AC11 보완): 사전 조건의 요청 넷(⑴~⑷)과 3단계의 요청 줄, 4단계의 「⑵ 에 그 버튼이 없다」,
+  6단계의 「담당 작업 보기」, 7단계의 요청 줄 판정은 더 이상 해당하지 않는다. 1단계의 한 줄은 「**모니터 실행 중**」이고 건수를 싣지 않는다.
+  4단계는 최근 활동의 9번째 회차 줄을 눌러 기록을 연다. 나머지 단계(2·5·7·8·9)의 기대는 그대로다. 관련 테스트:
+  `ChatMonitorTest`(`the summary says whether the monitor is busy and nothing more`), `ChatMonitorPanelRenderTest`
+  (`thePanelHasNoRequestListAndATurnOpensItsLog`), `backend/internal/chat/monitor_test.go`(`TestMonitor_ThePairedAnswerCarriesTheLaneAndNoQueue`).
 - **검증 AC**: AC11
 - **구현 상태**: **구현됨 (앱·백엔드)** — 플랫폼 읽기는 세션 플랫폼 AC-N16 이고, 그 PR 이 머지·배포된 뒤에
   실세션에서 관측된다. 그 전까지 백엔드는 501 로 답하므로 화면은 「분리된 모니터를 두지 않아요」 경로를 보인다 —

@@ -121,11 +121,13 @@ fun ChatScreen(api: ApiClient) {
     val taskReviewAnswer by viewModel.taskReviewAnswer.collectAsStateWithLifecycle()
     val taskTurns by viewModel.taskTurns.collectAsStateWithLifecycle()
     val taskMaterials by viewModel.taskMaterials.collectAsStateWithLifecycle()
+    val draft by viewModel.draft.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
-    // The draft and the panel's open/closed choice survive a fold, a rotation
-    // and a trip through the back stack, so neither is lost by the layout
-    // changing under the user.
-    var draft by rememberSaveable { mutableStateOf("") }
+    // The panel's open/closed choice survives a fold, a rotation and a trip
+    // through the back stack, so it is not lost by the layout changing under
+    // the user. The composer's draft outlives more than that — leaving the tab
+    // takes this whole screen out of composition — so it is kept by the view
+    // model instead (PRD-AI채팅.AC14).
     var panelOpen by rememberSaveable { mutableStateOf(true) }
     // How the panel is being looked at, and which task is open, kept the same
     // way for the same reason: a fold or a rotation must not silently widen a
@@ -225,9 +227,9 @@ fun ChatScreen(api: ApiClient) {
     ChatPanes(
         state = state,
         tasks = tasks,
-        draft = draft,
-        onDraftChange = { draft = it },
-        onSend = { viewModel.send(draft) { draft = "" } },
+        draft = draft.text,
+        onDraftChange = viewModel::editDraft,
+        onSend = viewModel::send,
         onSync = viewModel::sync,
         onRefresh = viewModel::refreshPlugins,
         onDismissNotice = viewModel::dismissNotice,
@@ -303,20 +305,6 @@ fun ChatScreen(api: ApiClient) {
             stopPickedKey = ""
             stopDraft = ""
             viewModel.closeRequests()
-        },
-        // A row's "담당 작업 보기" steps into the task the monitor is working
-        // on, which is the panel the app already has for it. A task the panel
-        // no longer carries opens nothing rather than an empty detail.
-        onOpenTaskById = { taskId ->
-            if (tasks.tasks.any { it.id == taskId }) {
-                openTaskId = taskId
-                monitorOpen = false
-                requestDraft = ""
-                requestKey = newTaskReviewAnswerKey()
-                requestChoiceTurnId = 0L
-                requestChoiceText = ""
-                turnsOpen = false
-            }
         },
         // The saved status is read through the fold, because what a phone has
         // saved was written by whichever build last ran here: a status this one
@@ -479,7 +467,6 @@ internal fun ChatPanes(
     onOpenRequests: () -> Unit = {},
     onRetryRequests: () -> Unit = {},
     onCloseRequests: () -> Unit = {},
-    onOpenTaskById: (String) -> Unit = {},
     filter: ChatTaskFilter,
     onFilterChange: (ChatTaskFilter) -> Unit,
     // The task whose detail the right pane is showing, or null for the list.
@@ -569,7 +556,6 @@ internal fun ChatPanes(
                         state = monitor,
                         listState = monitorListState,
                         onOpenLog = onOpenMonitorLog,
-                        onOpenTask = onOpenTaskById,
                         onRetry = onRetryMonitor,
                     )
                 }
@@ -641,7 +627,6 @@ internal fun ChatPanes(
                         state = monitor,
                         listState = monitorListState,
                         onOpenLog = onOpenMonitorLog,
-                        onOpenTask = onOpenTaskById,
                         onRetry = onRetryMonitor,
                     )
                 }
