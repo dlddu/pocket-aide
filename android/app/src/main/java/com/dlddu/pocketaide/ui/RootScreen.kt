@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -44,7 +45,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dlddu.pocketaide.PocketAideApplication
 import com.dlddu.pocketaide.affirmations.AffirmationsScreen
@@ -145,6 +148,21 @@ private fun SignedInRoot(auth: AuthViewModel, pushDenied: Boolean) {
         approvals.load()
         commitStatuses.load()
     }
+
+    // Debugging sessions an agent opened on this app. The poll runs only while
+    // a signed-in app is on screen, which is also what bounds it: an agent can
+    // leave a session at any hour, and it is answered when the person next has
+    // the app open, never by waking the phone.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val debugSession by container.debugSessions.active.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) {
+        container.debugAppState.signedIn = true
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            container.debugSessions.pollWhileVisible()
+        }
+    }
+    LaunchedEffect(selected) { container.debugAppState.chatTabVisible = selected == RootTab.Chat }
+
     BackHandler(enabled = selected.isInMore) { selected = RootTab.More }
 
     Box(Modifier.fillMaxSize()) {
@@ -160,6 +178,7 @@ private fun SignedInRoot(auth: AuthViewModel, pushDenied: Boolean) {
                         },
                     )
                 }
+                debugSession?.let { DebugModeBanner(it.requester) }
             },
             bottomBar = {
                 RootNavigationBar(
@@ -315,6 +334,30 @@ private fun MoreList(badges: Map<RootTab, Int>, onSelect: (RootTab) -> Unit) {
                 HorizontalDivider(color = DesignTokens.Colors.rule(area), modifier = Modifier.padding(start = DesignTokens.Spacing.xl))
             }
         }
+    }
+}
+
+@Composable
+private fun DebugModeBanner(requester: String) {
+    // The person holding the phone is the one being debugged, so debugging mode
+    // is never silent: the banner says it is on and who asked, in the agent's
+    // own unverified words, the way a commit status request is shown.
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(DesignTokens.Colors.accent(Area.System).copy(alpha = 0.18f))
+            .statusBarsPadding()
+            .padding(horizontal = DesignTokens.Spacing.md, vertical = DesignTokens.Spacing.sm)
+            .testTag("DebugModeBanner"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
+    ) {
+        Icon(Icons.Outlined.BugReport, contentDescription = null, tint = DesignTokens.Colors.ink(Area.System))
+        Text(
+            "디버깅 모드 — $requester 의 요청으로 기기 상태를 모으는 중입니다",
+            style = DesignTokens.Typography.style(DesignTokens.Typography.captionXs),
+            color = DesignTokens.Colors.ink(Area.System),
+        )
     }
 }
 

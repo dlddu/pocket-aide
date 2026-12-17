@@ -9,6 +9,9 @@ import com.dlddu.pocketaide.auth.OidcRedirectBus
 import com.dlddu.pocketaide.auth.PrefsSignOutReasonStore
 import com.dlddu.pocketaide.auth.SignOutReasonStore
 import com.dlddu.pocketaide.auth.TokenStore
+import com.dlddu.pocketaide.debug.AndroidDebugProbes
+import com.dlddu.pocketaide.debug.DebugAppState
+import com.dlddu.pocketaide.debug.DebugSessionPoller
 import com.dlddu.pocketaide.push.DeviceNameStore
 import com.dlddu.pocketaide.push.PrefsDeviceNameStore
 import com.dlddu.pocketaide.push.PushRegistrar
@@ -43,6 +46,24 @@ class AppContainer(context: Context) {
     ).also { it.onUnauthorized = authNotices::onUnauthorized }
 
     val oidc: OidcClient = OidcClient(api, tokenStore, redirectBus, signOutReasons, http).also { api.tokenRefresher = it }
+
+    /** What the screens can tell a debug session about the state they are in. */
+    val debugAppState = DebugAppState()
+
+    /**
+     * Finds the debugging sessions an agent opens on this app. It lives here
+     * rather than on a screen because what an agent asks about — which build,
+     * what the display is doing, whether the backend answers — is the app's,
+     * not one screen's. Nothing polls until a signed-in screen starts it.
+     */
+    val debugSessions = DebugSessionPoller(
+        api = api,
+        probes = AndroidDebugProbes(
+            context = context,
+            state = debugAppState,
+            notificationsPermitted = pushRegistrar::notificationsPermitted,
+        ),
+    )
 
     private companion object {
         const val UNCONFIGURED_BASE_URL = "http://backend.invalid"
