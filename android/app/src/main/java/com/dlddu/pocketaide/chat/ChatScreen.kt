@@ -655,10 +655,10 @@ internal fun ChatPanes(
                     onRetry = onRetryMonitor,
                 )
             }
-        }   // Row
-        }   // if (railShown) / else
-        }   // Box(weight)
-        }   // Column
+        }
+        }
+        }
+        }
 
         // A narrow window has no second pane, so the monitor panel comes up from
         // the bottom over the conversation. It is a sheet rather than a tab of
