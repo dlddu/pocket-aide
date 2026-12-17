@@ -63,6 +63,11 @@ type fakePlatform struct {
 	firstBound   time.Duration
 	// stateReads counts GET /sessions/{id}, the passive look at a session.
 	stateReads int
+	// deleted is every session DELETE asked for, in order, and deleteStatus a
+	// forced answer for them (0 = 204 and the session goes; a forced status
+	// leaves it listed, as a platform still terminating it does).
+	deleted      []string
+	deleteStatus int
 }
 
 type fakeSession struct {
@@ -136,6 +141,16 @@ func (f *fakePlatform) Do(ctx context.Context, method, path string, body []byte)
 		}
 		raw, _ := json.Marshal(map[string]any{"sessions": list})
 		return http.StatusOK, raw, nil
+	case method == http.MethodDelete && len(parts) == 2:
+		f.deleted = append(f.deleted, parts[1])
+		if f.deleteStatus != 0 {
+			return f.deleteStatus, nil, nil
+		}
+		if _, ok := f.sessions[parts[1]]; !ok {
+			return http.StatusNotFound, nil, nil
+		}
+		delete(f.sessions, parts[1])
+		return http.StatusNoContent, nil, nil
 	case method == http.MethodGet && len(parts) == 2:
 		s, ok := f.sessions[parts[1]]
 		if !ok {
@@ -238,6 +253,36 @@ func (f *fakePlatform) session(id string) *fakeSession {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.sessions[id]
+}
+
+func (f *fakePlatform) deletedSessions() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.deleted...)
+}
+
+func (f *fakePlatform) setDeleteStatus(status int) {
+	f.mu.Lock()
+	f.deleteStatus = status
+	f.mu.Unlock()
+}
+
+func (f *fakePlatform) dropSession(id string) {
+	f.mu.Lock()
+	delete(f.sessions, id)
+	f.mu.Unlock()
+}
+
+func (f *fakePlatform) createdCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.created
+}
+
+func (f *fakePlatform) holdReplies(hold chan struct{}) {
+	f.mu.Lock()
+	f.hold = hold
+	f.mu.Unlock()
 }
 
 func newEngine(t *testing.T) (*chat.Store, *chat.Engine, *fakePlatform) {

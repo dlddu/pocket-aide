@@ -530,6 +530,70 @@ class ChatViewModelTest {
         assertEquals(2, vm.state.value.messages.size)
     }
 
+    // PRD-1 AC14: the reset empties the one conversation — the answer is that
+    // same conversation with no messages, the screen says so, and the panel's
+    // tasks go with the session they belonged to.
+    @Test
+    fun resetEmptiesTheOneConversation() = runTest {
+        val vm = ChatViewModel(api())
+        server.enqueue(MockResponse().setBody(chatJson(message(1, "user", "q") + "," + message(2, "assistant", "a"))))
+        vm.load()
+        server.takeRequest()
+        assertTrue(vm.state.value.canReset)
+
+        vm.askToReset()
+        assertTrue(vm.state.value.confirmingReset)
+        vm.dismissResetConfirmation()
+        assertFalse(vm.state.value.confirmingReset)
+
+        server.enqueue(
+            MockResponse().setBody(
+                """{"conversation":{"id":7,"title":"","created_at":1,"updated_at":9},"messages":[],"pending":null,"queued":null}""",
+            ),
+        )
+        vm.performReset()
+
+        assertEquals("/api/chat/reset", server.takeRequest().path)
+        val state = vm.state.value
+        assertEquals(7L, state.conversation?.id)
+        assertTrue(state.messages.isEmpty())
+        assertNull(state.pending)
+        assertNull(state.queued)
+        assertFalse(state.isResetting)
+        assertFalse(state.confirmingReset)
+        assertEquals(ChatViewModel.RESET_NOTICE, state.notice)
+        assertTrue(vm.tasks.value.tasks.isEmpty())
+
+        // Nothing left to reset, so the button and the confirmation are shut.
+        assertFalse(state.canReset)
+        vm.askToReset()
+        assertFalse(vm.state.value.confirmingReset)
+
+        // The next poll reads the conversation whole again rather than asking
+        // for what came after a message the reset deleted.
+        server.enqueue(MockResponse().setBody(chatJson()))
+        vm.load()
+        assertEquals("/api/chat", server.takeRequest().path)
+    }
+
+    @Test
+    fun resetKeepsTheHistoryWhenItFails() = runTest {
+        val vm = ChatViewModel(api())
+        server.enqueue(MockResponse().setBody(chatJson(message(1, "user", "q") + "," + message(2, "assistant", "a"))))
+        vm.load()
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"error":"a reply is still in progress"}"""))
+        vm.performReset()
+
+        assertEquals("/api/chat/reset", server.takeRequest().path)
+        val state = vm.state.value
+        assertEquals(ChatError.BUSY, state.error)
+        assertEquals(2, state.messages.size)
+        assertFalse(state.isResetting)
+        assertNull(state.notice)
+    }
+
     @Test
     fun refreshNoticeWording() {
         assertEquals("스킬이 이미 최신이에요.", ChatViewModel.refreshNotice(ChatPluginRefresh(state = "ready")))

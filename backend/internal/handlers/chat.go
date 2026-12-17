@@ -222,6 +222,31 @@ func RefreshChatPlugins(engine *chat.Engine) http.HandlerFunc {
 	}
 }
 
+// ResetChat handles POST /api/chat/reset: the conversation starts over — its
+// codex session is deleted on the platform and its history cleared, and the
+// answer is the same shape as GET /api/chat so the apps can show the empty
+// conversation without waiting for the next poll (PRD-1 AC14).
+func ResetChat(engine *chat.Engine) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		u, ok := auth.FromContext(r.Context())
+		if !ok {
+			http.Error(w, "no user in context", http.StatusInternalServerError)
+			return
+		}
+		conv, err := engine.Reset(r.Context(), u.ID)
+		if err != nil {
+			writeChatError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"conversation": conv,
+			"messages":     []chat.Message{},
+			"pending":      nil,
+			"queued":       nil,
+		})
+	}
+}
+
 func writeChatError(w http.ResponseWriter, err error) {
 	var platformErr *chat.PlatformError
 	switch {

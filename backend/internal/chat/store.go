@@ -137,6 +137,37 @@ func (s *Store) setPlatform(ctx context.Context, userID, id int64, platformSessi
 	return nil
 }
 
+// ResetConversation empties the user's conversation in place: the messages
+// go, so do the link to the codex session that answered them and anything
+// held for it (a queued message, an abandoned turn's position), and the same
+// conversation row stays — the chat tab still has exactly one conversation and
+// the next message opens a fresh codex session (PRD-1 AC4·AC14).
+func (s *Store) ResetConversation(ctx context.Context, userID, id int64) (Session, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Session{}, fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx,
+		`UPDATE chat_sessions SET title = '', platform_session_id = '', transcript_offset = 0, transcript_delivered = 0,
+		 queued_id = NULL, queued_content = NULL, queued_at = NULL, updated_at = unixepoch() WHERE id = ? AND user_id = ?`,
+		id, userID)
+	if err != nil {
+		return Session{}, fmt.Errorf("reset chat session: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Session{}, ErrNotFound
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM chat_messages WHERE session_id = ?`, id); err != nil {
+		return Session{}, fmt.Errorf("delete chat messages: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return Session{}, fmt.Errorf("commit: %w", err)
+	}
+	return s.GetSession(ctx, userID, id)
+}
+
 // CreateSession starts an empty conversation.
 func (s *Store) CreateSession(ctx context.Context, userID int64) (Session, error) {
 	res, err := s.db.ExecContext(ctx, `INSERT INTO chat_sessions (user_id) VALUES (?)`, userID)

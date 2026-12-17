@@ -3,9 +3,9 @@ import PocketAideAPI
 import SwiftUI
 
 // docs/mockups/screen-chat-text.html — header, bubbles, composer. The header's
-// two actions sync the conversation on demand and refresh plugin skills (one
-// conversation, no "new chat"), and the composer's round button sends (voice
-// mode is not built yet).
+// three actions sync the conversation on demand, refresh plugin skills and
+// start the conversation over (one conversation, no "new chat"), and the
+// composer's round button sends (voice mode is not built yet).
 struct ChatTab: View {
     @EnvironmentObject private var auth: AppAuthCoordinator
     @Environment(\.scenePhase) private var scenePhase
@@ -35,6 +35,7 @@ struct ChatTab: View {
                 HStack(spacing: DesignTokens.Spacing.sm) {
                     syncButton
                     refreshButton
+                    resetButton
                 }
             }
             Rectangle().fill(DesignTokens.Color.rule(area)).frame(height: 1)
@@ -53,6 +54,35 @@ struct ChatTab: View {
             viewModel.replaceAPI(auth.api)
             guard scenePhase == .active else { return }
             await viewModel.pollWhileVisible()
+        }
+        // AC14: the history and the codex session behind it are gone for good,
+        // so the reset is confirmed once before it runs.
+        .confirmationDialog(
+            "대화를 초기화할까요?",
+            isPresented: $viewModel.confirmingReset,
+            titleVisibility: .visible
+        ) {
+            Button("초기화", role: .destructive) {
+                Task { await viewModel.reset() }
+            }
+            .accessibilityIdentifier("chat.reset.confirm")
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text("이 대화의 기록과 이어 온 Codex 세션을 지워요. 다음 메시지부터 맥락 없이 새로 시작해요.")
+        }
+    }
+
+    private var resetButton: some View {
+        headerIconButton(
+            // A bin rather than an arrow: the sync and refresh beside it are
+            // arrows, and this one must not read as either of them.
+            systemImage: "trash",
+            isLoading: viewModel.isResetting,
+            enabled: viewModel.canReset,
+            accessibilityLabel: "대화 초기화",
+            accessibilityIdentifier: "chat.reset.button"
+        ) {
+            viewModel.confirmingReset = true
         }
     }
 

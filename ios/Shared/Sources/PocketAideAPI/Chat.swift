@@ -225,4 +225,11 @@ public extension APIClient {
     func refreshChatPlugins() async throws -> ChatPluginRefresh {
         try await post("/api/chat/refresh-plugins", body: ChatEmptyPayload(), authenticated: true)
     }
+
+    /// PRD-1 AC14: empties the one conversation — the codex session that held
+    /// it is deleted and the history cleared. The answer is that same
+    /// conversation, now empty, in the shape `chat()` returns.
+    func resetChat() async throws -> ChatThread {
+        try await post("/api/chat/reset", body: ChatEmptyPayload(), authenticated: true)
+    }
 }

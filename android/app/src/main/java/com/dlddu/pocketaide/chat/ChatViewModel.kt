@@ -24,6 +24,8 @@ data class ChatUiState(
     val isSending: Boolean = false,
     val isRefreshing: Boolean = false,
     val isSyncing: Boolean = false,
+    val isResetting: Boolean = false,
+    val confirmingReset: Boolean = false,
     val notice: String? = null,
     val error: ChatError? = null,
 ) {
@@ -31,11 +33,15 @@ data class ChatUiState(
 
     // Sending while a reply is in progress queues instead of failing (server
     // decides), so only an already-queued message blocks the composer.
-    val canSend: Boolean get() = hasLoaded && !isSending && queued == null && !isRefreshing
-    val canRefresh: Boolean get() = hasLoaded && !isSending && !isReplying && !isRefreshing && messages.isNotEmpty()
+    val canSend: Boolean get() = hasLoaded && !isSending && queued == null && !isRefreshing && !isResetting
+    val canRefresh: Boolean get() = hasLoaded && !isSending && !isReplying && !isRefreshing && !isResetting && messages.isNotEmpty()
     // A plain re-read of the conversation, so it stays available even while a
     // reply is in progress or sending — only guarded against itself (rapid taps).
-    val canSync: Boolean get() = hasLoaded && !isSyncing
+    val canSync: Boolean get() = hasLoaded && !isSyncing && !isResetting
+
+    // AC14: nothing to clear in an empty conversation, and a reply in progress
+    // is not thrown away — the server refuses that too (409).
+    val canReset: Boolean get() = hasLoaded && !isSending && !isReplying && !isRefreshing && !isResetting && messages.isNotEmpty()
 }
 
 /**
@@ -485,6 +491,19 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
 
     fun dismissNotice() {
         _state.update { it.copy(notice = null) }
+    }
+
+    /** AC14: the reset is confirmed once before it runs — it cannot be undone. */
+    fun askToReset() {
+        if (_state.value.canReset) _state.update { it.copy(confirmingReset = true) }
+    }
+
+    fun dismissResetConfirmation() {
+        _state.update { it.copy(confirmingReset = false) }
+    }
+
+    fun reset() {
+        viewModelScope.launch { performReset() }
     }
 
     /**
@@ -963,6 +982,40 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
         _state.update { it.copy(queued = null) }
     }
 
+    /**
+     * PRD-1 AC14: starts the one conversation over. The platform session goes
+     * with the history, so the next message answers without the old context; a
+     * refusal (a reply in progress, a platform that would not delete) leaves
+     * the history alone and says so.
+     */
+    internal suspend fun performReset() {
+        if (!_state.value.canReset) return
+        _state.update { it.copy(isResetting = true, confirmingReset = false, error = null, notice = null) }
+        try {
+            val view = api.resetChat()
+            // A read already in flight answers for the conversation as it was,
+            // so it must not land on top of the empty one; and the next poll
+            // asks from the start rather than after a message that is gone.
+            ++readSeq
+            etag = null
+            applyView(view, merging = false)
+            // And the next read is a first read: an emptied conversation has no
+            // message to ask for what came after.
+            cursor = null
+            _state.update { it.copy(notice = RESET_NOTICE) }
+            // The panel's tasks belonged to the session that just went, so they
+            // are dropped here rather than left on screen until the next task
+            // poll answers for a session that no longer exists.
+            _tasks.update { ChatTasksUiState(hasLoaded = true) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _state.update { it.copy(error = ChatError.from(e)) }
+        } finally {
+            _state.update { it.copy(isResetting = false) }
+        }
+    }
+
     internal suspend fun performRefreshPlugins() {
         if (!_state.value.canRefresh) return
         _state.update { it.copy(isRefreshing = true, error = null, notice = null) }
@@ -986,6 +1039,8 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
         // One history page: small enough that the first page is quick and the
         // rest is one tap away.
         const val CHAT_TASK_TURNS_PAGE = 20
+
+        const val RESET_NOTICE = "대화를 초기화했어요. 다음 메시지부터 새로 시작해요."
 
         const val REPLY_POLL_MILLIS = 1_500L
         const val IDLE_POLL_MILLIS = 15_000L

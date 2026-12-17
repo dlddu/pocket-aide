@@ -70,6 +70,18 @@ final class ChatTests: XCTestCase {
         XCTAssertEqual(ChatError(APIError.transport(URLError(.timedOut))), .unreachable)
     }
 
+    // PRD-1 AC14: the reset answers with the same conversation, now empty —
+    // one conversation stays one conversation, with nothing pending or held.
+    func testDecodesTheConversationAfterAReset() throws {
+        let json = #"{"conversation":{"id":7,"title":"","created_at":1,"updated_at":9},"messages":[],"pending":null,"queued":null}"#
+        let thread = try JSONDecoder().decode(ChatThread.self, from: Data(json.utf8))
+        XCTAssertEqual(thread.conversation.id, 7)
+        XCTAssertEqual(thread.conversation.title, "")
+        XCTAssertTrue(thread.messages.isEmpty)
+        XCTAssertNil(thread.pending)
+        XCTAssertNil(thread.queued)
+    }
+
     func testPluginRefreshNotice() throws {
         let json = #"{"state":"ready","revision":"abc","added":["p--new"],"updated":[],"removed":["p--old"]}"#
         let result = try JSONDecoder().decode(ChatPluginRefresh.self, from: Data(json.utf8))
