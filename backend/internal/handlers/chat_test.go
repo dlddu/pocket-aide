@@ -1,8 +1,11 @@
 package handlers_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -23,6 +26,12 @@ import (
 // chatPlatform is a session-platform stand-in with one codex session per
 // create, answering each prompt as soon as it is written.
 type chatPlatform struct {
+	// uploaded is every attachment this platform stored, by digest, and
+	// writeAttachments is the digests each write named — the two halves of
+	// AC-J5's contract a test checks together.
+	uploaded         map[string][]byte
+	writeAttachments [][]string
+
 	mu         sync.Mutex
 	transcript map[string]string
 	status     int    // forced status for every call when non-zero
@@ -103,6 +112,26 @@ func (p *chatPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1")
+	// The attachment upload carries raw bytes, so it is served before the JSON
+	// decode below: it stores what it was given and answers with that content's
+	// digest, exactly as the session pod does (session-platform AC-J5).
+	if r.Method == http.MethodPost && strings.HasSuffix(path, "/attachments") {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		sum := sha256.Sum256(raw)
+		digest := hex.EncodeToString(sum[:])
+		if p.uploaded == nil {
+			p.uploaded = map[string][]byte{}
+		}
+		p.uploaded[digest] = raw
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"attachment": map[string]any{"digest": digest, "bytes": len(raw), "kind": "png", "stored": true},
+		})
+		return
+	}
 	var body map[string]any
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	switch {
