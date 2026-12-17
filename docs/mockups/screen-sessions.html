@@ -244,6 +244,75 @@
     <div class="absolute bottom-2 left-1/2 -translate-x-1/2 z-30"><div class="home-bar"></div></div>
   </div>
 
+  <p class="text-stone-500 text-[11px] font-semibold tracking-[0.12em]">오류 — 로그인 슬롯 소진</p>
+
+  <!-- 오류 — AC11: 503 `auth_pool_exhausted`(로그인 슬롯 소진)는 도달 불가 안내와 구분한다(PRD-11 AC11 · PRD-AI채팅 AC7 개정 2026-11-09). 상류 원문은 보이지 않는다 -->
+  <div class="frame relative overflow-hidden">
+    <div class="absolute top-0 inset-x-0 h-[3px] bg-[var(--accent)] z-10"></div>
+    <div class="absolute top-0 inset-x-0 h-[54px] flex items-center justify-between px-9 z-30 text-[15px] font-semibold">
+      <span>9:41</span>
+      <div class="island absolute left-1/2 -translate-x-1/2 top-3"></div>
+      <div class="flex items-center gap-1.5">
+        <svg width="18" height="11" viewBox="0 0 18 11" fill="currentColor"><rect x="0" y="6" width="3" height="5" rx="0.6"/><rect x="5" y="4" width="3" height="7" rx="0.6"/><rect x="10" y="2" width="3" height="9" rx="0.6"/><rect x="15" y="0" width="3" height="11" rx="0.6"/></svg>
+        <svg width="16" height="11" viewBox="0 0 16 11" fill="currentColor"><path d="M8 2.5C9.7 2.5 11.3 3.1 12.5 4.3l1.4-1.4C12.3 1.3 10.2 0.5 8 0.5S3.7 1.3 2.1 2.9l1.4 1.4C4.7 3.1 6.3 2.5 8 2.5z"/><path d="M8 5.5c0.9 0 1.7 0.3 2.3 0.9l1.4-1.4C10.7 4.1 9.4 3.5 8 3.5s-2.7 0.6-3.7 1.5l1.4 1.4C6.3 5.8 7.1 5.5 8 5.5z"/><circle cx="8" cy="9" r="1.5"/></svg>
+        <div class="flex items-center gap-0.5">
+          <div class="w-[22px] h-[11px] rounded-[3px] border border-current relative"><div class="absolute inset-[1.5px] right-[5px] bg-current rounded-[1px]"></div></div>
+          <div class="w-[1.5px] h-[4px] bg-current rounded-r"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- header — AreaLabel(점) + 제목 + 「새 세션」 pill (ink 채움) -->
+    <header class="absolute top-[54px] inset-x-0 px-5 pt-3 pb-3 z-20 bg-[var(--bg)]/95">
+      <div class="flex items-end justify-between">
+        <div>
+          <div class="flex items-center gap-1.5 mb-1.5">
+            <span class="w-1.5 h-1.5 bg-[var(--accent)] rounded-full"></span>
+            <div class="text-[11px] uppercase tracking-[0.22em] text-[var(--accent)] font-bold">AGENT · SESSIONS</div>
+          </div>
+          <h1 class="text-[26px] font-bold tracking-tight leading-none">에이전트 세션</h1>
+        </div>
+        <button class="flex items-center gap-1 px-3 py-1.5 rounded-full bg-[var(--ink)] text-[var(--bg)]">
+          <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.6" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          <span class="text-[12px] font-semibold">새 세션</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="absolute top-[150px] bottom-[88px] inset-x-0 overflow-y-auto scroll px-5 pt-3 pb-6">
+      <div class="flex items-start gap-2 px-3 py-2.5 mb-3 rounded-md bg-[var(--soft)] border border-[var(--accent)]">
+        <svg class="shrink-0 mt-0.5" width="16" height="16" fill="none" stroke="var(--destructive)" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/></svg>
+        <p class="flex-1 text-[12px] leading-snug">로그인 슬롯이 모두 사용 중이에요. 다른 세션이 끝난 뒤 다시 시도해 주세요.</p>
+        <button class="text-[12px] font-semibold text-[var(--accent)] shrink-0">다시 시도</button>
+      </div>
+    </main>
+
+    <!-- tab bar — 하단 노출 구성(tokens.md §7, 2026-10-23 개정): 세션 탭(넷째 칸) 활성 -->
+    <div class="absolute bottom-0 inset-x-0 h-[88px] bg-[var(--bg)]/95 backdrop-blur border-t border-[var(--rule)] flex items-end justify-around px-2 pb-7 z-20">
+      <button class="text-stone-400 flex flex-col items-center gap-0.5 py-1 px-1">
+        <svg width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M12 21s-7-4.5-7-11a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 6.5-7 11-7 11z"/></svg>
+        <span class="text-[10px] font-medium">다짐</span>
+      </button>
+      <button class="text-stone-400 flex flex-col items-center gap-0.5 py-1 px-1">
+        <svg width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4V5z"/></svg>
+        <span class="text-[10px] font-medium">채팅</span>
+      </button>
+      <button class="text-stone-400 flex flex-col items-center gap-0.5 py-1 px-1">
+        <svg width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
+        <span class="text-[10px] font-medium">승인</span>
+      </button>
+      <button class="text-[var(--accent)] flex flex-col items-center gap-0.5 py-1 px-1">
+        <svg width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7.5 9.5l3 2.5-3 2.5M12.5 15h4"/></svg>
+        <span class="text-[10px] font-bold">세션</span>
+      </button>
+      <button class="text-stone-400 flex flex-col items-center gap-0.5 py-1 px-1">
+        <svg width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+        <span class="text-[10px] font-medium">더 보기</span>
+      </button>
+    </div>
+    <div class="absolute bottom-2 left-1/2 -translate-x-1/2 z-30"><div class="home-bar"></div></div>
+  </div>
+
   <p class="text-stone-500 text-[11px] font-semibold tracking-[0.12em]">새 세션</p>
 
   <!-- 새 세션 — AC3·AC4: 타입은 플랫폼 GET /config 카탈로그 순서(라벨·설명은 플랫폼 문구). 기본 선택은 첫 prompt 타입. takesModel 이면 모델(목록이 있으면 선택, 없으면 자유 입력). 시트는 편집 시트 패턴(patterns §9) -->
