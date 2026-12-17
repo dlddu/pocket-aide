@@ -48,7 +48,6 @@ func TestPresence_TouchExpiresAfterTTL(t *testing.T) {
 		t.Fatalf("after TTL: last_seen_at dropped, want the last read kept")
 	}
 
-	// A later read brings it back without any reset in between.
 	p.Touch(1)
 	if s := p.State(1); !s.Present || *s.LastSeenAt != now.Unix() {
 		t.Fatalf("read after expiry = %+v, want present at %d", s, now.Unix())

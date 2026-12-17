@@ -306,7 +306,6 @@ func TestTaskTurns_NewestFirstAsksTheOtherEndAndCarriesTheOrderBack(t *testing.T
 	encoded, _ := json.Marshal(page)
 	platform.pages["cx1/t1"] = string(encoded)
 
-	// The first read has no bound: zero still goes on the query.
 	got, err := engine.TaskTurns(context.Background(), 1, "t1", chat.TaskTurnCursor{Newest: true}, 2)
 	if err != nil {
 		t.Fatal(err)
@@ -321,7 +320,6 @@ func TestTaskTurns_NewestFirstAsksTheOtherEndAndCarriesTheOrderBack(t *testing.T
 		t.Fatalf("a newest-first read named the other end too: %v", platform.calls)
 	}
 
-	// Paging back sends the bound it was given, and only that one.
 	platform.calls = nil
 	if _, err := engine.TaskTurns(
 		context.Background(), 1, "t1", chat.TaskTurnCursor{Newest: true, Before: 7}, 2,
