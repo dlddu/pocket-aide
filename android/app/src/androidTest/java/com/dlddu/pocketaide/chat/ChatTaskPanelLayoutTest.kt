@@ -195,6 +195,15 @@ class ChatTaskPanelLayoutTest {
         compose.onNodeWithTag("chat.rail.toList").assertIsDisplayed()
     }
 
+    // ② 에서는 목록이 이미 대화 옆에 서 있다 — 그 길은 걷어 낸다. 누를 수
+    // 있는데 아무 일도 하지 않는 버튼이 남으면 안 된다.
+    @Test
+    fun theWayToTheListGoesAwayOnceTheListStands() {
+        start(800.dp, stage = ChatRailStage.List)
+        compose.onNodeWithTag("chat.messages.pane").assertIsDisplayed()
+        compose.onAllNodesWithTagCount("chat.rail.toList", 0)
+    }
+
     @Test
     fun theTaskWaitingOnAPersonShowsOneReviewStatusInTheWideLayout() {
         start(800.dp)

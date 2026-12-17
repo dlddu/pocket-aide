@@ -575,7 +575,13 @@ internal fun ChatPanes(
                         panelOpen = null,
                         onTogglePanel = onTogglePanel,
                         onOpenRequests = onOpenRequests,
-                        onOpenList = { onStage(ChatRailStage.List) },
+                        // 목록이 이미 창 안에 서 있으면(넓은 창의 ② 칸) 이 길은
+                        // 걷어 낸다 — 누를 수 있는데 아무 일도 않는 버튼이 된다.
+                        onOpenList = if (panelShown) {
+                            null
+                        } else {
+                            { onStage(ChatRailStage.List) }
+                        },
                         // 이미 고른 작업이 있으면 목록을 건너뛰고 바로 상세로.
                         onOpenDetail = if (openTask != null) {
                             { onStage(ChatRailStage.Detail) }
