@@ -12,6 +12,7 @@ struct ChatTab: View {
     @StateObject private var viewModel = ChatViewModel(api: nil)
     @State private var draft = ""
     @State private var followsLatest = true
+    @State private var showsListEnd = false
 
     private let area: DesignTokens.Area = .aiChat
     private static let bottomAnchor = "chat.messages.bottom"
@@ -173,12 +174,22 @@ struct ChatTab: View {
                         followsLatest = false
                     }
                 }
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    Self.isAtEnd(
+                        visibleMaxY: geometry.visibleRect.maxY,
+                        contentHeight: geometry.contentSize.height
+                    )
+                } action: { _, atEnd in
+                    showsListEnd = !atEnd
+                }
                 // A page of the past arriving is the one change of the list
                 // that must not follow the end: somebody scrolled back to read,
                 // and the messages that went in above theirs would otherwise
                 // carry the list away from what they were reading. Putting the
                 // message that was at the top back at the top is what keeps
                 // their place, since the content above it is new and taller.
+                // With no page prepended this is exactly follow(proxy), which
+                // is what 「맨 아래로」 and the streaming reply rely on.
                 .onChange(of: viewModel.messages.count) { _, _ in
                     if let anchor = viewModel.consumePrependAnchor() {
                         proxy.scrollTo(anchor, anchor: .top)
@@ -191,6 +202,11 @@ struct ChatTab: View {
                 // screen, so following the end (AC9) covers it too.
                 .onChange(of: viewModel.queued) { _, _ in follow(proxy) }
                 .onAppear { follow(proxy) }
+                .overlay(alignment: .bottomTrailing) {
+                    if showsListEnd {
+                        listEndButton(proxy).padding(DesignTokens.Spacing.lg)
+                    }
+                }
             }
         }
     }
@@ -238,6 +254,30 @@ struct ChatTab: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(identifier)
+    }
+
+    /// The way back to the newest message, over the list's bottom corner.
+    /// Filled with the card colour rather than left transparent like the
+    /// header's buttons: it sits on top of message bubbles, and an outline
+    /// alone would read as part of whichever bubble is behind it
+    /// (design-system components.md §3, `IconCircleButton.floating`). Taking it
+    /// hands following back to the list, so a reply that is still arriving is
+    /// followed again from here on.
+    private func listEndButton(_ proxy: ScrollViewProxy) -> some View {
+        Button {
+            followsLatest = true
+            proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+        } label: {
+            Image(systemName: "arrow.down")
+                .font(.system(size: 14, weight: .semibold))
+                .frame(width: Self.headerButtonSize, height: Self.headerButtonSize)
+                .background(Circle().fill(DesignTokens.Color.card(area)))
+                .overlay(Circle().stroke(DesignTokens.Color.rule(area), lineWidth: 1))
+                .foregroundStyle(DesignTokens.Color.ink(area))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("맨 아래로")
+        .accessibilityIdentifier("chat.listend.button")
     }
 
     /// Keeps the end of a streaming reply in view — instantly, because a reply

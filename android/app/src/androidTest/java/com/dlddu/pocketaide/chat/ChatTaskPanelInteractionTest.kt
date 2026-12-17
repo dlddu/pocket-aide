@@ -46,10 +46,12 @@ class ChatTaskPanelInteractionTest {
     private var turnMores = 0
     private var turnRetries = 0
 
+    // 사람의 판단을 기다리는 또 하나의 작업. 같은 칩·같은 배지 아래에서
+    // 「검토 대기」와 함께 세어진다.
     private val blocked = ChatTask(
         id = "t-blocked",
         title = "막힌 작업",
-        status = ChatTaskStatus.BLOCKED,
+        status = ChatTaskStatus.REVIEW,
         completionCriteria = "CI 가 초록이면 끝",
         // 「묻는 것」은 세션이 실제로 물은 question 이다 — 원장의 자유문 사유와
         // 다음 행동은 부모의 기장이었고 사람이 읽는 것이 아니었다.
@@ -64,12 +66,13 @@ class ChatTaskPanelInteractionTest {
             ChatTask(id = "t-running", title = "도는 작업", status = ChatTaskStatus.RUNNING),
             ChatTask(id = "t-done1", title = "끝난 작업 1", status = ChatTaskStatus.COMPLETED),
             ChatTask(id = "t-done2", title = "끝난 작업 2", status = ChatTaskStatus.COMPLETED),
+            ChatTask(id = "t-cancelled", title = "그만둔 작업", status = ChatTaskStatus.CANCELLED),
         ),
         counts = mapOf(
-            ChatTaskStatus.BLOCKED to 1,
-            ChatTaskStatus.REVIEW to 1,
+            ChatTaskStatus.REVIEW to 2,
             ChatTaskStatus.RUNNING to 1,
             ChatTaskStatus.COMPLETED to 2,
+            ChatTaskStatus.CANCELLED to 1,
         ),
         hasLoaded = true,
     )
@@ -81,14 +84,17 @@ class ChatTaskPanelInteractionTest {
     private fun start(
         tasks: ChatTasksUiState = ledger,
         chat: ChatUiState = ChatUiState(hasLoaded = true),
-        taskRequest: ChatTaskRequestUiState = ChatTaskRequestUiState(),
+        taskReviewAnswer: ChatTaskReviewAnswerUiState = ChatTaskReviewAnswerUiState(),
         turns: ChatTaskTurnsUiState = ChatTaskTurnsUiState(taskId = "t-blocked", hasLoaded = true),
+        // 화면이 복원하는 그 자리의 보는 방식. 기기에 저장된 값은 마지막으로
+        // 돌았던 빌드가 쓴 것이므로, 이 칸으로 그 복원을 그대로 세운다.
+        filter: ChatTaskFilter = ChatTaskFilter(),
     ) {
         compose.setContent {
             // 넓은 창이면서 상태 칩이 한 줄에 다 들어오는 폭 — 칩이 가로
             // 스크롤 밖으로 밀려나면 누를 수 없어 테스트가 레이아웃 탓에 깨진다.
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(1200.dp, 900.dp))) {
-                var filter by remember { mutableStateOf(ChatTaskFilter()) }
+                var chosen by remember { mutableStateOf(filter) }
                 var openId by remember { mutableStateOf<String?>(null) }
                 var request by remember { mutableStateOf("") }
                 // 화면이 쓰는 그 규칙을 그대로 둔다(`chatTaskPickHolds`): 고른
@@ -114,8 +120,8 @@ class ChatTaskPanelInteractionTest {
                     onTogglePanel = {},
                     pollTasks = {},
                     taskListState = rememberLazyListState(),
-                    filter = filter,
-                    onFilterChange = { filter = it },
+                    filter = chosen,
+                    onFilterChange = { chosen = it },
                     openTask = tasks.tasks.firstOrNull { it.id == openId },
                     onOpenTask = {
                         openId = it.id
@@ -127,7 +133,7 @@ class ChatTaskPanelInteractionTest {
                         openId = null
                         turnsOpen = false
                     },
-                    taskRequest = taskRequest,
+                    taskReviewAnswer = taskReviewAnswer,
                     requestDraft = request,
                     onRequestDraftChange = {
                         request = it
@@ -175,45 +181,102 @@ class ChatTaskPanelInteractionTest {
 
     // ── 목록을 좁히는 두 가지 ───────────────────────────────────────────────
 
-    // 칩과 완료 숨김은 함께 걸린다 — 한쪽을 쓰는 동안 다른 쪽이 풀리지 않는다.
+    // 칩과 끝난 작업 숨김은 함께 걸린다 — 한쪽을 쓰는 동안 다른 쪽이 풀리지
+    // 않는다. 숨김은 완료와 취소를 한 번에 덜어낸다.
     @Test
-    fun aStatusChipAndHidingCompletedNarrowTheListTogether() {
+    fun aStatusChipAndHidingFinishedNarrowTheListTogether() {
         start()
-        assertEquals("원장의 다섯 줄", 5, rows())
+        assertEquals("원장의 여섯 줄", 6, rows())
 
-        compose.onNodeWithTag("chat.tasks.hideCompleted").performClick()
+        compose.onNodeWithTag("chat.tasks.hideFinished").performClick()
         compose.waitForIdle()
-        assertEquals("완료 두 줄이 빠진다", 3, rows())
+        assertEquals("완료 두 줄과 취소 한 줄이 빠진다", 3, rows())
 
         compose.onNodeWithTag("chat.tasks.filter.review").performClick()
         compose.waitForIdle()
-        assertEquals("검토 한 줄만 남는다", 1, rows())
+        // 사람이 판단할 일은 칩 하나가 모두 모은다.
+        assertEquals("검토 두 줄이 남는다", 2, rows())
         compose.onNodeWithText("검토 대기").assertIsDisplayed()
+        compose.onNodeWithText("막힌 작업").assertIsDisplayed()
+        // 옛 이름(`blocked`)의 칩은 없다.
+        compose.onAllNodesWithTag("chat.tasks.filter.blocked").assertCountEquals(0)
+        compose.onNodeWithTag("chat.tasks.filter.review").assertTextContains("검토 2", substring = true)
 
-        // 고른 칩을 다시 누르면 전체로 돌아가되, 완료 숨김은 그대로다.
+        // 고른 칩을 다시 누르면 전체로 돌아가되, 끝난 작업 숨김은 그대로다.
         compose.onNodeWithTag("chat.tasks.filter.review").performClick()
         compose.waitForIdle()
         assertEquals(3, rows())
     }
 
+    /**
+     * 옛 빌드가 「차단」을 고른 채로 저장한 필터가 돌아오면 전체로 선다 —
+     * 누를 칩이 없는 상태로 목록이 좁혀져 일이 없어진 것처럼 보이지 않는다.
+     */
+    @Test
+    fun aFilterSavedUnderTheOldNameFallsBackToEverything() {
+        start(filter = ChatTaskFilter(ChatTaskStatus.normaliseFilter("blocked")))
+
+        assertEquals("전체는 취소한 줄까지 여섯이다", 6, rows())
+        compose.onAllNodesWithTag("chat.tasks.empty.filtered").assertCountEquals(0)
+        compose.onAllNodesWithTag("chat.tasks.filter.blocked").assertCountEquals(0)
+    }
+
+    // 취소는 자기 칩을 갖는다 — 완료 칩에 섞여 들어가지 않고, 숨김을 걸지
+    // 않으면 원장에 그대로 보인다.
+    @Test
+    fun cancelledWorkHasItsOwnChipAndIsNotCountedAsCompleted() {
+        start()
+
+        compose.onNodeWithTag("chat.tasks.filter.cancelled").performClick()
+        compose.waitForIdle()
+        assertEquals("취소 한 줄만 남는다", 1, rows())
+        compose.onNodeWithText("그만둔 작업").assertIsDisplayed()
+
+        compose.onNodeWithTag("chat.tasks.filter.completed").performClick()
+        compose.waitForIdle()
+        assertEquals("완료 칩은 취소를 데려오지 않는다", 2, rows())
+        compose.onNodeWithText("끝난 작업 1").assertIsDisplayed()
+    }
+
     // 숨겨서 비었을 때는 일이 사라진 것이 아니라고 말하고, 한 번에 되돌린다.
     @Test
-    fun hidingCompletedWorkSaysItIsStillThereAndOffersTheWayBack() {
+    fun hidingFinishedWorkSaysItIsStillThereAndOffersTheWayBack() {
         start(
             ledger.copy(
                 tasks = ledger.tasks.filter { it.status == ChatTaskStatus.COMPLETED },
                 counts = mapOf(ChatTaskStatus.COMPLETED to 2),
             ),
         )
-        compose.onNodeWithTag("chat.tasks.hideCompleted").performClick()
+        compose.onNodeWithTag("chat.tasks.hideFinished").performClick()
         compose.waitForIdle()
 
-        compose.onNodeWithTag("chat.tasks.empty.completedHidden").assertIsDisplayed()
+        compose.onNodeWithTag("chat.tasks.empty.finishedHidden").assertIsDisplayed()
         assertEquals(0, rows())
 
         compose.onNodeWithTag("chat.tasks.empty.undo").performClick()
         compose.waitForIdle()
         assertEquals("되돌리면 그대로 있다", 2, rows())
+    }
+
+    // 취소만 남은 원장을 숨겨도 같은 말을 한다 — 「없다」가 아니라 「숨겼다」.
+    // 취소한 일을 지워진 것으로 보이게 하면 안 되는 자리다.
+    @Test
+    fun hidingAnAllCancelledLedgerStillSaysTheRowsAreThere() {
+        start(
+            ledger.copy(
+                tasks = ledger.tasks.filter { it.status == ChatTaskStatus.CANCELLED },
+                counts = mapOf(ChatTaskStatus.CANCELLED to 1),
+            ),
+        )
+        compose.onNodeWithTag("chat.tasks.hideFinished").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("chat.tasks.empty.finishedHidden").assertIsDisplayed()
+        assertEquals(0, rows())
+
+        compose.onNodeWithTag("chat.tasks.empty.undo").performClick()
+        compose.waitForIdle()
+        assertEquals("되돌리면 그대로 있다", 1, rows())
     }
 
     // 고른 상태의 줄이 없어서 비었을 때는 숨김 탓으로 돌리지 않는다. 목록이
@@ -227,11 +290,11 @@ class ChatTaskPanelInteractionTest {
         compose.waitForIdle()
 
         compose.onNodeWithTag("chat.tasks.empty.filtered").assertIsDisplayed()
-        compose.onAllNodesWithTag("chat.tasks.empty.completedHidden").assertCountEquals(0)
+        compose.onAllNodesWithTag("chat.tasks.empty.finishedHidden").assertCountEquals(0)
 
         compose.onNodeWithTag("chat.tasks.empty.undo").performClick()
         compose.waitForIdle()
-        assertEquals(5, rows())
+        assertEquals(6, rows())
     }
 
     // ── 한 작업으로 들어가기 ────────────────────────────────────────────────
@@ -274,7 +337,41 @@ class ChatTaskPanelInteractionTest {
         compose.onNodeWithText("도는 작업").performClick()
         compose.waitForIdle()
 
-        compose.onNodeWithTag("chat.tasks.detail.question").assertTextContains("원장에 적혀 있지 않아요.")
+        compose.onNodeWithTag("chat.tasks.detail.question").assertTextContains("기록에 적혀 있지 않아요.")
+    }
+
+    // 끝난 작업은 답변을 받지 않는다(세션 플랫폼 AC-N7 보완) — 완료든 취소든 선택지도
+    // 입력 칸도 저장 버튼도 없고, 다음 걸음이 채팅의 새 작업이라는 한 줄만 있다.
+    @Test
+    fun aFinishedTaskOffersNoRequestBox() {
+        start()
+        for (title in listOf("끝난 작업 1", "그만둔 작업")) {
+            compose.onNodeWithText(title).performClick()
+            compose.waitForIdle()
+
+            compose.onNodeWithTag("chat.tasks.detail.closed").assertTextContains(CHAT_TASK_CLOSED_NOTE)
+            compose.onAllNodesWithTag("chat.tasks.detail.field").assertCountEquals(0)
+            compose.onAllNodesWithTag("chat.tasks.detail.store").assertCountEquals(0)
+            compose.onAllNodesWithTag("chat.tasks.detail.noChoices").assertCountEquals(0)
+
+            compose.onNodeWithTag("chat.tasks.detail.back").performClick()
+            compose.waitForIdle()
+        }
+    }
+
+    // 검토 중이 아닌 작업은 답변을 받지 않는다(세션 플랫폼 AC-N7 보완, 2026-12-12) —
+    // 아무도 묻지 않았으므로 입력 칸도 보내기 버튼도 없고, 더할 말은 채팅으로 하라는
+    // 한 줄만 있다.
+    @Test
+    fun aTaskNotInReviewOffersNoAnswerBox() {
+        start()
+        compose.onNodeWithText("도는 작업").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("chat.tasks.detail.notInReview").assertTextContains(CHAT_TASK_NOT_IN_REVIEW_NOTE)
+        compose.onAllNodesWithTag("chat.tasks.detail.field").assertCountEquals(0)
+        compose.onAllNodesWithTag("chat.tasks.detail.store").assertCountEquals(0)
+        compose.onAllNodesWithTag("chat.tasks.detail.closed").assertCountEquals(0)
     }
 
     // ── 보낼 문장 ───────────────────────────────────────────────────────────
@@ -369,7 +466,7 @@ class ChatTaskPanelInteractionTest {
     @Test
     fun theStoredNoteSaysWaitingNotDone() {
         start(
-            taskRequest = ChatTaskRequestUiState(
+            taskReviewAnswer = ChatTaskReviewAnswerUiState(
                 taskId = "t-blocked",
                 stored = ChatTaskTurnRef(id = 11, request = "요청"),
             ),
@@ -377,47 +474,8 @@ class ChatTaskPanelInteractionTest {
         openBlocked()
 
         compose.onNodeWithTag("chat.tasks.detail.stored").assertIsDisplayed()
-        compose.onNodeWithText("요청 저장됨 · 모니터가 다음 확인 때 접수해요").assertIsDisplayed()
+        compose.onNodeWithText("답변 보냄 · 모니터가 이어서 확인해요 · 처리됐다는 뜻은 아니에요").assertIsDisplayed()
         compose.onAllNodesWithText("처리됨").assertCountEquals(0)
-    }
-
-    // 모니터가 받았다는 것도 처리됐다는 뜻이 아니다. 세 사실 중 패인이 말할 수
-    // 있는 것은 저장과 접수뿐이고, 화면이 그 선을 직접 긋는다.
-    @Test
-    fun theStoredNoteSaysHandedOverWithoutSayingDone() {
-        start(
-            taskRequest = ChatTaskRequestUiState(
-                taskId = "t-blocked",
-                stored = ChatTaskTurnRef(id = 11, request = "요청"),
-                relay = ChatTaskRequestRelay(state = ChatTaskRequestRelay.ACCEPTED, attempts = 1),
-            ),
-        )
-        openBlocked()
-
-        val note = compose.onNodeWithTag("chat.tasks.detail.stored")
-        note.assertIsDisplayed()
-        note.assertTextContains("모니터에 전달했어요", substring = true)
-        note.assertTextContains("처리됐다는 뜻은 아니에요", substring = true)
-        compose.onAllNodesWithText("처리됨").assertCountEquals(0)
-    }
-
-    // 닿지 못한 전달은 유실이 아니라 「다음 확인 때」다. 기록은 남았고 모니터의
-    // 정기 회차가 같은 턴을 읽으므로, 실패로 읽히는 말을 쓰지 않는다.
-    @Test
-    fun theStoredNoteSaysLaterRatherThanFailedForAnUndeliveredHandover() {
-        start(
-            taskRequest = ChatTaskRequestUiState(
-                taskId = "t-blocked",
-                stored = ChatTaskTurnRef(id = 11, request = "요청"),
-                relay = ChatTaskRequestRelay(state = ChatTaskRequestRelay.PENDING, attempts = 1),
-            ),
-        )
-        openBlocked()
-
-        val note = compose.onNodeWithTag("chat.tasks.detail.stored")
-        note.assertIsDisplayed()
-        note.assertTextContains("다음 확인 때", substring = true)
-        compose.onAllNodesWithText("실패", substring = true).assertCountEquals(0)
     }
 
     // 대기 중인 요청 수는 원장이 센 것을 그대로 보여 준다.
@@ -443,7 +501,7 @@ class ChatTaskPanelInteractionTest {
     // 실패는 쓴 말을 지우지 않는다 — 이유를 말하고 다시 저장하기를 내민다.
     @Test
     fun aRefusedRequestKeepsTheWordsAndOffersARetry() {
-        start(taskRequest = ChatTaskRequestUiState(taskId = "t-blocked", error = ChatTaskRequestError.UNREACHABLE))
+        start(taskReviewAnswer = ChatTaskReviewAnswerUiState(taskId = "t-blocked", error = ChatTaskReviewAnswerError.UNREACHABLE))
         openBlocked()
 
         compose.onNodeWithTag("chat.tasks.detail.field").performTextInput("다시 보낼 요청")
@@ -451,18 +509,18 @@ class ChatTaskPanelInteractionTest {
 
         compose.onNodeWithTag("chat.tasks.detail.error").assertIsDisplayed()
         compose.onNodeWithTag("chat.tasks.detail.field").assertTextContains("다시 보낼 요청", substring = true)
-        compose.onNodeWithText("다시 저장하기").assertIsDisplayed()
+        compose.onNodeWithText("다시 보내기").assertIsDisplayed()
 
         compose.onNodeWithTag("chat.tasks.detail.store").performClick()
         compose.waitForIdle()
-        assertEquals("다시 저장하기는 저장할 수 있다", 1, stores)
+        assertEquals("다시 보내기는 보낼 수 있다", 1, stores)
     }
 
     // 저장됐다는 말은 저장한 그 작업 아래에만 뜬다.
     @Test
     fun anotherTasksOutcomeIsNotShownUnderThisTask() {
         start(
-            taskRequest = ChatTaskRequestUiState(
+            taskReviewAnswer = ChatTaskReviewAnswerUiState(
                 taskId = "t-review",
                 stored = ChatTaskTurnRef(id = 12, request = "다른 작업"),
             ),
@@ -526,7 +584,7 @@ class ChatTaskPanelInteractionTest {
     // 지우지 않는다 — 그대로 다시 저장할 수 있다.
     @Test
     fun aStalePickSaysSoAndKeepsTheWords() {
-        start(taskRequest = ChatTaskRequestUiState(taskId = "t-blocked", error = ChatTaskRequestError.STALE_CHOICE))
+        start(taskReviewAnswer = ChatTaskReviewAnswerUiState(taskId = "t-blocked", error = ChatTaskReviewAnswerError.STALE_CHOICE))
         openBlocked()
 
         compose.onNodeWithTag("chat.tasks.detail.field").performTextInput("내가 쓴 요청")
@@ -534,7 +592,7 @@ class ChatTaskPanelInteractionTest {
 
         compose.onNodeWithTag("chat.tasks.detail.error").assertTextContains("선택지", substring = true)
         compose.onNodeWithTag("chat.tasks.detail.field").assertTextContains("내가 쓴 요청", substring = true)
-        compose.onNodeWithText("다시 저장하기").assertIsDisplayed()
+        compose.onNodeWithText("다시 보내기").assertIsDisplayed()
     }
 
     // ── 이력은 맨 아래, 접힌 채로 ───────────────────────────────────────────
@@ -682,7 +740,7 @@ class ChatTaskPanelInteractionTest {
         compose.onAllNodesWithTag("chat.tasks.detail.choiceTurn").assertCountEquals(0)
         compose.onAllNodesWithText("CI 가 왜 빨간지 봐 줘").assertCountEquals(0)
         compose.onNodeWithTag("chat.tasks.detail.question")
-            .assertTextContains("원장에 적혀 있지 않아요.", substring = true)
+            .assertTextContains("기록에 적혀 있지 않아요.", substring = true)
         compose.onNodeWithTag("chat.tasks.detail.noChoices").assertIsDisplayed()
     }
 

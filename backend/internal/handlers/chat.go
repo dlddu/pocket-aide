@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -8,12 +9,18 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dlddu/pocket-aide/backend/internal/auth"
 	"github.com/dlddu/pocket-aide/backend/internal/chat"
 )
 
 const maxChatMessageBytes = 16 * 1024
+
+// catchUpBudget bounds the platform calls a chat re-read makes before it
+// answers (Engine.CatchUp): a slow platform delays the poll by at most this
+// much, and the turns it could not read are read by a later poll.
+const catchUpBudget = 5 * time.Second
 
 // GetChat handles GET /api/chat: the user's one conversation, its messages,
 // and the reply still being written, if any — the apps poll this while a
@@ -35,6 +42,12 @@ const maxChatMessageBytes = 16 * 1024
 // leaves both out: it is about what arrived since the last read and says
 // nothing about the far past, so a reader must not take its silence there for
 // "the conversation starts here".
+//
+// Before the store is read, the session's own turns — a scheduled loop's
+// report, say — are brought into it (Engine.CatchUp), so a re-read shows what
+// the session did since and not only replies to sends (PRD-1 AC1, 2026-12-03
+// 개정). That step is bounded by catchUpBudget and its failure is not this
+// read's: the history is answered either way.
 func GetChat(store *chat.Store, engine *chat.Engine, presence *chat.Presence) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		u, ok := auth.FromContext(r.Context())
@@ -53,6 +66,11 @@ func GetChat(store *chat.Store, engine *chat.Engine, presence *chat.Presence) ht
 			http.Error(w, chatLimitError, http.StatusBadRequest)
 			return
 		}
+		// After the arguments are checked, so a malformed ?limit answers 400
+		// without spending the catch-up budget first.
+		catchUpCtx, cancel := context.WithTimeout(r.Context(), catchUpBudget)
+		engine.CatchUp(catchUpCtx, u.ID)
+		cancel()
 		conv, err := store.Conversation(r.Context(), u.ID)
 		if err != nil {
 			http.Error(w, "get failed", http.StatusInternalServerError)
@@ -102,7 +120,10 @@ func GetChat(store *chat.Store, engine *chat.Engine, presence *chat.Presence) ht
 // the past, fetched because somebody scrolled back to it. Keeping them apart
 // means a page of the past carries no pending/queued to overwrite what the
 // screen is showing, cannot nudge the waiting message the way a poll does, and
-// a read of it is not mistaken for presence.
+// a read of it is not mistaken for presence. It does not catch the session's
+// own turns up either (Engine.CatchUp, which GET /api/chat does): catching up
+// only ever appends messages newer than everything stored, and a page bounded
+// by `before=<id>` cannot contain one — the work would change nothing.
 //
 // The conversation is the caller's own, so no reader can name someone else's.
 func GetChatMessages(store *chat.Store) http.HandlerFunc {

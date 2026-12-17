@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // 규칙 번호(`fail` 의 첫 인자)와 각 검사의 한계는 이 디렉터리 README.md 의 표가 정본이다 — 검사를 바꾸면 표도 같이 바꾼다.
 
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -424,6 +425,25 @@ for (const dir of pageDirs) {
 }
 checkIndexes(pages);
 const prdCount = checkHubPrds();
+
+// 문서가 제품 계약을 집행하는지 보는 검사가 하나 더 붙는다: 작업 상태도가
+// 가르치는 전이. 도표는 사람이 계약을 배우는 자리이므로, 설명이 맞아도 간선이
+// 틀리면 틀린 것을 가르친다. 판정은 전용 게이트가 하고 여기서는 그것을 돌린다 —
+// 이 잡은 경로 필터가 없어 모든 PR 에서 돌므로, 문서만 고친 변경도 걸린다.
+checks++;
+{
+  // 게이트는 이 하네스와 함께 있는 것을 쓰고, 읽는 트리는 ROOT 다 — 문서와
+  // 서버·앱 소스를 같은 ref 에서 함께 읽어 도메인이 어긋나면 빨개진다.
+  // --root 로 다른 트리를 가리키면 같은 판정을 그 트리의 커밋된 파일에 적용한다.
+  const gate = spawnSync('python3', [
+    path.join(here, '..', '..', 'scripts', 'doc-contract', 'check_task_state_contract.py'),
+    ROOT,
+  ], { encoding: 'utf8' });
+  if (gate.status !== 0) {
+    const detail = (gate.stdout || '').trim().split('\n').filter((l) => l.startsWith('  - ') || l.startsWith('FAIL'));
+    fail('8', 'docs/product/test-ai-chat.md', `작업 상태 도메인이 문서·서버·앱에서 어긋난다 — ${detail.join(' / ') || gate.stderr.trim()}`);
+  }
+}
 
 console.log(`journey-mockup-harness: 여정 ${journeys.size} · 판정 대상 ${judged.length} · 예외 ${exceptions.ids.size} · 페이지 ${pageDirs.length} · PRD ${prdCount} · 검사 ${checks} · 위반 ${failures.length}`);
 for (const f of failures) console.log('  ✗ ' + f);
