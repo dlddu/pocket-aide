@@ -58,9 +58,7 @@ class ChatTaskTurnsRenderTest {
     private val task = ChatTask(
         id = "t1",
         title = "옮겨 온 작업",
-        // 옮겨 온 기록은 원장의 옛 이름으로 적혀 있고, 화면에는 사람이 판단할
-        // 상태 하나(검토)로 선다.
-        status = ChatTaskStatus.normalise("blocked"),
+        status = ChatTaskStatus.REVIEW,
     )
 
     @Test
@@ -99,7 +97,7 @@ class ChatTaskTurnsRenderTest {
         question = "어디까지 반영할까요?",
         choices = listOf(ChatTaskTurnChoice("전부", "코멘트 전부 반영해 줘")),
         requestedAt = "2026-11-19T01:00:00Z",
-        origin = ChatTaskTurn.ORIGIN_APP,
+        origin = ChatTaskTurn.ORIGIN_REVIEW_ANSWER,
     )
 
     /**
@@ -130,7 +128,7 @@ class ChatTaskTurnsRenderTest {
                         picked = it
                         draft = it.requestText
                     },
-                    request = ChatTaskRequestUiState(),
+                    request = ChatTaskReviewAnswerUiState(),
                     onStore = {},
                     turns = turns,
                     turnsOpen = turnsOpen,
@@ -168,7 +166,7 @@ class ChatTaskTurnsRenderTest {
                     draft = draft,
                     onDraftChange = { draft = it },
                     onChoicePicked = {},
-                    request = ChatTaskRequestUiState(),
+                    request = ChatTaskReviewAnswerUiState(),
                     onStore = {},
                     turns = turns,
                     turnsOpen = turnsOpen,

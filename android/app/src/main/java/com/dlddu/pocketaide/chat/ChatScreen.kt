@@ -118,21 +118,24 @@ fun ChatScreen(api: ApiClient) {
     val viewModel: ChatViewModel = viewModel(key = "chat") { ChatViewModel(api) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
-    val taskRequest by viewModel.taskRequest.collectAsStateWithLifecycle()
+    val taskReviewAnswer by viewModel.taskReviewAnswer.collectAsStateWithLifecycle()
     val taskTurns by viewModel.taskTurns.collectAsStateWithLifecycle()
     val taskMaterials by viewModel.taskMaterials.collectAsStateWithLifecycle()
+    val draft by viewModel.draft.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
-    // The draft and the panel's open/closed choice survive a fold, a rotation
-    // and a trip through the back stack, so neither is lost by the layout
-    // changing under the user.
-    var draft by rememberSaveable { mutableStateOf("") }
-    var panelOpen by rememberSaveable { mutableStateOf(true) }
-    // How the panel is being looked at, and which task is open, kept the same
-    // way for the same reason: a fold or a rotation must not silently widen a
-    // narrowed list or close a task the user was working on.
-    var filterStatus by rememberSaveable { mutableStateOf<String?>(null) }
-    var hideFinished by rememberSaveable { mutableStateOf(false) }
-    var openTaskId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Two things on this screen outlive a fold, a rotation and a trip through
+    // the back stack — and more than that, because stepping to another tab
+    // takes this whole screen out of composition. So the view model keeps both,
+    // beside the reading position it already holds for the same reason:
+    //  - the composer's draft, read above, which is one unsent sentence
+    //    (PRD-AI채팅.AC14);
+    //  - and where the task panel is standing — its open/closed choice, how its
+    //    list is narrowed, and which task's detail is open (PRD-AI채팅.AC10).
+    // Coming back stands on the same task's detail, and a fold or a rotation
+    // still must not silently widen a narrowed list or close a task the user
+    // was working on.
+    val panel by viewModel.panel.collectAsStateWithLifecycle()
+    val openTaskId = panel.openTaskId
     // Whether the open task's exchanges are open. It is not saved across a
     // fold or a rotation on purpose: reopening them is one tap, and restoring
     // them open would read a long exchange that nobody asked for again. Closed
@@ -145,7 +148,7 @@ fun ChatScreen(api: ApiClient) {
     // so a retry after an answer the app never saw cannot leave two requests,
     // and a new key is drawn only once a request has actually been stored.
     var requestDraft by rememberSaveable { mutableStateOf("") }
-    var requestKey by rememberSaveable { mutableStateOf(newTaskRequestKey()) }
+    var requestKey by rememberSaveable { mutableStateOf(newTaskReviewAnswerKey()) }
     // The turn the draft's sentence was offered on, so the stored request can
     // name it — that turn still being the task's latest is what the platform
     // checks a pick against. The provenance holds only while the draft is
@@ -181,7 +184,7 @@ fun ChatScreen(api: ApiClient) {
     // words one intent rather than two.
     val requests by viewModel.requests.collectAsStateWithLifecycle()
     val stop by viewModel.stop.collectAsStateWithLifecycle()
-    var stopPickedMessageId by rememberSaveable { mutableStateOf(0L) }
+    var stopPickedKey by rememberSaveable { mutableStateOf("") }
     var stopDraft by rememberSaveable { mutableStateOf("") }
     var stopKey by rememberSaveable { mutableStateOf(newStopIntentKey()) }
 
@@ -196,13 +199,13 @@ fun ChatScreen(api: ApiClient) {
     // the panel has an answer, so a read in flight closes nothing.
     LaunchedEffect(openTaskId, tasks.hasLoaded, openTask == null) {
         if (openTaskId != null && openTask == null && tasks.hasLoaded) {
-            openTaskId = null
+            viewModel.closeTask()
             requestDraft = ""
-            requestKey = newTaskRequestKey()
+            requestKey = newTaskReviewAnswerKey()
             requestChoiceTurnId = 0L
             requestChoiceText = ""
             turnsOpen = false
-            viewModel.dismissTaskRequest()
+            viewModel.dismissTaskReviewAnswer()
             viewModel.clearTaskTurns()
         viewModel.clearTaskMaterials()
             viewModel.clearTaskMaterials()
@@ -225,17 +228,17 @@ fun ChatScreen(api: ApiClient) {
     ChatPanes(
         state = state,
         tasks = tasks,
-        draft = draft,
-        onDraftChange = { draft = it },
-        onSend = { viewModel.send(draft) { draft = "" } },
+        draft = draft.text,
+        onDraftChange = viewModel::editDraft,
+        onSend = viewModel::send,
         onSync = viewModel::sync,
         onRefresh = viewModel::refreshPlugins,
         onDismissNotice = viewModel::dismissNotice,
         onCancelQueued = viewModel::cancelQueued,
         listState = messageList,
         memory = viewModel.scrollMemory,
-        panelOpen = panelOpen,
-        onTogglePanel = { panelOpen = !panelOpen },
+        panelOpen = panel.open,
+        onTogglePanel = viewModel::togglePanel,
         pollTasks = {
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 viewModel.pollTasksWhileVisible()
@@ -262,14 +265,14 @@ fun ChatScreen(api: ApiClient) {
         onRetryMonitorLog = viewModel::retryMonitorLog,
         requests = requests,
         stop = stop,
-        stopPickedMessageId = stopPickedMessageId,
+        stopPickedKey = stopPickedKey,
         // Naming a different request drops the words written for the one
         // before it: a sentence about one request is not an instruction about
         // another, and carrying it over would be exactly the mix-up this path
         // exists to prevent. The key goes with them.
-        onPickRequest = { messageId ->
-            if (messageId != stopPickedMessageId) {
-                stopPickedMessageId = messageId
+        onPickRequest = { picked ->
+            if (picked != stopPickedKey) {
+                stopPickedKey = picked
                 stopDraft = ""
                 stopKey = newStopIntentKey()
             }
@@ -282,59 +285,44 @@ fun ChatScreen(api: ApiClient) {
         // want to aim the same sentence at one that is actually running.
         onSendStop = {
             viewModel.stopRequest(
-                messageId = stopPickedMessageId,
+                key = stopPickedKey,
                 intentId = stopKey,
                 text = stopDraft,
                 onDelivered = {
                     stopDraft = ""
                     stopKey = newStopIntentKey()
-                    stopPickedMessageId = 0L
+                    stopPickedKey = ""
                 },
             )
         },
         onOpenRequests = {
-            stopPickedMessageId = 0L
+            stopPickedKey = ""
             stopDraft = ""
             stopKey = newStopIntentKey()
             viewModel.openRequests()
         },
         onRetryRequests = viewModel::retryRequests,
         onCloseRequests = {
-            stopPickedMessageId = 0L
+            stopPickedKey = ""
             stopDraft = ""
             viewModel.closeRequests()
         },
-        // A row's "담당 작업 보기" steps into the task the monitor is working
-        // on, which is the panel the app already has for it. A task the panel
-        // no longer carries opens nothing rather than an empty detail.
-        onOpenTaskById = { taskId ->
-            if (tasks.tasks.any { it.id == taskId }) {
-                openTaskId = taskId
-                monitorOpen = false
-                requestDraft = ""
-                requestKey = newTaskRequestKey()
-                requestChoiceTurnId = 0L
-                requestChoiceText = ""
-                turnsOpen = false
-            }
-        },
-        // The saved status is read through the fold, because what a phone has
-        // saved was written by whichever build last ran here: a status this one
-        // no longer draws a chip for would narrow the list with no chip to
-        // press to widen it again.
-        filter = ChatTaskFilter(ChatTaskStatus.normaliseFilter(filterStatus), hideFinished),
-        onFilterChange = {
-            filterStatus = it.status
-            hideFinished = it.hideFinished
-        },
+        // The chosen status is still read through the normaliser. It now comes
+        // from the view model rather than the fold, so a status this build
+        // draws no chip for can no longer arrive from an older build's saved
+        // value — but the guard is what says the list is never narrowed to a
+        // status with no chip to press to widen it again, and that is still
+        // the rule.
+        filter = ChatTaskFilter(ChatTaskStatus.normaliseFilter(panel.filter.status), panel.filter.hideFinished),
+        onFilterChange = viewModel::narrowTasks,
         openTask = openTask,
         onOpenTask = { task ->
-            openTaskId = task.id
+            viewModel.openTask(task.id)
             // A new task starts with an empty request rather than the last
             // one's words, which belonged to a different task — and with its
             // own key, so the two are never stored as one.
             requestDraft = ""
-            requestKey = newTaskRequestKey()
+            requestKey = newTaskReviewAnswerKey()
             requestChoiceTurnId = 0L
             requestChoiceText = ""
             // And with its exchanges closed, so stepping into a task reads
@@ -342,20 +330,20 @@ fun ChatScreen(api: ApiClient) {
             // Switching from another task closes them for the same reason, and
             // drops the page that was read for that other task.
             turnsOpen = false
-            viewModel.dismissTaskRequest()
+            viewModel.dismissTaskReviewAnswer()
             viewModel.clearTaskTurns()
         viewModel.clearTaskMaterials()
             viewModel.clearTaskMaterials()
         },
         onCloseTask = {
-            openTaskId = null
+            viewModel.closeTask()
             turnsOpen = false
-            viewModel.dismissTaskRequest()
+            viewModel.dismissTaskReviewAnswer()
             viewModel.clearTaskTurns()
         viewModel.clearTaskMaterials()
             viewModel.clearTaskMaterials()
         },
-        taskRequest = taskRequest,
+        taskReviewAnswer = taskReviewAnswer,
         requestDraft = requestDraft,
         onRequestDraftChange = {
             requestDraft = it
@@ -396,14 +384,14 @@ fun ChatScreen(api: ApiClient) {
         // they are, so the same words retry as the same request.
         onStoreRequest = {
             openTask?.let { task ->
-                viewModel.storeTaskRequest(
+                viewModel.storeTaskReviewAnswer(
                     task = task,
                     requestID = requestKey,
                     request = requestDraft,
                     choiceTurnId = requestChoiceTurnId,
                     onStored = {
                         requestDraft = ""
-                        requestKey = newTaskRequestKey()
+                        requestKey = newTaskReviewAnswerKey()
                         requestChoiceTurnId = 0L
                         requestChoiceText = ""
                     },
@@ -471,15 +459,14 @@ internal fun ChatPanes(
     // either and the two drafts never touch.
     requests: ChatRequestsUiState = ChatRequestsUiState(),
     stop: ChatStopUiState = ChatStopUiState(),
-    stopPickedMessageId: Long = 0,
-    onPickRequest: (Long) -> Unit = {},
+    stopPickedKey: String = "",
+    onPickRequest: (String) -> Unit = {},
     stopDraft: String = "",
     onStopDraftChange: (String) -> Unit = {},
     onSendStop: () -> Unit = {},
     onOpenRequests: () -> Unit = {},
     onRetryRequests: () -> Unit = {},
     onCloseRequests: () -> Unit = {},
-    onOpenTaskById: (String) -> Unit = {},
     filter: ChatTaskFilter,
     onFilterChange: (ChatTaskFilter) -> Unit,
     // The task whose detail the right pane is showing, or null for the list.
@@ -488,7 +475,7 @@ internal fun ChatPanes(
     openTask: ChatTask?,
     onOpenTask: (ChatTask) -> Unit,
     onCloseTask: () -> Unit,
-    taskRequest: ChatTaskRequestUiState,
+    taskReviewAnswer: ChatTaskReviewAnswerUiState,
     requestDraft: String,
     onRequestDraftChange: (String) -> Unit,
     onChoicePicked: (ChatTaskChoice) -> Unit,
@@ -569,7 +556,6 @@ internal fun ChatPanes(
                         state = monitor,
                         listState = monitorListState,
                         onOpenLog = onOpenMonitorLog,
-                        onOpenTask = onOpenTaskById,
                         onRetry = onRetryMonitor,
                     )
                 }
@@ -602,7 +588,7 @@ internal fun ChatPanes(
                             draft = requestDraft,
                             onDraftChange = onRequestDraftChange,
                             onChoicePicked = onChoicePicked,
-                            request = taskRequest,
+                            request = taskReviewAnswer,
                             turns = turns,
                             turnsOpen = turnsOpen,
                             onToggleTurns = onToggleTurns,
@@ -641,7 +627,6 @@ internal fun ChatPanes(
                         state = monitor,
                         listState = monitorListState,
                         onOpenLog = onOpenMonitorLog,
-                        onOpenTask = onOpenTaskById,
                         onRetry = onRetryMonitor,
                     )
                 }
@@ -661,7 +646,7 @@ internal fun ChatPanes(
         ChatStopSheet(
             state = requests,
             stop = stop,
-            pickedMessageId = stopPickedMessageId,
+            pickedKey = stopPickedKey,
             onPick = onPickRequest,
             draft = stopDraft,
             onDraftChange = onStopDraftChange,
@@ -682,7 +667,7 @@ private val MONITOR_SHEET_HEIGHT = 420.dp
  * ledger, so it has to be unique per request and stable across a retry — which
  * is why it is drawn when a draft starts, not when the store button is tapped.
  */
-private fun newTaskRequestKey(): String = "app-" + java.util.UUID.randomUUID().toString().replace("-", "")
+private fun newTaskReviewAnswerKey(): String = "app-" + java.util.UUID.randomUUID().toString().replace("-", "")
 
 /**
  * A fresh key for one stop intent. It is the idempotency key the backend and

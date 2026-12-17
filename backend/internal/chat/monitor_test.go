@@ -89,14 +89,15 @@ func monitorEngine(t *testing.T) (*chat.Store, *chat.Engine, *monitorPlatform) {
 	return store, engine, platform
 }
 
-// A paired monitor with one of each kind of handed-over request, plus one
-// finished turn in its recent activity.
+// A paired monitor with one running and one finished turn in its recent
+// activity. The queue an older platform pod still sends is ignored: the
+// platform no longer keeps one (2026-12-13).
 const monitorPairedView = `{
   "paired": true,
   "lane": {"observed": true, "epoch": "e7", "working": true, "finished": 12},
   "queue": {
     "durable": true,
-    "handovers": [
+    "notices": [
       {"turn_id": 41, "task_id": "t-a", "source_id": "req-1", "state": "delivered",
        "outcome": "lost_with_lane_restart", "attempts": 2, "recorded_at": "2026-12-03T00:00:00Z"},
       {"turn_id": 42, "task_id": "t-a", "source_id": "req-2", "state": "pending",
@@ -120,20 +121,8 @@ const monitorPairedView = `{
   }
 }`
 
-func monitorRequest(t *testing.T, view chat.MonitorView, requestID string) chat.MonitorRequest {
-	t.Helper()
-	for _, row := range view.Requests {
-		if row.RequestID == requestID {
-			return row
-		}
-	}
-	t.Fatalf("request %q is not in %+v", requestID, view.Requests)
-	return chat.MonitorRequest{}
-}
-
 // A conversation whose session runs one lane has no separate monitor. The app
-// is told that, rather than being handed an empty queue — which would read as a
-// monitor that has caught up, and there is no monitor at all.
+// is told that, rather than being handed a lane that reads as a resting one.
 func TestMonitor_ASingleLaneSessionIsNotACaughtUpMonitor(t *testing.T) {
 	store, engine, platform := monitorEngine(t)
 	bindSession(t, store, 1, "s-single")
@@ -146,7 +135,7 @@ func TestMonitor_ASingleLaneSessionIsNotACaughtUpMonitor(t *testing.T) {
 	if view.Paired {
 		t.Fatal("a single-lane session was reported as running a monitor")
 	}
-	if view.Lane != nil || view.Counts != nil || view.Activity != nil || view.Requests != nil {
+	if view.Lane != nil || view.Activity != nil {
 		t.Fatalf("a conversation with no monitor answered about one: %+v", view)
 	}
 	if view.SessionID != "s-single" {
@@ -168,10 +157,10 @@ func TestMonitor_NoSessionYetIsNotAnError(t *testing.T) {
 	}
 }
 
-// The three readings of one handed-over request stay three readings, and the
-// two the app must never draw as progress are flagged here once rather than
-// re-derived by every screen.
-func TestMonitor_EachHandedOverRequestKeepsItsOwnReading(t *testing.T) {
+// The lane's own answer about itself reaches the app as the platform gave it,
+// and the queue an older pod still sends does not: there is nothing owed to
+// the monitor to show any more.
+func TestMonitor_ThePairedAnswerCarriesTheLaneAndNoQueue(t *testing.T) {
 	store, engine, platform := monitorEngine(t)
 	bindSession(t, store, 1, "s-pair")
 	platform.view["s-pair"] = monitorPairedView
@@ -180,40 +169,18 @@ func TestMonitor_EachHandedOverRequestKeepsItsOwnReading(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !view.Paired {
-		t.Fatal("a paired session was reported as unpaired")
+	if !view.Paired || view.Lane == nil || !view.Lane.Observed || !view.Lane.Working ||
+		view.Lane.Run != "e7" || view.Lane.Finished != 12 {
+		t.Fatalf("the lane's own answer = %+v", view.Lane)
 	}
-	lost := monitorRequest(t, view, "req-1")
-	if !lost.Lost || lost.Unobserved {
-		t.Errorf("the prompt that went with a previous run: %+v", lost)
+	raw, err := json.Marshal(view)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if lost.Attempts != 2 {
-		t.Errorf("attempts = %d, want the second try to be visible as one", lost.Attempts)
-	}
-	waiting := monitorRequest(t, view, "req-2")
-	if waiting.Lost || waiting.Unobserved || waiting.Outcome != chat.MonitorOutcomeWaiting {
-		t.Errorf("the request nothing has taken: %+v", waiting)
-	}
-	unobserved := monitorRequest(t, view, "req-3")
-	if !unobserved.Unobserved || unobserved.Lost {
-		t.Errorf("the request the platform could not ask about: %+v", unobserved)
-	}
-	running := monitorRequest(t, view, "req-4")
-	if running.Lost || running.Unobserved {
-		t.Errorf("a request the monitor is running was flagged as lost or unknown: %+v", running)
-	}
-	if running.Turn != 9 {
-		t.Errorf("the turn it became = %d, want 9 — that is how a request lines up with the log",
-			running.Turn)
-	}
-	if view.Counts == nil {
-		t.Fatal("the answer carried no counts for the summary line")
-	}
-	if *view.Counts != (chat.MonitorCounts{Waiting: 1, Running: 1, Lost: 1, Unknown: 1, Total: 4}) {
-		t.Errorf("counts = %+v, want one of each and four in total", *view.Counts)
-	}
-	if !view.Truncated {
-		t.Error("a queue the platform showed as a window lost that fact")
+	for _, gone := range []string{`"requests"`, `"counts"`, `"truncated":true`} {
+		if strings.Contains(string(raw), gone) {
+			t.Errorf("the answer still carries %s: %s", gone, raw)
+		}
 	}
 }
 
@@ -226,7 +193,7 @@ func TestMonitor_AnUnreachableMonitorIsNotARestingOne(t *testing.T) {
 	platform.view["s-quiet"] = `{
 	  "paired": true,
 	  "lane": {"observed": false, "unobserved": "the monitor lane answered 503: nope"},
-	  "queue": {"durable": true, "handovers": [
+	  "queue": {"durable": true, "notices": [
 	    {"turn_id": 7, "task_id": "t-a", "source_id": "req-1", "state": "delivered",
 	     "outcome": "unobserved", "attempts": 1}
 	  ], "total": 1},
@@ -258,9 +225,6 @@ func TestMonitor_AnUnreachableMonitorIsNotARestingOne(t *testing.T) {
 	// none".
 	if !view.Paired {
 		t.Error("a paired session whose monitor would not answer was reported as unpaired")
-	}
-	if view.Counts == nil || view.Counts.Unknown != 1 || view.Counts.Waiting != 0 {
-		t.Errorf("counts = %+v, want the row counted as unknown and not as waiting", view.Counts)
 	}
 }
 

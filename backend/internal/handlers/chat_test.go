@@ -31,7 +31,10 @@ type chatPlatform struct {
 	// workStatus forces the read-only work task route's status; work is the
 	// page it answers otherwise.
 	workStatus int
-	work       string
+	// workError is the body of that forced status, when a test needs the
+	// platform's own sentence rather than a placeholder.
+	workError string
+	work      string
 	// workQueries is every query string the work routes were asked with, so a
 	// test can show what the app's page request became on the way out.
 	workQueries []string
@@ -48,6 +51,10 @@ type chatPlatform struct {
 	// steeredTickets is every receipt a steer named, so a test can show the one
 	// the route sent and that a refusal sent nothing.
 	steeredTickets []string
+	// monitor is the work monitor view this session answers with, in the
+	// platform's own wire shape. Empty means the route is not there, which the
+	// engine reads as "cannot be asked" rather than "no monitor".
+	monitor string
 }
 
 // seq of a receipt this fake issued, or 0 when it issued no such receipt.
@@ -153,11 +160,21 @@ func (p *chatPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.steeredTickets = append(p.steeredTickets, ticket)
 		answer["status"] = "applied"
 		_ = json.NewEncoder(w).Encode(answer)
+	case strings.HasSuffix(path, "/work/monitor"):
+		if p.monitor == "" {
+			w.WriteHeader(http.StatusNotImplemented)
+			return
+		}
+		_, _ = w.Write([]byte(p.monitor))
 	case strings.Contains(path, "/work/tasks"):
 		p.workQueries = append(p.workQueries, r.URL.RawQuery)
 		if p.workStatus != 0 {
 			w.WriteHeader(p.workStatus)
-			_, _ = w.Write([]byte(`{"code":"x","error":"no"}`))
+			refusal := `{"code":"x","error":"no"}`
+			if p.workError != "" {
+				refusal = p.workError
+			}
+			_, _ = w.Write([]byte(refusal))
 			return
 		}
 		_, _ = w.Write([]byte(p.work))
@@ -195,6 +212,7 @@ func newChatRouter(t *testing.T) (http.Handler, *chatPlatform, *chat.Engine) {
 	r.Get("/api/chat", handlers.GetChat(store, engine, chat.NewPresence()))
 	r.Get("/api/chat/tasks", handlers.GetChatTasks(engine))
 	r.Get("/api/chat/tasks/{taskID}/turns", handlers.GetChatTaskTurns(engine))
+	r.Post("/api/chat/tasks/{taskID}/review-answers", handlers.PostChatTaskReviewAnswer(engine))
 	r.Post("/api/chat/messages", handlers.SendChatMessage(engine))
 	r.Delete("/api/chat/queue", handlers.CancelQueuedChatMessage(engine))
 	r.Post("/api/chat/refresh-plugins", handlers.RefreshChatPlugins(engine))

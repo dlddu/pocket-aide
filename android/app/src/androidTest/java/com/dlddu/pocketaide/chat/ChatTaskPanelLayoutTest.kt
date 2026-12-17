@@ -38,9 +38,8 @@ class ChatTaskPanelLayoutTest {
     private val tasks = mutableStateOf(
         ChatTasksUiState(
             sessionId = "cx1",
-            // 원장의 옛 이름(`blocked`)으로 적힌 기록. 사람이 판단할 상태는
-            // 하나뿐이므로 배지도 칩도 검토 하나로 선다.
-            tasks = listOf(ChatTask(id = "t1", title = "막힌 작업", status = ChatTaskStatus.normalise("blocked"))),
+            // 사람이 판단할 상태는 하나뿐이므로 배지도 칩도 검토 하나로 선다.
+            tasks = listOf(ChatTask(id = "t1", title = "막힌 작업", status = ChatTaskStatus.REVIEW)),
             counts = mapOf(ChatTaskStatus.REVIEW to 1),
             hasLoaded = true,
         ),
@@ -73,7 +72,7 @@ class ChatTaskPanelLayoutTest {
                     openTask = null,
                     onOpenTask = {},
                     onCloseTask = {},
-                    taskRequest = ChatTaskRequestUiState(),
+                    taskReviewAnswer = ChatTaskReviewAnswerUiState(),
                     requestDraft = "",
                     onRequestDraftChange = {},
                     onChoicePicked = {},
@@ -155,7 +154,7 @@ class ChatTaskPanelLayoutTest {
         compose.onNodeWithTag("chat.tasks.item.status.review", useUnmergedTree = true).assertIsDisplayed()
         // 상태별 개수는 그 상태로 좁히는 칩이 들고 있다.
         compose.onNodeWithTag("chat.tasks.filter.review").assertIsDisplayed()
-        // 같은 판단에 칩·배지가 둘이면 같은 일이 두 자리에서 세어진다.
+        // 옛 이름(`blocked`)의 칩·배지는 없다.
         compose.onAllNodesWithTagCount("chat.tasks.item.status.blocked", 0)
         compose.onAllNodesWithTagCount("chat.tasks.filter.blocked", 0)
     }
