@@ -46,8 +46,8 @@ last_updated: 2026-12-10
 | A | 기준 4 | 5 |
 | A | 구현 대기 | 5 |
 | A | 목업 대기 | 22 |
-| B | 일치 | 279 |
-| B | 외부 | 131 |
+| B | 일치 | 284 |
+| B | 외부 | 126 |
 | B | 예시 데이터 | 202 |
 | B | 목업 전용 | 172 |
 | B | 미구현 영역 | 12 |
@@ -590,11 +590,11 @@ last_updated: 2026-12-10
 | `screen-chat-text` | `메시지를 입력하거나…` | 미구현 영역 | 「…거나」 는 음성 입력을 함께 가리킨다 — 음성 모드(AC2)가 아직 없다(`_deviations.md` S11) |
 | `screen-chat-text` | `음성 모드로 전환` | 미구현 영역 | 음성 모드(AC2)가 아직 없다 — 그 자리는 보내기 버튼(`_deviations.md` S11) |
 | `screen-chat-text` | `음성 버튼을 눌러 핸즈프리 대화 모드로 전환` | 미구현 영역 | 음성 모드(AC2)가 아직 없다(`_deviations.md` S11) |
-| `screen-chat-text` | `다짐` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 대응 파일이 아닌 Kotlin 파일 `RootTab.kt` 의 리터럴(탭 라벨) |
-| `screen-chat-text` | `채팅` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 대응 파일이 아닌 Kotlin 파일 `RootTab.kt` 의 리터럴(탭 라벨) |
-| `screen-chat-text` | `승인` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 대응 파일이 아닌 Kotlin 파일 `RootTab.kt` 의 리터럴(탭 라벨) |
-| `screen-chat-text` | `세션` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 대응 파일이 아닌 Kotlin 파일 `RootTab.kt` 의 리터럴(탭 라벨) |
-| `screen-chat-text` | `더 보기` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 대응 파일이 아닌 Kotlin 파일 `RootTab.kt` 의 리터럴(탭 라벨) |
+| `screen-chat-text` | `다짐` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
+| `screen-chat-text` | `채팅` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
+| `screen-chat-text` | `승인` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
+| `screen-chat-text` | `세션` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
+| `screen-chat-text` | `더 보기` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-chat-text` | `PRD-1 · AC1 텍스트 송수신, AC2 음성 모드 진입(우측 하단 버튼), AC4 세션 헤더 — 일자/메시지 수 표시` | 목업 전용 | 갤러리 크롬·프레임 캡션·상태바 |
 | `screen-chat-text` | `오류 — 로그인 슬롯 소진` | 목업 전용 | 갤러리 크롬·프레임 캡션·상태바 |
 | `screen-chat-text` | `로그인 슬롯이 모두 사용 중이에요. 다른 세션이 끝난 뒤 다시 시도해 주세요.` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/chat/Chat.kt` | 대응 파일이 아닌 Kotlin 파일 `Chat.kt` 의 리터럴(오류 분류 문구) |
