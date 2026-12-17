@@ -306,21 +306,28 @@ class ChatTaskPanelInteractionTest {
 
     // ── 한 작업으로 들어가기 ────────────────────────────────────────────────
 
-    // 고른 작업의 상세가 같은 오른쪽 칸에 열리고, 대화는 자기 절반을 지킨다.
+    // 작업을 고르면 레일이 한 칸 더 밀린다: 목록이 왼쪽으로 옮겨 가 그 자리에
+    // 남고, 상세가 오른쪽 절반으로 들어오고, 대화는 창 밖으로 빠진다.
     @Test
-    fun tappingATaskOpensItsDetailInTheSameHalf() {
+    fun tappingATaskSlidesTheRailToTheDetailBesideTheList() {
         start()
         openBlocked()
 
         compose.onNodeWithTag("chat.tasks.detail").assertIsDisplayed()
-        compose.onAllNodesWithTag("chat.tasks.list").assertCountEquals(0)
+        // 목록은 어디로 가지 않는다 — 다음 작업은 여기서 바로 고른다.
+        compose.onNodeWithTag("chat.tasks.panel").assertIsDisplayed()
+        // 대화는 두 칸 떨어져 있어 같은 화면에 서지 않는다.
+        compose.onAllNodesWithTag("chat.messages.pane").assertCountEquals(0)
         // 어느 작업인지가 화면에 있다 — 보내는 메시지가 그 id 로 부른다.
         compose.onNodeWithTag("chat.tasks.detail.id").assertTextContains("t-blocked", substring = true)
         compose.onNodeWithTag("chat.tasks.detail.question").assertTextContains("CI 가 막혔다", substring = true)
 
         val window = widthOf("chat.screen")
-        assertRatio("대화", widthOf("chat.messages.pane") / window, 0.5f)
+        assertRatio("작업 목록", widthOf("chat.tasks.panel") / window, 0.5f)
         assertRatio("상세", widthOf("chat.tasks.detail") / window, 0.5f)
+        // 상세는 오른쪽 절반에서 시작한다.
+        val detail = compose.onNodeWithTag("chat.tasks.detail").getUnclippedBoundsInRoot()
+        assertRatio("상세의 왼쪽 가장자리", detail.left.value / window, 0.5f)
     }
 
     // 뒤로는 작업 목록으로 돌아간다 — 들어온 그 걸음만 되돌린다.

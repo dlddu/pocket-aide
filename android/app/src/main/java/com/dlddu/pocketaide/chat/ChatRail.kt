@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -184,12 +185,16 @@ internal fun ChatRailPanes(
 /**
  * 한 칸. 칸 사이 구분선은 칸의 **폭 안쪽**에 둔다 — 밖에 두면 칸 폭의 합이
  * 창보다 1dp 씩 커져 직전 칸이 가장자리에 새어 보인다.
+ *
+ * 폭은 `requiredWidth` 로 못박는다. `Row` 는 무게 없는 칸을 **남은 자리**만큼의
+ * 최대 폭으로 재므로, 그냥 `width` 를 쓰면 앞 칸들이 창을 다 쓴 뒤의 칸은 0dp 로
+ * 눌려 사라진다 — 레일은 창보다 넓은 것이 당연하니 들어온 제약을 무시해야 한다.
  */
 @Composable
 private fun RailPane(width: Dp, onScreen: Boolean, content: @Composable () -> Unit) {
     Row(
         Modifier
-            .width(width)
+            .requiredWidth(width)
             .fillMaxHeight()
             .then(if (onScreen) Modifier else Modifier.clearAndSetSemantics { }),
     ) {

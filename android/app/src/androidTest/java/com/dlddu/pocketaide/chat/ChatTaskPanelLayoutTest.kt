@@ -51,6 +51,9 @@ class ChatTaskPanelLayoutTest {
         panelOpen: Boolean = true,
         // 레일 위의 자리. 목록이 그려진 모습을 보는 테스트가 많아 거기서 시작한다.
         stage: ChatRailStage = ChatRailStage.List,
+        // 상세 칸에 그릴 작업. 없으면 그 칸은 빈 칸이므로, 상세의 자리를 재는
+        // 테스트만 채워 준다.
+        openTask: ChatTask? = null,
     ) {
         compose.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(width, 800.dp))) {
@@ -76,7 +79,7 @@ class ChatTaskPanelLayoutTest {
                     // 목록이 그려진 기본 상태의 레이아웃만 본다.
                     filter = ChatTaskFilter(),
                     onFilterChange = {},
-                    openTask = null,
+                    openTask = openTask,
                     onOpenTask = {},
                     onCloseTask = {},
                     taskReviewAnswer = ChatTaskReviewAnswerUiState(),
@@ -147,6 +150,36 @@ class ChatTaskPanelLayoutTest {
     fun theDetailStageLeavesTheConversationBehind() {
         start(800.dp, stage = ChatRailStage.Detail)
         compose.onAllNodesWithTagCount("chat.messages.pane", 0)
+    }
+
+    // 그 상세가 실제로 오른쪽 절반을 차지하는지 — 레일은 창보다 넓으므로, 칸의
+    // 폭을 들어온 제약에 맡기면 앞 칸들이 창을 다 쓴 뒤의 칸이 0dp 로 눌려
+    // 「있지만 보이지 않는」 칸이 된다. 폭과 왼쪽 가장자리를 함께 본다.
+    @Test
+    fun theDetailStageSplitsTheListAndTheDetailOneToOne() {
+        start(800.dp, stage = ChatRailStage.Detail, openTask = tasks.value.tasks.first())
+        compose.onNodeWithTag("chat.tasks.panel").assertIsDisplayed()
+        compose.onNodeWithTag("chat.tasks.detail").assertIsDisplayed()
+
+        val window = windowWidth()
+        val list = compose.onNodeWithTag("chat.tasks.panel").getUnclippedBoundsInRoot()
+        val detail = compose.onNodeWithTag("chat.tasks.detail").getUnclippedBoundsInRoot()
+        assertTrue("목록이 상세 왼쪽에 있어야 한다 (${list.left} < ${detail.left})", list.left < detail.left)
+        assertRatio("작업 목록", (list.right - list.left).value / window, 0.5f)
+        assertRatio("작업 상세", (detail.right - detail.left).value / window, 0.5f)
+        // 목록이 창의 왼쪽 가장자리에 선다 — 빠져나간 대화가 가장자리에 새지 않는다.
+        assertRatio("목록의 왼쪽 가장자리", list.left.value / window, 0f)
+        assertRatio("상세의 왼쪽 가장자리", detail.left.value / window, 0.5f)
+    }
+
+    // 좁은 창에서 목록 칸으로 나아가면 목록이 창을 꽉 채운다 — 반으로 갈리지도,
+    // 대화 옆에 끼지도 않는다.
+    @Test
+    fun aNarrowWindowGivesTheListTheWholeWindow() {
+        start(599.dp, stage = ChatRailStage.List)
+        compose.onNodeWithTag("chat.tasks.panel").assertIsDisplayed()
+        compose.onAllNodesWithTagCount("chat.messages.pane", 0)
+        assertRatio("좁은 창의 목록", compose.widthOf("chat.tasks.panel") / windowWidth(), 1f)
     }
 
     // 좁은 창에도 이제 작업 목록으로 가는 길이 있다 — W6 이 메운 빈칸이다.
