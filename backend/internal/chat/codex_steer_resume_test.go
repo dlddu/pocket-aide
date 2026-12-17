@@ -190,7 +190,7 @@ func TestEngine_AResumedFollowKeepsTheOrderAndStoresEachPartOnce(t *testing.T) {
 	ia := strings.Index(got, "assistant:"+answerA)
 	ir := strings.Index(got, "user:"+request)
 	ib := strings.Index(got, answerB)
-	if !(ia < ir && ir < ib) {
+	if ia >= ir || ir >= ib {
 		t.Fatalf("order across the boundary is A=%d request=%d B=%d, want A < request < B: %q", ia, ir, ib, got)
 	}
 	// Exactly one mid-turn offer was ever made, and the resume made none.
