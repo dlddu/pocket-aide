@@ -6,7 +6,7 @@ struct AffirmationsScreen {
     static let screenTitle = "자주 읽어줘야 할 것"
     static let priorities = ["high", "normal", "low"]
 
-    /// 다짐 은 2026-11-13 탭 개정(tokens.md §7)부터 「더 보기」 안 탭이다 — 하단에 직접 서 있으면 그걸 누르고,
+    /// 다짐 은 2026-12-17 탭 개정(tokens.md §7)부터 「더 보기」 안 탭이다 — 하단에 직접 서 있으면 그걸 누르고,
     /// 없으면 「더 보기」 목록을 거친다.
     @discardableResult
     static func open(in app: XCUIApplication) -> AffirmationsScreen {

@@ -34,7 +34,7 @@ enum class RootTab(val title: String, val icon: ImageVector, val area: Area) {
     val isInMore: Boolean get() = this in MORE_TABS
 
     companion object {
-        /** tokens.md §7 「하단 노출 개정 (알림 기록 넷째 칸, 2026-11-13)」 — 알림 기록이 넷째 칸, 다짐은 「더 보기」로. */
+        /** tokens.md §7 「하단 노출 개정 (알림 기록 넷째 칸, 2026-12-17)」 — 알림 기록이 넷째 칸, 다짐은 「더 보기」로. */
         val BOTTOM_TABS = listOf(Chat, Approval, Sessions, Notifications, More)
         val MORE_TABS = listOf(Affirmations, PrMonitor, Scratchpad, Personal, Work, Routines, CommitStatus)
 

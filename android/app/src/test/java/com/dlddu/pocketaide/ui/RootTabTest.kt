@@ -6,7 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** tokens.md §7 「하단 노출 개정 (알림 기록 넷째 칸, 2026-11-13)」 의 탭 구성을 못으로 박는다. */
+/** tokens.md §7 「하단 노출 개정 (알림 기록 넷째 칸, 2026-12-17)」 의 탭 구성을 못으로 박는다. */
 class RootTabTest {
     @Test
     fun bottomBarShowsChatApprovalSessionsNotificationsAndMore() {

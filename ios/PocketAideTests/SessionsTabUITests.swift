@@ -10,7 +10,7 @@ final class SessionsTabUITests: XCTestCase {
     func testSessionsTabSitsInBottomBar() throws {
         let app = TodoUI.launch()
         let screen = SessionsScreen.open(in: app)
-        // 하단 노출은 채팅 · 승인 · 세션 · 알림 기록 · 더 보기 (tokens.md §7, 2026-11-13 개정).
+        // 하단 노출은 채팅 · 승인 · 세션 · 알림 기록 · 더 보기 (tokens.md §7, 2026-12-17 개정).
         let tabBar = app.tabBars.firstMatch
         for label in ["채팅", "승인", "세션", "알림 기록", "더 보기"] {
             XCTAssertTrue(tabBar.buttons[label].exists, "\(label) should sit in the bottom tab bar")
