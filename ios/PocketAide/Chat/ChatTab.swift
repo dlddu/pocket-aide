@@ -11,11 +11,13 @@ import UniformTypeIdentifiers
 struct ChatTab: View {
     @EnvironmentObject private var auth: AppAuthCoordinator
     @Environment(\.scenePhase) private var scenePhase
-    @StateObject private var viewModel = ChatViewModel(api: nil)
-    @State private var draft = ""
+    // Held by the root rather than by this view, because the unsent draft it
+    // carries has to outlive leaving the tab (PRD-AI채팅.AC14).
+    @ObservedObject var viewModel: ChatViewModel
     // The three pick paths' presentation, and the photo-library selection the
-    // picker writes back. Held here rather than in the view model because they
-    // are the sheet's state, not the message's.
+    // picker writes back. These stay here, unlike the draft: they are the
+    // sheet's state, and a half-open picker is not something to carry across
+    // tabs. The photos themselves are on the view model, so they do outlive it.
     @State private var showCamera = false
     @State private var showPhotos = false
     @State private var showFiles = false
@@ -479,7 +481,7 @@ struct ChatTab: View {
 
     private var composer: some View {
         // Words, photos, or both — a photo on its own is a message too.
-        let canSend = viewModel.canSend && viewModel.hasSomethingToSend(draft)
+        let canSend = viewModel.canSend && viewModel.hasSomethingToSend(viewModel.draft.text)
         return VStack(spacing: DesignTokens.Spacing.xs) {
             // What is attached, before it is sent: each chip says the name, the
             // format and the size, and removes that one photo on tap.
@@ -508,7 +510,7 @@ struct ChatTab: View {
             }
             HStack(alignment: .bottom, spacing: DesignTokens.Spacing.sm) {
                 attachMenu
-                TextField("메시지를 입력하세요", text: $draft, axis: .vertical)
+                TextField("메시지를 입력하세요", text: $viewModel.draft.text, axis: .vertical)
                     .textInputAutocapitalization(.sentences)
                     .font(DesignTokens.Typography.font(size: DesignTokens.Typography.bodyLg))
                     .lineLimit(1...6)
@@ -524,10 +526,7 @@ struct ChatTab: View {
                     )
                     .accessibilityIdentifier("chat.composer.field")
                 Button {
-                    let text = draft
-                    Task {
-                        if await viewModel.send(text) { draft = "" }
-                    }
+                    Task { await viewModel.sendDraft() }
                 } label: {
                     Group {
                         if viewModel.isSending {
