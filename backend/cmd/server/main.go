@@ -25,6 +25,7 @@ import (
 	"github.com/dlddu/pocket-aide/backend/internal/commitstatus"
 	"github.com/dlddu/pocket-aide/backend/internal/commitstatuspush"
 	"github.com/dlddu/pocket-aide/backend/internal/db"
+	"github.com/dlddu/pocket-aide/backend/internal/debugsession"
 	"github.com/dlddu/pocket-aide/backend/internal/devicetokens"
 	"github.com/dlddu/pocket-aide/backend/internal/excludedrepos"
 	"github.com/dlddu/pocket-aide/backend/internal/externalnotify"
@@ -113,6 +114,11 @@ func main() {
 	// notes about one gesture, read by their owner while a fault is being
 	// chased, and worth nothing after a restart.
 	chatDiagnostics := chat.NewDiagnostics()
+	// The debugging sessions an agent opens on this app. Process memory for the
+	// same reason again, and with a shorter life still: a session is one
+	// investigation's worth of notes, and the ttl is what stops a forgotten one
+	// from keeping the app collecting.
+	debugSessions := debugsession.New()
 
 	var apnsClient *apns.Client
 	if cfg.PRMonitorEnabled && !cfg.APNSDisabled {
@@ -233,6 +239,11 @@ func main() {
 		p.Post("/api/chat/refresh-plugins", handlers.RefreshChatPlugins(chatEngine))
 		p.Post("/api/chat/diagnostics", handlers.PostChatDiagnostics(chatDiagnostics))
 		p.Delete("/api/chat/diagnostics", handlers.DeleteChatDiagnostics(chatDiagnostics))
+		// The app's half of a debug session: the poll that tells it whether to
+		// be in debugging mode, and the two writes it makes once it is.
+		p.Get("/api/debug-sessions/active", handlers.GetActiveDebugSession(debugSessions))
+		p.Post("/api/debug-sessions/{id}/activate", handlers.ActivateDebugSession(debugSessions))
+		p.Post("/api/debug-sessions/{id}/observations", handlers.PostDebugSessionObservations(debugSessions))
 		p.Get("/api/sessions/config", handlers.SessionConfig(sessionsPlatform))
 		p.Get("/api/sessions", handlers.ListSessions(sessionsPlatform))
 		p.Post("/api/sessions", handlers.CreateSession(sessionsPlatform))
@@ -274,6 +285,10 @@ func main() {
 		x.Post("/api/external/commit-status-requests", handlers.CreateExternalCommitStatusRequest(commitStatusStore, commitStatusPusher, operatorPlatform))
 		x.Get("/api/external/chat-presence", handlers.GetExternalChatPresence(chatPresence))
 		x.Get("/api/external/chat-diagnostics", handlers.GetExternalChatDiagnostics(chatDiagnostics))
+		// The agent's half: open a debugging session on the owner's app, and
+		// read back what the app wrote into it.
+		x.Post("/api/external/debug-sessions", handlers.CreateExternalDebugSession(debugSessions))
+		x.Get("/api/external/debug-sessions/{id}", handlers.GetExternalDebugSession(debugSessions))
 	})
 
 	srv := &http.Server{
