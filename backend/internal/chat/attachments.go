@@ -369,7 +369,10 @@ func safeFilename(name string, kind AttachmentKind) string {
 	}
 	want := attachmentExt(kind)
 	ext := strings.ToLower(filepath.Ext(cleaned))
-	if ext != want && !(kind == AttachmentJPEG && ext == ".jpeg") {
+	// `.jpeg` is the one spelling that is already right for its bytes, so it is
+	// left alone rather than rewritten to `.jpg`.
+	alreadyRight := ext == want || (kind == AttachmentJPEG && ext == ".jpeg")
+	if !alreadyRight {
 		cleaned = strings.TrimSuffix(cleaned, filepath.Ext(cleaned)) + want
 	}
 	return cleaned
