@@ -999,6 +999,9 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
             ++readSeq
             etag = null
             applyView(view, merging = false)
+            // And the next read is a first read: an emptied conversation has no
+            // message to ask for what came after.
+            cursor = null
             _state.update { it.copy(notice = RESET_NOTICE) }
             // The panel's tasks belonged to the session that just went, so they
             // are dropped here rather than left on screen until the next task

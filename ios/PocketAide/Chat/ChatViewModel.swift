@@ -200,6 +200,9 @@ final class ChatViewModel: ObservableObject {
             readSeq += 1
             etag = nil
             applyView(view, merging: false)
+            // And the next read is a first read: an emptied conversation has no
+            // message to ask for what came after.
+            cursor = nil
             notice = Self.resetNotice
         } catch {
             self.error = ChatError(error)
