@@ -26,12 +26,14 @@ import (
 // whose turns are framed by `\x1esession-platform input|output|end seq=N` lines.
 
 const (
-	// workloadCodex is session-platform's chat Codex type. It was "codex"
-	// until the platform split Codex into codex-chat and codex-task
-	// (session-platform AC-J1, 2026-11-07); a session made before the rename
-	// can still be listed under the old name, so adoption accepts both.
-	workloadCodex       = "codex-chat"
-	legacyWorkloadCodex = "codex"
+	// workloadCodex is the name a create request gives session-platform's chat
+	// Codex type. The platform takes it but has listed the session as
+	// codex-manager since its 2026-11-17 rename (session-platform AC-J1), and
+	// called the type "codex" before 2026-11-07. Adoption reads the list, so
+	// it accepts all three.
+	workloadCodex        = "codex-chat"
+	workloadCodexManager = "codex-manager"
+	legacyWorkloadCodex  = "codex"
 	// chatPlugin is the marketplace bundle whose skills the chat session runs
 	// with. The platform installs only what the create request names — it has
 	// no default for codex-chat since session-platform AC-A5 (2026-11-14).
@@ -75,6 +77,11 @@ const (
 	// followBackoffMax caps the wait between reads while the platform is
 	// failing, so a recovered platform is noticed within this long.
 	followBackoffMax = 30 * time.Second
+	// defaultCatchUpEvery spaces out the transcript reads a re-read of the
+	// chat makes (CatchUp). The idle poll is 15 s, so this lets every idle
+	// poll look; what it holds back is a burst of sync taps, each of which
+	// would otherwise be a platform read.
+	defaultCatchUpEvery = 10 * time.Second
 )
 
 var (
@@ -142,7 +149,19 @@ type Engine struct {
 	// failed, so a platform that keeps refusing is not hammered once per
 	// poll. In memory only: a restart just means one earlier retry.
 	retryAfter map[int64]time.Time
-	running    sync.WaitGroup
+	// caughtUp is when CatchUp last read each user's transcript, and
+	// catchUpEvery how long it waits before reading it again. In memory only:
+	// a restart just means the next poll reads.
+	caughtUp     map[int64]time.Time
+	catchUpEvery time.Duration
+	// stops is what each stop intent id already did, so a retry of the same
+	// words answers from the first attempt instead of taking a second hop
+	// (stop.go). stopOrder keeps the table bounded oldest-first. In memory
+	// only: the durable guard is the platform's own replay of an identical
+	// intent for the same receipt.
+	stops     map[stopKey]stopRecord
+	stopOrder []stopKey
+	running   sync.WaitGroup
 }
 
 func NewEngine(store *Store, platform Platform, logger *slog.Logger) *Engine {
@@ -153,7 +172,15 @@ func NewEngine(store *Store, platform Platform, logger *slog.Logger) *Engine {
 		store: store, platform: platform, logger: logger,
 		poll: defaultPoll, now: time.Now, followOutage: defaultFollowOutage,
 		turns: map[int64]*Pending{}, retryAfter: map[int64]time.Time{},
+		caughtUp: map[int64]time.Time{}, catchUpEvery: defaultCatchUpEvery,
 	}
+}
+
+// WithCatchUpEvery sets how long CatchUp waits between transcript reads, for
+// tests.
+func (e *Engine) WithCatchUpEvery(d time.Duration) *Engine {
+	e.catchUpEvery = d
+	return e
 }
 
 // WithPoll shortens the transcript poll for tests.
@@ -291,8 +318,13 @@ func (e *Engine) Send(ctx context.Context, userID int64, content string) (Messag
 		return Message{}, platformError("write", status, body)
 	}
 	// Stored only once the platform took it, so a failed send leaves no
-	// message without a reply; and stored even if the client went away.
-	msg, err := e.store.AppendMessage(context.WithoutCancel(ctx), userID, conv.ID, RoleUser, content)
+	// message without a reply; and stored even if the client went away. The
+	// receipt is stored with it, because the row is what a later intent names
+	// and a receipt kept only in memory would be gone after a restart while
+	// the turn it names is still running.
+	receipt := decodeWriteReceipt(body)
+	msg, err := e.store.AppendRequest(
+		context.WithoutCancel(ctx), userID, conv.ID, content, receipt.Ticket, receipt.Seq)
 	if err != nil {
 		e.logger.Error("chat: save sent message", "user", userID, "err", err)
 	}
@@ -358,27 +390,90 @@ func (e *Engine) finishTurn(ctx context.Context, userID, convID int64, sessionID
 // first, a platform that does not take mid-turn messages — leaves the
 // message for the caller to queue instead, so it is never lost.
 func (e *Engine) steer(ctx context.Context, sessionID, content string) (bool, error) {
-	body, _ := json.Marshal(map[string]string{"text": content})
-	status, raw, err := e.platform.Do(ctx, http.MethodPost, "/sessions/"+url.PathEscape(sessionID)+"/steer", body)
+	answer, status, err := e.steerPlatform(ctx, sessionID, content, "", 0, "")
 	if err != nil {
 		return false, err
 	}
 	switch status {
 	case http.StatusOK:
-		var out struct {
-			Status string `json:"status"`
-		}
-		if json.Unmarshal(raw, &out) == nil && out.Status == steerApplied {
-			return true, nil
-		}
-		return false, nil
+		return answer.Status == steerApplied, nil
 	case http.StatusConflict, http.StatusUnprocessableEntity, http.StatusNotFound, http.StatusMethodNotAllowed:
 		// 409 the turn would not take it; 422/404/405 the platform has no
 		// mid-turn path for this session at all. Both mean: queue it.
 		return false, nil
 	default:
-		return false, platformError("steer", status, raw)
+		return false, platformError("steer", status, answer.raw)
 	}
+}
+
+// steerAnswer is the platform's answer to one mid-turn message (AC-J9), and it
+// says two different things: Status is what became of the **delivery**, Target
+// is where the **request** it named stands. A turn that was given an intent to
+// stop has not thereby stopped, so nothing but the target's own state and end
+// status reports an ending.
+type steerAnswer struct {
+	Status   string       `json:"status"`
+	Reason   string       `json:"reason"`
+	Ticket   string       `json:"ticket"`
+	Replayed bool         `json:"replayed"`
+	Target   *steerTarget `json:"target"`
+
+	// raw is the body as it arrived, for the error paths that relay it.
+	raw []byte
+}
+
+// steerTarget is the receipt the platform resolved, in its own words. Keep the
+// state vocabulary in step with dlddu/session-platform
+// `data-plane/cmd/agent/turn_ticket.go`.
+type steerTarget struct {
+	Ticket    string `json:"ticket"`
+	Epoch     string `json:"epoch"`
+	Seq       int    `json:"seq"`
+	State     string `json:"state"`
+	EndStatus string `json:"endStatus"`
+}
+
+// steerPlatform is the one hop. ticket empty is AC-J9's original shape — the
+// message goes to whichever turn is running — and is byte-for-byte the body
+// this server has always sent, so the existing caller is unchanged. A ticket
+// makes the platform resolve that receipt before writing anything and refuse,
+// with the receipt's own state, rather than reaching another request's turn.
+func (e *Engine) steerPlatform(
+	ctx context.Context, sessionID, content, ticket string, seq int, lane string,
+) (steerAnswer, int, error) {
+	payload := map[string]any{"text": content}
+	if ticket != "" {
+		payload["ticket"] = ticket
+		// The lane the receipt belongs to (platform AC-J9 2026-12-07). Only the
+		// monitor's is named: the parent is the platform's default, so a parent
+		// intent keeps the body it has always sent and a platform that predates
+		// lanes still takes it.
+		if lane == RequestLaneMonitor {
+			payload["lane"] = lane
+		}
+		// Only when the write told us one. A turn number this server never
+		// kept must not be invented: the platform holds a caller to a number
+		// it supplies, and a wrong one is a refusal rather than a guess.
+		if seq > 0 {
+			payload["seq"] = seq
+		}
+	}
+	body, _ := json.Marshal(payload)
+	status, raw, err := e.platform.Do(ctx, http.MethodPost, "/sessions/"+url.PathEscape(sessionID)+"/steer", body)
+	if err != nil {
+		return steerAnswer{}, status, err
+	}
+	answer := steerAnswer{raw: raw}
+	if status == http.StatusOK || status == http.StatusConflict {
+		// Both carry a body; a pod too old to answer in JSON gives a line,
+		// which leaves Status empty and is read as a rejection.
+		var decoded steerAnswer
+		if json.Unmarshal(raw, &decoded) == nil {
+			decoded.raw = raw
+			answer = decoded
+		}
+	}
+	return answer, status, nil
 }
 
 // Queue is what a send does while a reply is in progress. It tries three
@@ -574,10 +669,93 @@ func (e *Engine) drainQueued(ctx context.Context, userID, convID int64) {
 		return
 	}
 	e.forgetRetry(userID)
-	if _, saveErr := e.store.AppendMessage(ctx, userID, convID, RoleUser, queued.Content); saveErr != nil {
+	// A dequeued message is its own turn, so it gets its own receipt and can
+	// be named as its own request — the same as one sent straight away.
+	receipt := decodeWriteReceipt(body)
+	if _, saveErr := e.store.AppendRequest(
+		ctx, userID, convID, queued.Content, receipt.Ticket, receipt.Seq); saveErr != nil {
 		e.logger.Error("chat: save dequeued message", "user", userID, "err", saveErr)
 	}
 	e.finishTurn(ctx, userID, convID, sessionID, offset, 0)
+}
+
+// CatchUp brings into the history the turns the session ran without a send
+// from this server behind them — a scheduled loop waking the session, most
+// often — so a re-read of the chat shows them (PRD-1 AC1, 2026-12-03 개정).
+// Until then only a send read the transcript, so such a turn stayed out of
+// the history until the user next sent something, and the chat said nothing
+// new however often it was re-read.
+//
+// It reads the same way a send's catch-up does: finished turns are stored as
+// replies, and a turn still running is followed in the background, its text
+// showing as the reply in progress. It does nothing while a turn of this
+// server is running (that turn's follow stores everything), when the
+// conversation has no session yet, or when the transcript was read less than
+// catchUpEvery ago.
+//
+// It never wakes an archived session: a read of a snapshot session restores
+// it, which is the user's explicit act (PRD-12 AC9), so the session's state is
+// looked up first — a passive call — and only an active or idle session is
+// read. A read does promote an idle session to active; that is the price of
+// seeing what it did, paid at most once per catchUpEvery and only while the
+// chat screen is polling.
+func (e *Engine) CatchUp(ctx context.Context, userID int64) {
+	if e.platform == nil || !e.catchUpDue(userID) {
+		return
+	}
+	if !e.claim(userID) {
+		return
+	}
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			e.release(userID)
+		}
+	}()
+	e.markCaughtUp(userID)
+	conv, err := e.store.Conversation(ctx, userID)
+	if err != nil || conv.platformSessionID == "" {
+		return
+	}
+	if !e.readable(ctx, conv.platformSessionID) {
+		return
+	}
+	_, err = e.catchUp(ctx, userID, conv.ID, conv.platformSessionID, conv.transcriptOffset, conv.transcriptDelivered)
+	switch {
+	case errors.Is(err, errBusyHandedOff):
+		handedOff = true // the background follower releases the claim
+	case err != nil:
+		e.logger.Warn("chat: catch up on the session's own turns", "user", userID, "session", conv.platformSessionID, "err", err)
+	}
+}
+
+func (e *Engine) catchUpDue(userID int64) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	last, ok := e.caughtUp[userID]
+	return !ok || !e.now().Before(last.Add(e.catchUpEvery))
+}
+
+func (e *Engine) markCaughtUp(userID int64) {
+	e.mu.Lock()
+	e.caughtUp[userID] = e.now()
+	e.mu.Unlock()
+}
+
+// readable says whether reading sessionID's transcript leaves the session
+// where it is, short of promoting an idle one: only an active or idle session
+// is. Anything else — a snapshot, a session the platform no longer has, an
+// answer that cannot be read — is not, and is left alone.
+func (e *Engine) readable(ctx context.Context, sessionID string) bool {
+	status, raw, err := e.platform.Do(ctx, http.MethodGet, "/sessions/"+url.PathEscape(sessionID), nil)
+	if err != nil || status != http.StatusOK {
+		return false
+	}
+	var s sessions.Session
+	if json.Unmarshal(raw, &s) != nil {
+		return false
+	}
+	return s.State == "active" || s.State == "idle"
 }
 
 // catchUp reads what the transcript holds past offset. Finished turns are
@@ -596,6 +774,11 @@ func (e *Engine) catchUp(ctx context.Context, userID, convID int64, sessionID st
 	if status != http.StatusOK {
 		return offset, &PlatformError{Op: "read", Status: status}
 	}
+	// Once the read is in hand, its turns and the offset past them are stored
+	// even if the caller goes away: a poll the app abandoned half way must not
+	// leave turns stored with the offset still before them, or the next
+	// catch-up stores them a second time.
+	save := context.WithoutCancel(ctx)
 	pos := offset
 	data := []byte(payload)
 	for {
@@ -613,7 +796,7 @@ func (e *Engine) catchUp(ctx context.Context, userID, convID int64, sessionID st
 			// catch-up would then read these finished turns again and store
 			// every one of them a second time.
 			if turnStart != offset {
-				if err := e.store.SetPlatform(ctx, userID, convID, sessionID, turnStart); err != nil {
+				if err := e.store.SetPlatform(save, userID, convID, sessionID, turnStart); err != nil {
 					return offset, err
 				}
 			}
@@ -628,7 +811,7 @@ func (e *Engine) catchUp(ctx context.Context, userID, convID int64, sessionID st
 		// Read out of the transcript rather than followed live, but the same
 		// turn either way: history and the live path get one rule.
 		if reply, interrupted, ok := turnReply(f, nil); ok {
-			if _, err := e.store.AppendReply(ctx, userID, convID, reply, interrupted); err != nil {
+			if _, err := e.store.AppendReply(save, userID, convID, reply, interrupted); err != nil {
 				return offset, err
 			}
 		}
@@ -636,7 +819,7 @@ func (e *Engine) catchUp(ctx context.Context, userID, convID int64, sessionID st
 		pos = f.end
 	}
 	if pos != offset {
-		if err := e.store.SetPlatform(ctx, userID, convID, sessionID, pos); err != nil {
+		if err := e.store.SetPlatform(save, userID, convID, sessionID, pos); err != nil {
 			return offset, err
 		}
 	}
@@ -726,6 +909,26 @@ func (e *Engine) write(ctx context.Context, sessionID, content string) (int, []b
 	return e.platform.Do(ctx, http.MethodPost, "/sessions/"+url.PathEscape(sessionID)+"/write", body)
 }
 
+// writeReceipt is the receipt a write answered with (session-platform AC-N11):
+// the name a later intent can use for *this* request. A platform that does not
+// answer one leaves it empty, and the request is then one this server cannot
+// name — which stop.go says rather than guesses.
+type writeReceipt struct {
+	Ticket string `json:"ticket"`
+	Seq    int    `json:"accepted_seq"`
+}
+
+func decodeWriteReceipt(raw []byte) writeReceipt {
+	var out writeReceipt
+	if json.Unmarshal(raw, &out) != nil {
+		return writeReceipt{}
+	}
+	if out.Seq < 0 {
+		out.Seq = 0
+	}
+	return out
+}
+
 func sessionName(userID int64) string {
 	return "pocket-aide-chat-" + strconv.FormatInt(userID, 10)
 }
@@ -744,7 +947,12 @@ func randomID() (string, error) {
 // carrying this user's name is adopted — before creating, and again when a
 // create fails — instead of leaving it orphaned. An adopted session is read
 // from its current end.
+//
+// It does not stop when the caller goes away: the platform finishes the create
+// regardless, and a session nobody recorded keeps the one login slot the next
+// send needs.
 func (e *Engine) openSession(ctx context.Context, userID, convID int64) (string, int64, error) {
+	ctx = context.WithoutCancel(ctx)
 	if id, end, ok := e.adoptSession(ctx, userID); ok {
 		return id, end, e.store.SetPlatform(ctx, userID, convID, id, end)
 	}
@@ -754,7 +962,7 @@ func (e *Engine) openSession(ctx context.Context, userID, convID int64) (string,
 		err = platformError("create", status, raw)
 	}
 	if err != nil {
-		if id, end, ok := e.adoptSession(context.WithoutCancel(ctx), userID); ok {
+		if id, end, ok := e.adoptSession(ctx, userID); ok {
 			e.logger.Warn("chat: adopted a codex session whose create failed", "user", userID, "session", id, "err", err)
 			return id, end, e.store.SetPlatform(ctx, userID, convID, id, end)
 		}
@@ -790,7 +998,7 @@ func (e *Engine) adoptSession(ctx context.Context, userID int64) (string, int64,
 	id, newest := "", time.Time{}
 	for _, s := range list.Sessions {
 		created, _ := time.Parse(time.RFC3339Nano, s.CreatedAt)
-		if s.Name == sessionName(userID) && (s.WorkloadType == workloadCodex || s.WorkloadType == legacyWorkloadCodex) && (id == "" || created.After(newest)) {
+		if s.Name == sessionName(userID) && chatWorkload(s.WorkloadType) && (id == "" || created.After(newest)) {
 			id, newest = s.ID, created
 		}
 	}
@@ -802,6 +1010,12 @@ func (e *Engine) adoptSession(ctx context.Context, userID int64) (string, int64,
 		return "", 0, false
 	}
 	return id, end, true
+}
+
+// chatWorkload reports whether the platform's name for a listed session's type
+// is one of the chat Codex type's.
+func chatWorkload(name string) bool {
+	return name == workloadCodexManager || name == workloadCodex || name == legacyWorkloadCodex
 }
 
 // RefreshPlugins asks the codex session to fetch its plugin skills again,

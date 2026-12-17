@@ -214,9 +214,22 @@ func main() {
 		p.Get("/api/chat/tasks", handlers.GetChatTasks(chatEngine))
 		p.Post("/api/chat/messages", handlers.SendChatMessage(chatEngine))
 		p.Delete("/api/chat/queue", handlers.CancelQueuedChatMessage(chatEngine))
-		p.Post("/api/chat/tasks/{taskID}/requests", handlers.PostChatTaskRequest(chatEngine))
+		p.Post("/api/chat/tasks/{taskID}/review-answers", handlers.PostChatTaskReviewAnswer(chatEngine))
 		p.Get("/api/chat/tasks/{taskID}/turns", handlers.GetChatTaskTurns(chatEngine))
 		p.Get("/api/chat/tasks/{taskID}/materials", handlers.GetChatTaskMaterials(chatEngine, historyStore))
+		// Where the separate monitor stands, and one of its turns. The first is
+		// passive like the task reads beside it; the second reads the monitor's
+		// own conversation and so is a person's explicit gesture, never
+		// something the panel pulls while it is on screen.
+		p.Get("/api/chat/monitor", handlers.GetChatMonitor(chatEngine))
+		p.Get("/api/chat/monitor/turns/{receipt}", handlers.GetChatMonitorTurn(chatEngine))
+		// Which of this person's own recent requests the session is running, and
+		// an intent to wind down the one of them they name (AC12). The intent is
+		// its own route rather than a send: a send goes on the queue when the
+		// turn will not take it, which for "stop this one" would deliver an
+		// instruction to stop to whatever runs next.
+		p.Get("/api/chat/requests", handlers.GetChatRequests(chatEngine))
+		p.Post("/api/chat/requests/{messageID}/stop", handlers.PostChatStopRequest(chatEngine))
 		p.Post("/api/chat/refresh-plugins", handlers.RefreshChatPlugins(chatEngine))
 		p.Post("/api/chat/diagnostics", handlers.PostChatDiagnostics(chatDiagnostics))
 		p.Delete("/api/chat/diagnostics", handlers.DeleteChatDiagnostics(chatDiagnostics))
