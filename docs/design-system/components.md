@@ -166,8 +166,8 @@ source: 10개 mockup HTML에서 반복 등장하는 단위 추출
 ## 7. 네비게이션
 
 ### `TabBar`
-하단 6탭 탭바.
-- 슬롯: 6개 `TabBarItem`
+하단 5탭 탭바.
+- 슬롯: 5개 `TabBarItem`
 - 배경: 영역 표면색의 `/95` 알파 + `backdrop-blur` (또는 흰색 `/95`)
 - 보더: `border-t border-[var(--rule)]` 또는 `border-stone-200/60`
 - 안전영역 패딩: `pb-7`
@@ -179,7 +179,7 @@ source: 10개 mockup HTML에서 반복 등장하는 단위 추출
   - `active`: 영역 강조색 또는 ink, 아이콘은 보통 fill 형태, 라벨 `font-bold`
   - `idle`: `text-stone-400` 또는 영역 ink 50%, 아이콘 stroke 형태
 
-탭 6개의 아이콘 정의는 `tokens.md` §7 참조.
+하단 5칸의 아이콘 정의는 `tokens.md` §7 참조.
 
 ---
 
