@@ -1,7 +1,7 @@
 import Foundation
 
 // Archiving the codex session answering the chat tab's one conversation
-// (PRD-1 AC11). It is the platform's own snapshot — the same action the
+// (PRD-1 AC14). It is the platform's own snapshot — the same action the
 // sessions tab takes (PRD-11 AC8) — and the conversation is not part of what
 // is handed back: the next message restores this very session and carries on
 // (PRD-1 AC4).

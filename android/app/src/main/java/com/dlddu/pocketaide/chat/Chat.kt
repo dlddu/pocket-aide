@@ -20,7 +20,7 @@ data class ChatConversation(
     @SerialName("updated_at") val updatedAt: Long = 0,
     /**
      * The codex session answering this conversation, empty until the first
-     * message opens one. The screen names it when it archives (PRD-1 AC11),
+     * message opens one. The screen names it when it archives (PRD-1 AC14),
      * so the archive cannot land on a session that took over since.
      */
     @SerialName("session_id") val sessionId: String = "",
@@ -81,7 +81,7 @@ data class ChatPluginRefresh(
 
 /**
  * What became of the session, as the server read it back from the platform
- * (PRD-1 AC11). [archived] is false when the platform took the request without
+ * (PRD-1 AC14). [archived] is false when the platform took the request without
  * the record reading archived yet — the request was accepted, and saying the
  * environment is already handed back would be more than we know.
  */
@@ -136,7 +136,7 @@ enum class ChatError(val message: String) {
 }
 
 /**
- * Why an archive did not happen (PRD-1 AC11). The server gives each refusal
+ * Why an archive did not happen (PRD-1 AC14). The server gives each refusal
  * its own code because each is a different thing to say — and [DISABLED] is
  * not a failure at all: the session stays up and nothing is lost.
  */
@@ -250,7 +250,7 @@ suspend fun ApiClient.cancelQueuedChatMessage(id: String) {
 
 /**
  * Hands back the environment of [sessionId] — the session the person was
- * shown and confirmed (PRD-1 AC11). The server refuses if that is no longer
+ * shown and confirmed (PRD-1 AC14). The server refuses if that is no longer
  * the session answering this conversation, so a confirmation the screen drew
  * before a handover cannot archive the one that took over.
  */

@@ -542,7 +542,7 @@ class ChatViewModelTest {
         assertEquals("이 대화에는 새로 받을 스킬이 없어요.", ChatViewModel.refreshNotice(ChatPluginRefresh(state = "unconfigured")))
     }
 
-    // PRD-1 AC11: 아카이브는 확인창이 지목한 세션 하나를 보내고, 성공하면 대화를
+    // PRD-1 AC14: 아카이브는 확인창이 지목한 세션 하나를 보내고, 성공하면 대화를
     // 다시 읽는다 — 기록과 담당 세션은 그대로다.
     @Test
     fun archiveSendsTheConfirmedSessionAndKeepsTheConversation() = runTest {

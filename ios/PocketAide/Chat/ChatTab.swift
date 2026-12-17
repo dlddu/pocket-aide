@@ -15,8 +15,9 @@ struct ChatTab: View {
     // The session the confirmation was drawn for. Held rather than read again
     // when the person confirms: drawing the confirmation and tapping it are two
     // steps, and if another session took over the conversation in between the
-    // server must refuse rather than archive the one that took over (AC11).
+    // server must refuse rather than archive the one that took over (AC14).
     @State private var archiveTarget: String?
+    @State private var showsListEnd = false
 
     private let area: DesignTokens.Area = .aiChat
     private static let bottomAnchor = "chat.messages.bottom"
@@ -66,7 +67,7 @@ struct ChatTab: View {
             composer
         }
         .background(DesignTokens.Color.surface(area).ignoresSafeArea())
-        // Asks before handing the environment back (PRD-1 AC11). It says what
+        // Asks before handing the environment back (PRD-1 AC14). It says what
         // goes and what stays: the environment is returned, and the
         // conversation is not — the next message restores this very session and
         // carries on (AC4). It is not the sessions tab's delete, so it does not
@@ -122,7 +123,7 @@ struct ChatTab: View {
     // message there is nothing to hand back) and while the server would refuse
     // anyway. A tap only opens the confirmation, and the loading state covers
     // the archive itself — so repeated taps while one is in flight send
-    // nothing (PRD-1 AC11).
+    // nothing (PRD-1 AC14).
     private var archiveButton: some View {
         headerIconButton(
             systemImage: "archivebox",
@@ -217,14 +218,51 @@ struct ChatTab: View {
                         followsLatest = false
                     }
                 }
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    Self.isAtEnd(
+                        visibleMaxY: geometry.visibleRect.maxY,
+                        contentHeight: geometry.contentSize.height
+                    )
+                } action: { _, atEnd in
+                    showsListEnd = !atEnd
+                }
                 .onChange(of: viewModel.messages.count) { _, _ in follow(proxy) }
                 .onChange(of: viewModel.pending) { _, _ in follow(proxy) }
                 // A message held for after the reply is the newest thing on
                 // screen, so following the end (AC9) covers it too.
                 .onChange(of: viewModel.queued) { _, _ in follow(proxy) }
                 .onAppear { follow(proxy) }
+                .overlay(alignment: .bottomTrailing) {
+                    if showsListEnd {
+                        listEndButton(proxy).padding(DesignTokens.Spacing.lg)
+                    }
+                }
             }
         }
+    }
+
+    /// The way back to the newest message, over the list's bottom corner.
+    /// Filled with the card colour rather than left transparent like the
+    /// header's buttons: it sits on top of message bubbles, and an outline
+    /// alone would read as part of whichever bubble is behind it
+    /// (design-system components.md §3, `IconCircleButton.floating`). Taking it
+    /// hands following back to the list, so a reply that is still arriving is
+    /// followed again from here on.
+    private func listEndButton(_ proxy: ScrollViewProxy) -> some View {
+        Button {
+            followsLatest = true
+            proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+        } label: {
+            Image(systemName: "arrow.down")
+                .font(.system(size: 14, weight: .semibold))
+                .frame(width: Self.headerButtonSize, height: Self.headerButtonSize)
+                .background(Circle().fill(DesignTokens.Color.card(area)))
+                .overlay(Circle().stroke(DesignTokens.Color.rule(area), lineWidth: 1))
+                .foregroundStyle(DesignTokens.Color.ink(area))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("맨 아래로")
+        .accessibilityIdentifier("chat.listend.button")
     }
 
     /// Keeps the end of a streaming reply in view — instantly, because a reply

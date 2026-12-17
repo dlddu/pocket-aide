@@ -8,7 +8,7 @@ public struct ChatConversation: Codable, Hashable, Sendable {
     public let id: Int64
     public let title: String
     /// The codex session answering this conversation, empty until the first
-    /// message opens one. The screen names it when it archives (PRD-1 AC11),
+    /// message opens one. The screen names it when it archives (PRD-1 AC14),
     /// so the archive cannot land on a session that took over since.
     public let sessionID: String
 

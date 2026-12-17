@@ -50,13 +50,13 @@ final class ChatViewModel: ObservableObject {
     var canSync: Bool { hasLoaded && !isSyncing }
 
     /// The session answering this conversation, which is what an archive names
-    /// (PRD-1 AC11). Empty until the first message opens one.
+    /// (PRD-1 AC14). Empty until the first message opens one.
     var sessionID: String { conversation?.sessionID ?? "" }
 
     /// Whether there is a session to hand back. Off before the first message
     /// opens one, and off for the states the server refuses anyway — a reply in
     /// progress or a message waiting, either of which would restore the session
-    /// right after it was archived (PRD-1 AC11).
+    /// right after it was archived (PRD-1 AC14).
     var canArchive: Bool {
         hasLoaded && !sessionID.isEmpty && !isArchiving && !isSending && !isReplying && queued == nil
     }
@@ -202,7 +202,7 @@ final class ChatViewModel: ObservableObject {
     }
 
     /// Hands back the environment of `sessionID` — the session the confirmation
-    /// named (PRD-1 AC11).
+    /// named (PRD-1 AC14).
     ///
     /// The id comes from the confirmation rather than from the state as it is
     /// now: drawing the confirmation and tapping it are two steps, and if

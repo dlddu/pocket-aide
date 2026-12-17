@@ -10,7 +10,7 @@ import (
 )
 
 // The chat tab's archive hands back the environment of the one codex session
-// answering the signed in user's conversation (PRD-1 AC11). Every test here
+// answering the signed in user's conversation (PRD-1 AC14). Every test here
 // runs against the fake platform — a real archive would be taken on a live
 // chat session, which is exactly what must not happen from a test.
 

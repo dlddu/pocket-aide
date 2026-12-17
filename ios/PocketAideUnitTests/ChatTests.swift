@@ -110,7 +110,7 @@ final class ChatLinkTests: XCTestCase {
         XCTAssertEqual(links("no links here, just https:// and words"), [])
     }
 
-    // PRD-1 AC11: the conversation says which session answers it, which is what
+    // PRD-1 AC14: the conversation says which session answers it, which is what
     // the confirmation names — and an answer from before that field existed
     // decodes as "no session yet" rather than failing.
     func testDecodesTheSessionAnsweringTheConversation() throws {
