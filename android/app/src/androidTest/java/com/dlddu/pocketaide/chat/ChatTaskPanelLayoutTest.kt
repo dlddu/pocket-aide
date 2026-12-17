@@ -46,7 +46,12 @@ class ChatTaskPanelLayoutTest {
     )
 
     /** 실제 가용 폭이 width 인 창에서의 진짜 레이아웃. */
-    private fun start(width: Dp, panelOpen: Boolean = true) {
+    private fun start(
+        width: Dp,
+        panelOpen: Boolean = true,
+        // 레일 위의 자리. 목록이 그려진 모습을 보는 테스트가 많아 거기서 시작한다.
+        stage: ChatRailStage = ChatRailStage.List,
+    ) {
         compose.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(width, 800.dp))) {
                 ChatPanes(
@@ -62,6 +67,8 @@ class ChatTaskPanelLayoutTest {
                     listState = rememberLazyListState(),
                     panelOpen = panelOpen,
                     onTogglePanel = {},
+                    stage = stage,
+                    onStage = {},
                     // 패널의 조회는 뷰모델 몫이다. 이 테스트가 보는 것은 레이아웃이다.
                     pollTasks = {},
                     taskListState = rememberLazyListState(),
@@ -97,18 +104,20 @@ class ChatTaskPanelLayoutTest {
     /** 창(= 화면 분기를 재는 그 상자) 자신의 폭. 비율 판정의 기준이다. */
     private fun windowWidth(): Float = compose.widthOf("chat.screen")
 
+    // ① 대화 — 좁든 넓든 첫 칸에서는 대화가 창 전체를 쓴다.
     @Test
     fun aNarrowWindowShowsTheConversationOnly() {
-        start(599.dp)
+        start(599.dp, stage = ChatRailStage.Chat)
         compose.onNodeWithTag("chat.messages.pane").assertIsDisplayed()
         compose.onAllNodesWithTagCount("chat.tasks.panel", 0)
         // 대화가 창 전체를 쓴다.
         assertRatio("좁은 창의 대화", compose.widthOf("chat.messages.pane") / windowWidth(), 1f)
     }
 
+    // ② 대화 + 목록 — 넓은 창에서 목록 칸으로 한 칸 나아가면 1:1 로 갈린다.
     @Test
     fun aWideWindowSplitsTheConversationAndThePanelOneToOne() {
-        start(800.dp)
+        start(800.dp, stage = ChatRailStage.List)
         compose.onNodeWithTag("chat.messages.pane").assertIsDisplayed()
         compose.onNodeWithTag("chat.tasks.panel").assertIsDisplayed()
 
@@ -122,27 +131,35 @@ class ChatTaskPanelLayoutTest {
         assertRatio("작업 패널", (right.right - right.left).value / window, 0.5f)
     }
 
-    // 넓은 창에서도 접으면 패널은 그려지지 않는다 — 가려 두는 것이 아니라 올리지
-    // 않는다. 대화는 접힌 동안 창 전체를 쓴다.
+    // 넓은 창이어도 첫 칸에서는 목록을 올리지 않는다 — 가려 두는 것이 아니라
+    // 창 밖에 있어서, 보조기술도 읽지 않는다. 대화가 창 전체를 쓴다.
     @Test
-    fun collapsingThePanelInAWideWindowRemovesIt() {
-        start(800.dp, panelOpen = false)
+    fun theFirstStageGivesTheConversationTheWholeWideWindow() {
+        start(800.dp, stage = ChatRailStage.Chat)
         compose.onNodeWithTag("chat.messages.pane").assertIsDisplayed()
         compose.onAllNodesWithTagCount("chat.tasks.panel", 0)
-        assertRatio("접힌 뒤 대화", compose.widthOf("chat.messages.pane") / windowWidth(), 1f)
+        assertRatio("첫 칸의 대화", compose.widthOf("chat.messages.pane") / windowWidth(), 1f)
     }
 
-    // 좁은 창에는 열 두 번째 창이 없으므로 토글 자체를 두지 않는다.
+    // ③ 목록 + 상세 — 한 칸 더 나아가면 대화가 왼쪽으로 빠지고 상세가 들어온다.
+    // 대화와 상세는 레일에서 두 칸 떨어져 있어 같은 화면에 서지 않는다.
     @Test
-    fun aNarrowWindowHasNoPanelToggle() {
-        start(599.dp)
-        compose.onAllNodesWithTagCount("chat.tasks.toggle", 0)
+    fun theDetailStageLeavesTheConversationBehind() {
+        start(800.dp, stage = ChatRailStage.Detail)
+        compose.onAllNodesWithTagCount("chat.messages.pane", 0)
+    }
+
+    // 좁은 창에도 이제 작업 목록으로 가는 길이 있다 — W6 이 메운 빈칸이다.
+    @Test
+    fun aNarrowWindowAlsoOffersTheWayToTheList() {
+        start(599.dp, stage = ChatRailStage.Chat)
+        compose.onNodeWithTag("chat.rail.toList").assertIsDisplayed()
     }
 
     @Test
-    fun aWideWindowOffersThePanelToggle() {
-        start(800.dp)
-        compose.onNodeWithTag("chat.tasks.toggle").assertIsDisplayed()
+    fun aWideWindowOffersTheWayToTheList() {
+        start(800.dp, stage = ChatRailStage.Chat)
+        compose.onNodeWithTag("chat.rail.toList").assertIsDisplayed()
     }
 
     @Test

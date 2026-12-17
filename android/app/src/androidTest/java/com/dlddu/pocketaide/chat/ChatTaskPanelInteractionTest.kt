@@ -96,6 +96,10 @@ class ChatTaskPanelInteractionTest {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(1200.dp, 900.dp))) {
                 var chosen by remember { mutableStateOf(filter) }
                 var openId by remember { mutableStateOf<String?>(null) }
+                // 레일은 목록 칸에서 시작한다 — 이 테스트가 보는 것은 목록과
+                // 상세이지 대화가 아니다. 화면이 하는 그대로 작업을 고르면
+                // 상세 칸으로, 뒤로 가면 목록 칸으로 옮긴다.
+                var stage by remember { mutableStateOf(ChatRailStage.List) }
                 var request by remember { mutableStateOf("") }
                 // 화면이 쓰는 그 규칙을 그대로 둔다(`chatTaskPickHolds`): 고른
                 // 문장을 한 글자라도 고치면 출처가 함께 떨어진다. 출처는 이제
@@ -118,12 +122,15 @@ class ChatTaskPanelInteractionTest {
                     listState = rememberLazyListState(),
                     panelOpen = true,
                     onTogglePanel = {},
+                    stage = stage,
+                    onStage = { stage = it },
                     pollTasks = {},
                     taskListState = rememberLazyListState(),
                     filter = chosen,
                     onFilterChange = { chosen = it },
                     openTask = tasks.tasks.firstOrNull { it.id == openId },
                     onOpenTask = {
+                        stage = ChatRailStage.Detail
                         openId = it.id
                         // 다른 작업에 쓰던 말이 따라오지 않는다.
                         request = ""
