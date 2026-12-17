@@ -246,7 +246,7 @@ enum class ChatAttachmentError(val message: String) {
     ;
 
     companion object {
-        fun from(e: Exception): ChatAttachmentError = when ((e as? ApiException)?.status) {
+        fun from(e: Exception): ChatAttachmentError = when ((e as? ApiException.BadStatus)?.status) {
             415 -> UNSUPPORTED
             413 -> TOO_LARGE
             422 -> TOO_LARGE_TOGETHER

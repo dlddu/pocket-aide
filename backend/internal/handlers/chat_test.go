@@ -150,6 +150,19 @@ func (p *chatPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"state":"active"}`))
 	case strings.HasSuffix(path, "/write"):
 		id := strings.Split(path, "/")[2]
+		// The digests this write named, so a test can check the message was
+		// bound to the photos it uploaded (AC-J5's second half).
+		if named, ok := body["attachments"].([]any); ok {
+			digests := make([]string, 0, len(named))
+			for _, d := range named {
+				if text, ok := d.(string); ok {
+					digests = append(digests, text)
+				}
+			}
+			p.writeAttachments = append(p.writeAttachments, digests)
+		} else {
+			p.writeAttachments = append(p.writeAttachments, nil)
+		}
 		seq := strings.Count(p.transcript[id], "input seq=") + 1
 		p.transcript[id] += fmt.Sprintf("\x1esession-platform input seq=%d\n%s\n\x1esession-platform output seq=%d\nre: %s\n\x1esession-platform end seq=%d status=ok\n",
 			seq, body["payload"], seq, body["payload"], seq)

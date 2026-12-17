@@ -48,6 +48,14 @@ func GetChat(store *chat.Store, engine *chat.Engine, presence *chat.Presence) ht
 			return
 		}
 		presence.Touch(u.ID)
+		// The 24-hour ceiling on a transfer copy (chat.AttachmentRetention) is
+		// held by sweeping on upload and here. The poll is what makes it hold
+		// for somebody who attached a photo once and never came back: an upload
+		// may not happen again for days, and this runs about once a second
+		// while the screen is open.
+		if attachments := engine.Attachments(); attachments != nil {
+			_ = attachments.Prune(r.Context())
+		}
 		after, ok := chatAfterParam(r)
 		if !ok {
 			http.Error(w, "after must be a non-negative message id", http.StatusBadRequest)

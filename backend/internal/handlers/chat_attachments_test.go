@@ -210,3 +210,35 @@ func TestSendWithoutAttachmentsIsUnchanged(t *testing.T) {
 		t.Fatalf("a text-only send no longer answers with its message: %s", rec.Body.String())
 	}
 }
+
+// The two halves of the contract, checked together: the bytes reached the
+// platform, and the write that followed named that content's digest.
+func TestSendUploadsThenNamesTheDigest(t *testing.T) {
+	router, platform, engine := newAttachmentRouter(t)
+	photo := photoPNG(3072)
+	id := uploadedID(t, upload(t, router, "p.png", photo, 1))
+
+	rec := chatDo(t, router, http.MethodPost, "/api/chat/messages",
+		map[string]any{"content": "이 사진 뭐야?", "attachment_ids": []string{id}}, 1)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202 (%s)", rec.Code, rec.Body.String())
+	}
+	engine.Wait()
+
+	platform.mu.Lock()
+	stored := platform.uploaded[hashOf(photo)]
+	named := platform.writeAttachments
+	platform.mu.Unlock()
+
+	if stored == nil {
+		t.Fatal("the platform never received the photo")
+	}
+	if len(stored) != len(photo) || hashOf(stored) != hashOf(photo) {
+		t.Fatalf("platform stored %d bytes hashing %s, sent %d hashing %s",
+			len(stored), hashOf(stored)[:12], len(photo), hashOf(photo)[:12])
+	}
+	last := named[len(named)-1]
+	if len(last) != 1 || last[0] != hashOf(photo) {
+		t.Fatalf("write named %v, want the uploaded photo's digest", last)
+	}
+}
