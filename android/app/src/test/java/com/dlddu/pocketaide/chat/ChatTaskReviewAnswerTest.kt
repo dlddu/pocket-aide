@@ -174,6 +174,130 @@ class ChatTaskReviewAnswerTest {
         )
     }
 
+    // ── 패널이 선 자리 ─────────────────────────────────────────────────────
+
+    // 선 자리는 뷰모델이 들고 있다 — 탭을 옮기면 채팅 화면이 조립에서 빠지므로
+    // 화면이 들고 있던 자리는 사라진다. 여기서는 그 자리가 어떻게 움직이는지와,
+    // 움직이는 데 서버가 필요하지 않다는 것을 본다.
+    @Test
+    fun thePanelStandsOnTheListWithTheWholeLedgerUntilSomebodyMovesIt() = runTest {
+        val vm = ChatViewModel(api())
+
+        val start = vm.panel.value
+        assertTrue("패널은 열린 채로 시작한다", start.open)
+        assertEquals("작업 기록 전체가 보인다", ChatTaskFilter(), start.filter)
+        assertNull("목록에 서 있다", start.openTaskId)
+
+        vm.openTask("t2")
+        assertEquals("t2", vm.panel.value.openTaskId)
+        vm.narrowTasks(ChatTaskFilter(ChatTaskStatus.REVIEW, hideFinished = true))
+        vm.togglePanel()
+
+        assertEquals("t2", vm.panel.value.openTaskId)
+        assertEquals(ChatTaskFilter(ChatTaskStatus.REVIEW, hideFinished = true), vm.panel.value.filter)
+        assertFalse(vm.panel.value.open)
+        // 자리를 옮기는 것은 읽는 것이 아니다 — 상세를 열어도 아무 요청이 나가지
+        // 않고, 어느 읽기를 할지는 화면이 정한다.
+        assertEquals(0, server.requestCount)
+    }
+
+    // 뒤로는 목록으로 돌아간다 — 좁혀 둔 것은 그대로이므로 돌아온 목록이 떠날 때
+    // 보던 그 목록이다.
+    @Test
+    fun closingATaskGoesBackToTheListAndLeavesTheNarrowingAlone() = runTest {
+        val vm = ChatViewModel(api())
+        vm.narrowTasks(ChatTaskFilter(hideFinished = true))
+        vm.openTask("t4")
+
+        vm.closeTask()
+
+        assertNull(vm.panel.value.openTaskId)
+        assertTrue("끝난 작업 숨김은 상세를 닫는 것과 다른 선택이다", vm.panel.value.filter.hideFinished)
+        assertEquals(0, server.requestCount)
+    }
+
+    // 레일이 선 칸도 같은 자리에 함께 있다. 화면이 들고 있으면 탭을 떠날 때
+    // ① 로 되감겨, 상세는 열려 있는데 창은 대화에 서 있는 어긋난 자리가 된다.
+    @Test
+    fun theRailStandsOnTheConversationUntilSomebodyStepsForward() = runTest {
+        val vm = ChatViewModel(api())
+
+        assertEquals("레일은 대화에서 시작한다", ChatRailStage.Chat, vm.panel.value.railStage)
+
+        vm.stepRail(ChatRailStage.List)
+        assertEquals(ChatRailStage.List, vm.panel.value.railStage)
+        vm.stepRail(ChatRailStage.Chat)
+        assertEquals("뒤로도 같은 길이다", ChatRailStage.Chat, vm.panel.value.railStage)
+        // 칸을 옮기는 것은 읽는 것이 아니다.
+        assertEquals(0, server.requestCount)
+    }
+
+    // 상세로 들어가는 것은 레일에서 ③ 으로 가는 것이기도 하다 — 둘이 따로 움직이면
+    // 탭을 다녀왔을 때 열어 둔 상세가 창 밖에 서 있다(AC10).
+    @Test
+    fun steppingIntoATaskStandsTheRailOnItsDetail() = runTest {
+        val vm = ChatViewModel(api())
+        vm.stepRail(ChatRailStage.List)
+
+        vm.openTask("t2")
+
+        assertEquals("t2", vm.panel.value.openTaskId)
+        assertEquals(ChatRailStage.Detail, vm.panel.value.railStage)
+        assertEquals(0, server.requestCount)
+    }
+
+    // 상세가 닫히면 레일도 목록으로 물러난다 — 작업이 기록에서 사라져 닫히는
+    // 경우가 있어, 그대로 두면 빈 상세 칸이 창에 서 있게 된다.
+    @Test
+    fun closingATaskStepsTheRailBackToTheList() = runTest {
+        val vm = ChatViewModel(api())
+        vm.openTask("t4")
+
+        vm.closeTask()
+
+        assertNull(vm.panel.value.openTaskId)
+        assertEquals(ChatRailStage.List, vm.panel.value.railStage)
+    }
+
+    // 다만 대화 칸에 서 있는 사람을 끌어오지는 않는다 — 열어 둔 작업이 조용히
+    // 닫히는 일이 창을 움직이는 일이 되어서는 안 된다.
+    @Test
+    fun closingATaskFromTheConversationLeavesTheRailAlone() = runTest {
+        val vm = ChatViewModel(api())
+        vm.openTask("t4")
+        vm.stepRail(ChatRailStage.Chat)
+
+        vm.closeTask()
+
+        assertNull(vm.panel.value.openTaskId)
+        assertEquals(ChatRailStage.Chat, vm.panel.value.railStage)
+    }
+
+    // 작업 기록을 다시 읽는 것은 자리를 움직이지 않는다 — 폴링이 한 바퀴 돌 때마다
+    // 열어 둔 상세가 닫히거나 좁힌 목록이 넓어지면 안 된다.
+    @Test
+    fun readingTheLedgerAgainDoesNotMoveWhereThePanelStands() = runTest {
+        val vm = ChatViewModel(api())
+        vm.openTask("t2")
+        vm.narrowTasks(ChatTaskFilter(status = ChatTaskStatus.REVIEW))
+
+        server.enqueue(
+            MockResponse().setBody(
+                tasksJson(
+                    listOf(
+                        taskJson("t2", ChatTaskStatus.REVIEW),
+                        taskJson("t3", ChatTaskStatus.RUNNING),
+                    ).joinToString(","),
+                ),
+            ),
+        )
+        vm.loadTasks()
+
+        assertEquals(listOf("t2", "t3"), vm.tasks.value.tasks.map { it.id })
+        assertEquals("t2", vm.panel.value.openTaskId)
+        assertEquals(ChatTaskStatus.REVIEW, vm.panel.value.filter.status)
+    }
+
     // ── 저장하는 것: 사용자가 쓴 그 문장, 그 작업 ──────────────────────────
 
     // 자유 입력은 앞뒤 공백만 떼고 그대로 저장된다 — 앱이 문장을 덧붙이거나
