@@ -55,7 +55,7 @@ last_updated: 2026-11-04
 
 ## 집계
 
-남은 구조·수치 drift(`screen-affirmations-priority-edit`): 표 M `불일치` 1행 · `목업 대기` 0행, 표 S `불일치` 1행.
+남은 구조·수치 drift(`screen-affirmations-priority-edit`): 표 M `불일치` 0행 · `목업 대기` 0행, 표 S `불일치` 0행.
 남은 구조·수치 drift(`screen-affirmations`): 표 M `불일치` 11행 · `목업 대기` 3행, 표 S `불일치` 1행.
 남은 구조·수치 drift(`screen-scratchpad`): 표 M `불일치` 24행 · `목업 대기` 1행, 표 S `불일치` 2행.
 남은 구조·수치 drift(`screen-todo-work`): 표 M `불일치` 23행 · `목업 대기` 0행, 표 S `불일치` 2행.
@@ -64,11 +64,11 @@ last_updated: 2026-11-04
 |---|---|---|---|
 | `screen-affirmations-priority-edit` | M | 일치 | 101 |
 | `screen-affirmations-priority-edit` | M | 기본값 일치 | 2 |
-| `screen-affirmations-priority-edit` | M | 불일치 | 1 |
-| `screen-affirmations-priority-edit` | M | 허용 | 3 |
+| `screen-affirmations-priority-edit` | M | 불일치 | 0 |
+| `screen-affirmations-priority-edit` | M | 허용 | 4 |
 | `screen-affirmations-priority-edit` | M | 목업 대기 | 0 |
-| `screen-affirmations-priority-edit` | S | 일치 | 12 |
-| `screen-affirmations-priority-edit` | S | 불일치 | 1 |
+| `screen-affirmations-priority-edit` | S | 일치 | 13 |
+| `screen-affirmations-priority-edit` | S | 불일치 | 0 |
 | `screen-affirmations-priority-edit` | S | 목업 대기 | 0 |
 | `screen-affirmations` | M | 일치 | 139 |
 | `screen-affirmations` | M | 기본값 일치 | 1 |
@@ -134,7 +134,7 @@ last_updated: 2026-11-04
 | Backdrop | `bg-[#2E251A]/45` | #2E251A/0.45 | `android/app/src/main/java/com/dlddu/pocketaide/designsystem/components/Sheet.kt` | `scrimColor = DesignTokens.Colors.ink(area).copy(alpha = BACKDROP_OPACITY)` · `private const val BACKDROP_OPACITY = 0.45f` | #2E251A/0.45 | 일치 | `ModalBottomSheet` 스크림 — 영역 ink 45% |
 | Sheet | `bg-[var(--bg)]` | #F4EBDD | `android/app/src/main/java/com/dlddu/pocketaide/designsystem/components/Sheet.kt` | `containerColor = DesignTokens.Colors.surface(area)` | #F4EBDD | 일치 | 시트 배경 = 영역 surface |
 | Sheet | `border-radius:24px 24px 0 0` | 24 24 0 0 | `android/app/src/main/java/com/dlddu/pocketaide/designsystem/components/Sheet.kt` | `shape = RoundedCornerShape(topStart = DesignTokens.Radius.cardLarge, topEnd = DesignTokens.Radius.cardLarge)` | 24 24 0 0 | 일치 | 위쪽 두 모서리만 24 — 아래 두 모서리는 인자를 주지 않아 0 |
-| Sheet | `box-shadow:0 -8px 24px -4px rgba(28,38,36,.18)` | 0 -8 24 -4 rgba(28,38,36,.18) | — | — | — | 불일치 | 구현에 시트 그림자가 없다 — `ModalBottomSheet` 에 `shadowElevation` 을 주지 않아 기본 0 이고 `tonalElevation = 0.dp` 다. 목업은 위 가장자리에 y −8 · blur 24 · spread −4 · rgba(28,38,36,.18) 그림자를 그린다. 구현을 목업에 맞추거나(`shadowElevation`·`Modifier.shadow` — spread 는 Compose 에도 없어 근사) 허용목록에 사유를 남겨야 닫힌다. (2026-11-24 기준 — `_deviations.md` 에 이 자리를 덮는 항목이 없다. iOS `.shadow` 인자 한계를 사유로 한 `S2` 항목은 안드로이드 근거로 성립하지 않아 지웠다.) |
+| Sheet | `box-shadow:0 -8px 24px -4px rgba(28,38,36,.18)` | 0 -8 24 -4 rgba(28,38,36,.18) | — | — | — | 허용 S21 | 구현에 시트 그림자가 없다 — `ModalBottomSheet` 에 `shadowElevation` 을 주지 않아 기본 0 이고 `tonalElevation = 0.dp` 다. 목업은 위 가장자리에 y −8 · blur 24 · spread −4 · rgba(28,38,36,.18) 그림자를 그린다. CSS `box-shadow` 의 spread(−4)와 위쪽 오프셋(y −8)은 안드로이드 Compose 로 그대로 표현할 수 없어(`shadowElevation`·`Modifier.shadow` 는 Material elevation 알고리즘이라 근사만 된다) 플랫폼상 불가피하므로 허용목록 `S21` 에 사유를 남긴다. (2026-11-24 기준 — `_deviations.md` 에 이 자리를 덮는 항목이 없었다. iOS `.shadow` 인자 한계를 사유로 한 `S2` 항목은 안드로이드 근거로 성립하지 않아 지웠다.) |
 | — | — | 0 | `android/app/src/main/java/com/dlddu/pocketaide/designsystem/components/Sheet.kt` | `Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), content = content)` | 0 | 기본값 일치 | Handle(`dragHandle` 슬롯)과 시트 본문 사이 간격 — 목업은 인접 블록(여백 클래스 없음), 구현 본문 `Column` 은 간격 인자가 없다 |
 | Handle 여백 | `pt-2.5` | 10 | `android/app/src/main/java/com/dlddu/pocketaide/designsystem/components/Sheet.kt` | `.padding(top = HANDLE_TOP, bottom = HANDLE_BOTTOM)` · `private val HANDLE_TOP = 10.dp` | 10 | 일치 | Handle 위 여백 |
 | Handle 여백 | `pb-1.5` | 6 | `android/app/src/main/java/com/dlddu/pocketaide/designsystem/components/Sheet.kt` | `.padding(top = HANDLE_TOP, bottom = HANDLE_BOTTOM)` · `private val HANDLE_BOTTOM = 6.dp` | 6 | 일치 | Handle 아래 여백 |
@@ -158,7 +158,7 @@ last_updated: 2026-11-04
 | 입력 필드(생성) | `py-3.5` | 14 | `android/app/src/main/java/com/dlddu/pocketaide/affirmations/PriorityEditSheet.kt` | `.padding(horizontal = DesignTokens.Spacing.lg, vertical = CREATE_FIELD_VERTICAL)` · `private val CREATE_FIELD_VERTICAL = 14.dp` | 14 | 일치 | 필드 상하 안쪽 여백 |
 | 입력 필드(생성) | `serif` | serif | `android/app/src/main/java/com/dlddu/pocketaide/affirmations/PriorityEditSheet.kt` | `textStyle = DesignTokens.Typography.style(TEXT_SIZE, family = DesignTokens.Typography.Family.Serif)` | serif | 일치 | 다짐 문장 서체 |
 | 입력 필드(생성) | `text-[16.5px]` | 16.5 | `android/app/src/main/java/com/dlddu/pocketaide/affirmations/PriorityEditSheet.kt` | `textStyle = DesignTokens.Typography.style(TEXT_SIZE, family = DesignTokens.Typography.Family.Serif)` · `private val TEXT_SIZE = 16.5.sp` | 16.5 | 일치 | 다짐 문장 크기 |
-| 입력 필드(생성) | `leading-[1.5]` | 1.5 | `android/app/src/main/java/com/dlddu/pocketaide/affirmations/PriorityEditSheet.kt` | `.copy(lineHeight = TEXT_LINE_HEIGHT)` · `private val TEXT_LINE_HEIGHT = 1.5.em` · `minLines = TEXT_MIN_LINES, maxLines = TEXT_MAX_LINES` · `private const val TEXT_MIN_LINES = 2` · `private const val TEXT_MAX_LINES = 6` | 1.5 | 일치 | 다짐 문장 줄 높이 = 글자 크기의 1.5배 |
+| 입력 필드(생성) | `leading-[1.5]` | 1.5 | `android/app/src/main/java/com/dlddu/pocketaide/affirmations/PriorityEditSheet.kt` | `.copy(lineHeight = TEXT_LINE_HEIGHT)` · `private val TEXT_LINE_HEIGHT = 1.5.em` · `minLines = minLines, maxLines = TEXT_MAX_LINES` · `private const val CREATE_TEXT_MIN_LINES = 3` · `private const val TEXT_MAX_LINES = 6` | 1.5 | 일치 | 다짐 문장 줄 높이 = 글자 크기의 1.5배 |
 | 입력 필드(생성) | `text-[var(--ink)]` | #2E251A | `android/app/src/main/java/com/dlddu/pocketaide/affirmations/PriorityEditSheet.kt` | `textColor = ink` · `val ink = DesignTokens.Colors.ink(Area.Affirmations)` | #2E251A | 일치 | 다짐 문장 색 = 영역 ink |
 | 문장 카드(편집) | `bg-white` | #FFFFFF | `android/app/src/main/java/com/dlddu/pocketaide/designsystem/components/Card.kt` | `.background(DesignTokens.Colors.card(area))` | #FFFFFF | 일치 | 카드 배경 = 영역 card |
 | 문장 카드(편집) | `rounded-2xl` | 16 | `android/app/src/main/java/com/dlddu/pocketaide/designsystem/components/Card.kt` | `val shape = RoundedCornerShape(padding.radius)` · `Medium(DesignTokens.Spacing.lg, DesignTokens.Radius.card)` | 16 | 일치 | 카드 라운드 — `CardPadding.Medium` 의 radius |
@@ -173,7 +173,7 @@ last_updated: 2026-11-04
 | 인용부호 글리프(편집) | `serif` | serif | `android/app/src/main/java/com/dlddu/pocketaide/affirmations/PriorityEditSheet.kt` | `style = DesignTokens.Typography.style(QUOTE_SIZE, family = DesignTokens.Typography.Family.Serif)` | serif | 일치 | 글리프 서체 |
 | 문장 필드(편집) | `serif` | serif | `android/app/src/main/java/com/dlddu/pocketaide/affirmations/PriorityEditSheet.kt` | `textStyle = DesignTokens.Typography.style(TEXT_SIZE, family = DesignTokens.Typography.Family.Serif)` | serif | 일치 | 다짐 문장 서체 |
 | 문장 필드(편집) | `text-[16.5px]` | 16.5 | `android/app/src/main/java/com/dlddu/pocketaide/affirmations/PriorityEditSheet.kt` | `textStyle = DesignTokens.Typography.style(TEXT_SIZE, family = DesignTokens.Typography.Family.Serif)` · `private val TEXT_SIZE = 16.5.sp` | 16.5 | 일치 | 다짐 문장 크기 |
-| 문장 필드(편집) | `leading-[1.5]` | 1.5 | `android/app/src/main/java/com/dlddu/pocketaide/affirmations/PriorityEditSheet.kt` | `.copy(lineHeight = TEXT_LINE_HEIGHT)` · `private val TEXT_LINE_HEIGHT = 1.5.em` · `minLines = TEXT_MIN_LINES, maxLines = TEXT_MAX_LINES` · `private const val TEXT_MIN_LINES = 2` · `private const val TEXT_MAX_LINES = 6` | 1.5 | 일치 | 다짐 문장 줄 높이 = 글자 크기의 1.5배 |
+| 문장 필드(편집) | `leading-[1.5]` | 1.5 | `android/app/src/main/java/com/dlddu/pocketaide/affirmations/PriorityEditSheet.kt` | `.copy(lineHeight = TEXT_LINE_HEIGHT)` · `private val TEXT_LINE_HEIGHT = 1.5.em` · `minLines = minLines, maxLines = TEXT_MAX_LINES` · `private const val EDIT_TEXT_MIN_LINES = 2` · `private const val TEXT_MAX_LINES = 6` | 1.5 | 일치 | 다짐 문장 줄 높이 = 글자 크기의 1.5배 |
 | 문장 필드(편집) | `text-[var(--ink)]` | #2E251A | `android/app/src/main/java/com/dlddu/pocketaide/affirmations/PriorityEditSheet.kt` | `textColor = ink` · `val ink = DesignTokens.Colors.ink(Area.Affirmations)` | #2E251A | 일치 | 다짐 문장 색 = 영역 ink |
 | 빈도 구역 | `mt-5` | 20 | `android/app/src/main/java/com/dlddu/pocketaide/affirmations/PriorityEditSheet.kt` | `verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xl)` | 20 | 일치 | 문장 카드 ↔ 노출 빈도 간격 = 본문 스택 간격 `Spacing.xl` |
 | 빈도 라벨 | `text-[11px]` | 11 | `android/app/src/main/java/com/dlddu/pocketaide/designsystem/components/AreaLabel.kt` · `android/app/src/main/java/com/dlddu/pocketaide/designsystem/DesignTokens.kt` | `DesignTokens.Typography.style(DesignTokens.Typography.captionXs, FontWeight.Bold)` · `val captionXs = 11.sp` | 11 | 일치 | `AreaLabel` 크기 |
@@ -248,8 +248,8 @@ last_updated: 2026-11-04
 | 1 | Backdrop | `<div class="absolute inset-0 bg-[#2E251A]/45 z-20">` | `android/app/src/main/java/com/dlddu/pocketaide/designsystem/components/Sheet.kt` | `scrimColor = DesignTokens.Colors.ink(area).copy(alpha = BACKDROP_OPACITY)` | 일치 | `ModalBottomSheet` 스크림이 시트 뒤 화면 전체(창)를 덮는다 |
 | 2 | Handle | `<!-- Handle -->` | `android/app/src/main/java/com/dlddu/pocketaide/designsystem/components/Sheet.kt` | `dragHandle = { Handle(area) }` | 일치 | 시트 맨 위(`dragHandle` 슬롯) |
 | 3 | 제목 | `<!-- SheetHeader -->` | `android/app/src/main/java/com/dlddu/pocketaide/affirmations/PriorityEditSheet.kt` | `mode.title,` | 일치 | 생성 「새 다짐」 · 편집 「우선순위 설정」(문구는 `_copy-map.md`) |
-| 4 | 문장 입력(생성 모드) | `<textarea rows="3" placeholder="다짐 문장을 입력하세요"` | `android/app/src/main/java/com/dlddu/pocketaide/affirmations/PriorityEditSheet.kt` | `} else { val shape = RoundedCornerShape(CREATE_FIELD_RADIUS)` · `minLines = TEXT_MIN_LINES, maxLines = TEXT_MAX_LINES` | 불일치 | 생성 모드는 장식 없는 입력 필드 하나(인용부호 글리프는 편집 분기에만 — 순서·유무는 같다). 다만 목업 `<textarea rows="3">` 은 세 줄 높이인데 구현은 `minLines = 2` 라 빈 필드가 두 줄 높이로 시작한다 — 구현을 `minLines = 3` 으로 맞추는 것이 원칙 |
-| 5 | 문장 입력(편집 모드) | `<!-- 편집 중인 다짐 문장 (정서 본문 — serif 변형 허용). 편집 모드도 입력 필드` | `android/app/src/main/java/com/dlddu/pocketaide/affirmations/PriorityEditSheet.kt` | `AffirmationTextField(text = text, onTextChange = onTextChange) }` | 일치 | 편집 모드도 문장을 고칠 수 있는 입력 필드다 — 카드와 인용부호 글리프 안(PRD-5 AC1 「편집·삭제도 가능하다」). 목업 `rows="2"` = 구현 `minLines = 2` |
+| 4 | 문장 입력(생성 모드) | `<textarea rows="3" placeholder="다짐 문장을 입력하세요"` | `android/app/src/main/java/com/dlddu/pocketaide/affirmations/PriorityEditSheet.kt` | `} else { val shape = RoundedCornerShape(CREATE_FIELD_RADIUS)` · `minLines = CREATE_TEXT_MIN_LINES` · `maxLines = TEXT_MAX_LINES` | 일치 | 생성 모드는 장식 없는 입력 필드 하나(인용부호 글리프는 편집 분기에만 — 순서·유무는 같다). 목업 `<textarea rows="3">` 의 세 줄 높이를 구현이 따라 빈 필드가 세 줄로 시작한다(`CREATE_TEXT_MIN_LINES = 3`) |
+| 5 | 문장 입력(편집 모드) | `<!-- 편집 중인 다짐 문장 (정서 본문 — serif 변형 허용). 편집 모드도 입력 필드` | `android/app/src/main/java/com/dlddu/pocketaide/affirmations/PriorityEditSheet.kt` | `AffirmationTextField(text = text, onTextChange = onTextChange, minLines = EDIT_TEXT_MIN_LINES) }` | 일치 | 편집 모드도 문장을 고칠 수 있는 입력 필드다 — 카드와 인용부호 글리프 안(PRD-5 AC1 「편집·삭제도 가능하다」). 목업 `rows="2"` = 구현 `EDIT_TEXT_MIN_LINES = 2` |
 | 6 | 노출 빈도 라벨 | `노출 빈도</div>` | `android/app/src/main/java/com/dlddu/pocketaide/affirmations/PriorityEditSheet.kt` | `AreaLabel(area = area, text = "노출 빈도")` | 일치 | 문장 카드 아래 |
 | 7 | 3-tier 단일 선택 | `<div class="grid grid-cols-3 gap-2">` | `android/app/src/main/java/com/dlddu/pocketaide/affirmations/PriorityEditSheet.kt` | `options = AffirmationPriority.entries,` | 일치 | 높음 · 보통 · 가끔 순(열거형 선언 순) 등폭 세 칸(`FilterPills` 의 `weight(1f)`), 칸마다 점 줄 위 · 라벨 아래 |
 | 8 | 도움말 | `<p class="mt-3 text-[11.5px] text-stone-500 leading-relaxed">` | `android/app/src/main/java/com/dlddu/pocketaide/affirmations/PriorityEditSheet.kt` | `"위젯과 다짐 회전 노출에 얼마나 자주 등장할지 정합니다.` | 일치 | pill 줄 아래 |
