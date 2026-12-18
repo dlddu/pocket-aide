@@ -79,6 +79,7 @@ class ChatTaskPanelLayoutTest {
                     // 목록이 그려진 기본 상태의 레이아웃만 본다.
                     filter = ChatTaskFilter(),
                     onFilterChange = {},
+                    onTogglePin = {},
                     openTask = openTask,
                     onOpenTask = {},
                     onCloseTask = {},
