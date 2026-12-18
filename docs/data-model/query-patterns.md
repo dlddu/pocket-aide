@@ -94,8 +94,9 @@
 | Q-93 | `update chat_sessions \| eq(id) \| - \| -` | PK(chat_sessions) | `backend/internal/chat/store.go::Store::appendMessage` |
 | Q-94 | `insert chat_messages \| - \| - \| -` | — | `backend/internal/chat/store.go::Store::appendMessage` |
 | Q-95 | `select chat_messages \| eq(id) \| - \| -` | PK(chat_messages) | `backend/internal/chat/store.go::Store::appendMessage` |
-| Q-96 | `select chat_messages \| eq(session_id) \| - \| order(id asc)` | idx_chat_messages_session | `backend/internal/chat/store.go::Store::Messages` |
+| Q-109 | `select chat_messages \| eq(session_id) \| - \| order(id desc)` | idx_chat_messages_session | `backend/internal/chat/store.go::Store::LatestMessages` |
 | Q-105 | `select chat_messages \| eq(session_id) \| range(id) \| order(id asc)` | idx_chat_messages_session | `backend/internal/chat/store.go::Store::MessagesAfter` |
+| Q-110 | `select chat_messages \| eq(session_id) \| range(id) \| order(id desc)` | idx_chat_messages_session | `backend/internal/chat/store.go::Store::MessagesBefore` |
 | Q-107 | `select chat_messages \| eq(id, session_id) \| - \| -` | PK(chat_messages) | `backend/internal/chat/store.go::Store::Request` |
 | Q-108 | `select chat_messages \| eq(role, session_id) \| - \| order(id desc)` | idx_chat_messages_session | `backend/internal/chat/store.go::Store::RequestsWithReceipt` |
 | Q-97 | `update chat_sessions \| eq(id, user_id) \| - \| -` | PK(chat_sessions) | `backend/internal/chat/store.go::Store::SetQueued`, `backend/internal/chat/store.go::Store::TakeQueued`, `backend/internal/chat/store.go::Store::setPlatform` |
