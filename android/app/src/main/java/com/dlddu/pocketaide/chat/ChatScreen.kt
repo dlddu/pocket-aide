@@ -123,18 +123,19 @@ fun ChatScreen(api: ApiClient) {
     val taskMaterials by viewModel.taskMaterials.collectAsStateWithLifecycle()
     val draft by viewModel.draft.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
-    // The panel's open/closed choice survives a fold, a rotation and a trip
-    // through the back stack, so it is not lost by the layout changing under
-    // the user. The composer's draft outlives more than that — leaving the tab
-    // takes this whole screen out of composition — so it is kept by the view
-    // model instead (PRD-AI채팅.AC14).
-    var panelOpen by rememberSaveable { mutableStateOf(true) }
-    // How the panel is being looked at, and which task is open, kept the same
-    // way for the same reason: a fold or a rotation must not silently widen a
-    // narrowed list or close a task the user was working on.
-    var filterStatus by rememberSaveable { mutableStateOf<String?>(null) }
-    var hideFinished by rememberSaveable { mutableStateOf(false) }
-    var openTaskId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Two things on this screen outlive a fold, a rotation and a trip through
+    // the back stack — and more than that, because stepping to another tab
+    // takes this whole screen out of composition. So the view model keeps both,
+    // beside the reading position it already holds for the same reason:
+    //  - the composer's draft, read above, which is one unsent sentence
+    //    (PRD-AI채팅.AC14);
+    //  - and where the task panel is standing — its open/closed choice, how its
+    //    list is narrowed, and which task's detail is open (PRD-AI채팅.AC10).
+    // Coming back stands on the same task's detail, and a fold or a rotation
+    // still must not silently widen a narrowed list or close a task the user
+    // was working on.
+    val panel by viewModel.panel.collectAsStateWithLifecycle()
+    val openTaskId = panel.openTaskId
     // Whether the open task's exchanges are open. It is not saved across a
     // fold or a rotation on purpose: reopening them is one tap, and restoring
     // them open would read a long exchange that nobody asked for again. Closed
@@ -198,7 +199,7 @@ fun ChatScreen(api: ApiClient) {
     // the panel has an answer, so a read in flight closes nothing.
     LaunchedEffect(openTaskId, tasks.hasLoaded, openTask == null) {
         if (openTaskId != null && openTask == null && tasks.hasLoaded) {
-            openTaskId = null
+            viewModel.closeTask()
             requestDraft = ""
             requestKey = newTaskReviewAnswerKey()
             requestChoiceTurnId = 0L
@@ -237,8 +238,8 @@ fun ChatScreen(api: ApiClient) {
         onLoadOlder = viewModel::loadOlder,
         listState = messageList,
         memory = viewModel.scrollMemory,
-        panelOpen = panelOpen,
-        onTogglePanel = { panelOpen = !panelOpen },
+        panelOpen = panel.open,
+        onTogglePanel = viewModel::togglePanel,
         pollTasks = {
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 viewModel.pollTasksWhileVisible()
@@ -307,18 +308,17 @@ fun ChatScreen(api: ApiClient) {
             stopDraft = ""
             viewModel.closeRequests()
         },
-        // The saved status is read through the fold, because what a phone has
-        // saved was written by whichever build last ran here: a status this one
-        // no longer draws a chip for would narrow the list with no chip to
-        // press to widen it again.
-        filter = ChatTaskFilter(ChatTaskStatus.normaliseFilter(filterStatus), hideFinished),
-        onFilterChange = {
-            filterStatus = it.status
-            hideFinished = it.hideFinished
-        },
+        // The chosen status is still read through the normaliser. It now comes
+        // from the view model rather than the fold, so a status this build
+        // draws no chip for can no longer arrive from an older build's saved
+        // value — but the guard is what says the list is never narrowed to a
+        // status with no chip to press to widen it again, and that is still
+        // the rule.
+        filter = ChatTaskFilter(ChatTaskStatus.normaliseFilter(panel.filter.status), panel.filter.hideFinished),
+        onFilterChange = viewModel::narrowTasks,
         openTask = openTask,
         onOpenTask = { task ->
-            openTaskId = task.id
+            viewModel.openTask(task.id)
             // A new task starts with an empty request rather than the last
             // one's words, which belonged to a different task — and with its
             // own key, so the two are never stored as one.
@@ -337,7 +337,7 @@ fun ChatScreen(api: ApiClient) {
             viewModel.clearTaskMaterials()
         },
         onCloseTask = {
-            openTaskId = null
+            viewModel.closeTask()
             turnsOpen = false
             viewModel.dismissTaskReviewAnswer()
             viewModel.clearTaskTurns()
