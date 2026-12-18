@@ -216,6 +216,63 @@ class ChatTaskReviewAnswerTest {
         assertEquals(0, server.requestCount)
     }
 
+    // 레일이 선 칸도 같은 자리에 함께 있다. 화면이 들고 있으면 탭을 떠날 때
+    // ① 로 되감겨, 상세는 열려 있는데 창은 대화에 서 있는 어긋난 자리가 된다.
+    @Test
+    fun theRailStandsOnTheConversationUntilSomebodyStepsForward() = runTest {
+        val vm = ChatViewModel(api())
+
+        assertEquals("레일은 대화에서 시작한다", ChatRailStage.Chat, vm.panel.value.railStage)
+
+        vm.stepRail(ChatRailStage.List)
+        assertEquals(ChatRailStage.List, vm.panel.value.railStage)
+        vm.stepRail(ChatRailStage.Chat)
+        assertEquals("뒤로도 같은 길이다", ChatRailStage.Chat, vm.panel.value.railStage)
+        // 칸을 옮기는 것은 읽는 것이 아니다.
+        assertEquals(0, server.requestCount)
+    }
+
+    // 상세로 들어가는 것은 레일에서 ③ 으로 가는 것이기도 하다 — 둘이 따로 움직이면
+    // 탭을 다녀왔을 때 열어 둔 상세가 창 밖에 서 있다(AC10).
+    @Test
+    fun steppingIntoATaskStandsTheRailOnItsDetail() = runTest {
+        val vm = ChatViewModel(api())
+        vm.stepRail(ChatRailStage.List)
+
+        vm.openTask("t2")
+
+        assertEquals("t2", vm.panel.value.openTaskId)
+        assertEquals(ChatRailStage.Detail, vm.panel.value.railStage)
+        assertEquals(0, server.requestCount)
+    }
+
+    // 상세가 닫히면 레일도 목록으로 물러난다 — 작업이 기록에서 사라져 닫히는
+    // 경우가 있어, 그대로 두면 빈 상세 칸이 창에 서 있게 된다.
+    @Test
+    fun closingATaskStepsTheRailBackToTheList() = runTest {
+        val vm = ChatViewModel(api())
+        vm.openTask("t4")
+
+        vm.closeTask()
+
+        assertNull(vm.panel.value.openTaskId)
+        assertEquals(ChatRailStage.List, vm.panel.value.railStage)
+    }
+
+    // 다만 대화 칸에 서 있는 사람을 끌어오지는 않는다 — 열어 둔 작업이 조용히
+    // 닫히는 일이 창을 움직이는 일이 되어서는 안 된다.
+    @Test
+    fun closingATaskFromTheConversationLeavesTheRailAlone() = runTest {
+        val vm = ChatViewModel(api())
+        vm.openTask("t4")
+        vm.stepRail(ChatRailStage.Chat)
+
+        vm.closeTask()
+
+        assertNull(vm.panel.value.openTaskId)
+        assertEquals(ChatRailStage.Chat, vm.panel.value.railStage)
+    }
+
     // 작업 기록을 다시 읽는 것은 자리를 움직이지 않는다 — 폴링이 한 바퀴 돌 때마다
     // 열어 둔 상세가 닫히거나 좁힌 목록이 넓어지면 안 된다.
     @Test

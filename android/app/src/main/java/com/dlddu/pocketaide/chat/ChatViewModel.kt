@@ -238,7 +238,8 @@ data class ChatStopUiState(
 
 /**
  * Where the chat tab is standing in its task panel: whether the panel is open,
- * how its list is narrowed, and which task's detail it is showing.
+ * how its list is narrowed, which task's detail it is showing, and which column
+ * of the rail (대화 · 작업 목록 · 작업 상세) the window is standing on.
  *
  * This is the tab's position rather than the screen's, which is why it is kept
  * here instead of by the composition that draws it. A tab in RootScreen is one
@@ -256,6 +257,12 @@ data class ChatPanelUiState(
     // row: the row is resolved from the ledger on every read, so a task that
     // leaves the ledger closes instead of freezing here.
     val openTaskId: String? = null,
+    // 레일 위에서 창이 서 있는 칸. 여기 있는 이유는 위와 같다 — 탭을 다녀와도
+    // **보던 칸 그대로**여야 열어 둔 상세가 그 자리에 있다(AC10). 화면이 들고
+    // 있으면 탭을 떠날 때 칸이 ① 로 되감겨, 상세는 열려 있는데 창은 대화에 서
+    // 있는 어긋난 자리가 된다. 폭 분기 바깥이기도 해서 창이 넓어지거나 좁아져도
+    // 단계는 유지된다.
+    val railStage: ChatRailStage = ChatRailStage.Chat,
 )
 
 class ChatViewModel(private val api: ApiClient) : ViewModel() {
@@ -593,11 +600,31 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
      * screen is what decides which reads that position asks for.
      */
     fun openTask(taskId: String) {
-        _panel.update { it.copy(openTaskId = taskId) }
+        // 상세로 들어가는 것은 레일에서 상세 칸으로 가는 것이기도 하다. 둘이 따로
+        // 움직이면 탭을 다녀왔을 때 「열어 둔 상세」가 열린 채로 창 밖에 서 있다.
+        _panel.update { it.copy(openTaskId = taskId, railStage = ChatRailStage.Detail) }
     }
 
     fun closeTask() {
-        _panel.update { it.copy(openTaskId = null) }
+        // 상세가 닫히면 레일도 목록 칸으로 물러난다 — 작업이 기록에서 사라져
+        // 닫히는 경우가 있어서, 그대로 두면 빈 상세 칸이 서 있게 된다. 아직
+        // 상세 칸에 서 있을 때만 물러나므로, 대화 칸에 있던 사람을 끌어오지는
+        // 않는다.
+        _panel.update {
+            it.copy(
+                openTaskId = null,
+                railStage = if (it.railStage == ChatRailStage.Detail) {
+                    ChatRailStage.List
+                } else {
+                    it.railStage
+                },
+            )
+        }
+    }
+
+    /** 레일을 다른 칸으로 옮긴다 — 어느 칸으로 갈지는 화면이 정한다. */
+    fun stepRail(stage: ChatRailStage) {
+        _panel.update { it.copy(railStage = stage) }
     }
 
     /**
