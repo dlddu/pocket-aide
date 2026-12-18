@@ -11,8 +11,15 @@ final class ChatViewModel: ObservableObject {
     @Published private(set) var isSending = false
     @Published private(set) var isRefreshing = false
     @Published private(set) var isSyncing = false
+    @Published private(set) var isArchiving = false
     @Published var notice: String?
     @Published private(set) var error: ChatError?
+    @Published var archiveError: ChatArchiveError?
+    // The composer's unsent words, which the field writes straight into. They
+    // live here, not in the tab's view, because this view model outlives the
+    // view (PRD-AI채팅.AC14). Only `text` is writable — which conversation the
+    // words belong to is settled by a read, in `applyView`.
+    @Published var draft = ChatDraft()
 
     static let replyPollNanos: UInt64 = 1_500_000_000
     static let idlePollNanos: UInt64 = 15_000_000_000
@@ -46,6 +53,18 @@ final class ChatViewModel: ObservableObject {
     // reply is in progress, queued or sending — only guarded against itself
     // (rapid taps).
     var canSync: Bool { hasLoaded && !isSyncing }
+
+    /// The session answering this conversation, which is what an archive names
+    /// (PRD-1 AC15). Empty until the first message opens one.
+    var sessionID: String { conversation?.sessionID ?? "" }
+
+    /// Whether there is a session to hand back. Off before the first message
+    /// opens one, and off for the states the server refuses anyway — a reply in
+    /// progress or a message waiting, either of which would restore the session
+    /// right after it was archived (PRD-1 AC15).
+    var canArchive: Bool {
+        hasLoaded && !sessionID.isEmpty && !isArchiving && !isSending && !isReplying && queued == nil
+    }
 
     func pollWhileVisible() async {
         while !Task.isCancelled {
@@ -112,8 +131,26 @@ final class ChatViewModel: ObservableObject {
         messages = merging ? messages.merging(view.messages) : view.messages
         pending = view.pending
         queued = view.queued
+        // Which conversation the unsent words belong to is settled here, where
+        // the conversation itself arrives — a read that turns out to be another
+        // conversation drops them instead of offering them under it.
+        draft = draft.belonging(to: view.conversation.id)
         let newest = view.messages.last?.id ?? 0
         cursor = merging ? max(cursor ?? 0, newest) : newest
+    }
+
+    /// Sends what is in the composer and clears it only once the backend has
+    /// taken it, so a failure leaves the words to retry.
+    ///
+    /// Only the words that went out are cleared: the field stays editable while
+    /// a send is in flight, and clearing outright would swallow whatever was
+    /// typed in the meantime.
+    @discardableResult
+    func sendDraft() async -> Bool {
+        let sent = draft.text
+        guard await send(sent) else { return false }
+        if draft.text == sent { draft.text = "" }
+        return true
     }
 
     func send(_ content: String) async -> Bool {
@@ -184,6 +221,39 @@ final class ChatViewModel: ObservableObject {
             notice = try await api.refreshChatPlugins().notice
         } catch {
             self.error = ChatError(error, refreshing: true)
+        }
+    }
+
+    /// Hands back the environment of `sessionID` — the session the confirmation
+    /// named (PRD-1 AC15).
+    ///
+    /// The id comes from the confirmation rather than from the state as it is
+    /// now: drawing the confirmation and tapping it are two steps, and if
+    /// another session took over the conversation in between, the server
+    /// refuses rather than archiving the one that took over.
+    ///
+    /// The conversation is re-read afterwards either way: on success because
+    /// the history and the session it points at are untouched and the screen
+    /// should show that (PRD-1 AC4), and on the two refusals that mean the
+    /// screen's idea of the session is stale. Nothing here touches the draft —
+    /// a refusal must not cost the words somebody is in the middle of writing.
+    @discardableResult
+    func archive(sessionID: String) async -> Bool {
+        guard let api, !sessionID.isEmpty, canArchive else { return false }
+        isArchiving = true
+        error = nil
+        notice = nil
+        archiveError = nil
+        defer { isArchiving = false }
+        do {
+            notice = try await api.archiveChatSession(sessionID: sessionID).notice
+            await load()
+            return true
+        } catch {
+            let failure = ChatArchiveError(error)
+            archiveError = failure
+            if failure.rereadsConversation { await load() }
+            return false
         }
     }
 }

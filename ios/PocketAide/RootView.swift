@@ -17,6 +17,11 @@ struct RootView: View {
     @StateObject private var scratchpad: ScratchpadViewModel
     @StateObject private var approvals: ApprovalsViewModel
     @StateObject private var commitStatuses: CommitStatusRequestsViewModel
+    // The chat tab's own model is held here for the same reason as these: a
+    // tab's view can go away, and the message being written must not go with
+    // it (PRD-AI채팅.AC14). It stays idle until the tab appears — the tab's own
+    // task is what hands it the API client and starts the polling.
+    @StateObject private var chat: ChatViewModel
 
     private static let approvalBadgeAppearance: Void = {
         let badge = UIColor { traits in
@@ -50,6 +55,7 @@ struct RootView: View {
         _scratchpad = StateObject(wrappedValue: ScratchpadViewModel(api: nil))
         _approvals = StateObject(wrappedValue: ApprovalsViewModel(api: nil))
         _commitStatuses = StateObject(wrappedValue: CommitStatusRequestsViewModel(api: nil))
+        _chat = StateObject(wrappedValue: ChatViewModel(api: nil))
     }
 
     var body: some View {
@@ -112,12 +118,11 @@ struct RootView: View {
     }
 
     private var signedInTabs: some View {
+        // 탭 선언 순서가 곧 하단 노출 순서다 — 앞 4개 + 「더 보기」만 탭 바에 서고 나머지는 「더 보기」 목록으로 간다.
+        // tokens.md §7 「하단 노출 개정 (알림 기록 넷째 칸, 2026-12-17)」.
         TabView(selection: $selectedTab) {
-            Tab("다짐", systemImage: "heart.fill", value: RootTab.affirmations) {
-                AffirmationsView()
-            }
             Tab("채팅", systemImage: "bubble.left.and.bubble.right", value: RootTab.chat) {
-                ChatTab()
+                ChatTab(viewModel: chat)
             }
             Tab("승인", systemImage: "checkmark.shield", value: RootTab.approval) {
                 ApprovalsView(viewModel: approvals, openedApprovalID: $openedApprovalID)
@@ -125,6 +130,12 @@ struct RootView: View {
             .badge(approvals.pendingCount)
             Tab("세션", systemImage: "terminal", value: RootTab.sessions) {
                 SessionsView()
+            }
+            Tab("알림 기록", systemImage: "bell", value: RootTab.notifications) {
+                ExternalNotificationsView(reloadToken: notificationsReloadToken, openedNotificationID: $openedNotificationID)
+            }
+            Tab("다짐", systemImage: "heart.fill", value: RootTab.affirmations) {
+                AffirmationsView()
             }
             Tab("PR 모니터", systemImage: "checkmark.seal", value: RootTab.prMonitor) {
                 PRMonitorView(highlightedEventID: $highlightedEventID)
@@ -141,9 +152,6 @@ struct RootView: View {
             }
             Tab("루틴", systemImage: "arrow.triangle.2.circlepath", value: RootTab.routines) {
                 RoutinesTab()
-            }
-            Tab("알림 기록", systemImage: "bell", value: RootTab.notifications) {
-                ExternalNotificationsView(reloadToken: notificationsReloadToken, openedNotificationID: $openedNotificationID)
             }
             Tab("커밋 상태", systemImage: "arrow.triangle.branch", value: RootTab.commitStatus) {
                 CommitStatusRequestsView(viewModel: commitStatuses, openedRequestID: $openedCommitStatusID)
