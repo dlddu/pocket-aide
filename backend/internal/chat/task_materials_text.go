@@ -1,21 +1,16 @@
 // Reading the few things a reviewer needs out of what the author actually
 // wrote (PRD-AI채팅 AC10, 검토 자료).
-//
 // The agreed turn (platform AC-N9) has no column for "this was decided" and
 // none for an alternative's advantages and drawbacks, and that schema is not
 // ours to extend. But an author who has weighed two options does write them
 // down — in the turn's own `response`, or in the parent's `explanation`. So this
 // reads those two fields, and only where the author marked what they were
 // writing.
-//
 // "Marked" is the whole point. Two shapes count, both of which a person has to
 // choose deliberately:
-//
 //  1. a Markdown table whose header names 대안 · 장점 · 단점, and
 //  2. a 「대안별 장단점」 section whose items carry 장점/단점 labels.
-//
 // Decisions are read the same way, from a 「결정 사항」 section and nowhere else.
-//
 // Everything outside those markers stays unread. A paragraph of explanation that
 // happens to sound conclusive is not a decision; a sentence on a choice button
 // is not a trade-off. Guessing either would put a position in the author's mouth
@@ -245,7 +240,6 @@ func startsWithSideWord(item string) bool {
 }
 
 // labelled splits `장점: 빠르다` or `장점 — 빠르다` into its label and value.
-//
 // The label has to start the line *and* be followed by a separator, a space, or
 // nothing. That second half matters: without it 「장점이 많다」 would parse as
 // the label 장점 with the value 「이 많다」, which is a sentence being read as a
@@ -276,7 +270,6 @@ func labelled(item string, labels []string) (string, string, bool) {
 	return "", "", false
 }
 
-// --- tables ---
 
 type mdTable struct {
 	header []string
