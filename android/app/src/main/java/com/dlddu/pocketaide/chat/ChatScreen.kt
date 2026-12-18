@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -130,18 +131,22 @@ fun ChatScreen(api: ApiClient) {
     val taskMaterials by viewModel.taskMaterials.collectAsStateWithLifecycle()
     val draft by viewModel.draft.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
-    // The panel's open/closed choice survives a fold, a rotation and a trip
-    // through the back stack, so it is not lost by the layout changing under
-    // the user. The composer's draft outlives more than that — leaving the tab
-    // takes this whole screen out of composition — so it is kept by the view
-    // model instead (PRD-AI채팅.AC14).
-    var panelOpen by rememberSaveable { mutableStateOf(true) }
-    // How the panel is being looked at, and which task is open, kept the same
-    // way for the same reason: a fold or a rotation must not silently widen a
-    // narrowed list or close a task the user was working on.
-    var filterStatus by rememberSaveable { mutableStateOf<String?>(null) }
-    var hideFinished by rememberSaveable { mutableStateOf(false) }
-    var openTaskId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Two things on this screen outlive a fold, a rotation and a trip through
+    // the back stack — and more than that, because stepping to another tab
+    // takes this whole screen out of composition. So the view model keeps both,
+    // beside the reading position it already holds for the same reason:
+    //  - the composer's draft, read above, which is one unsent sentence
+    //    (PRD-AI채팅.AC14);
+    //  - and where the task panel is standing — its open/closed choice, how its
+    //    list is narrowed, which task's detail is open, and which column of the
+    //    rail the window is standing on (PRD-AI채팅.AC10).
+    // Coming back stands on the same task's detail — which is the rail's third
+    // column, so the column has to come back with it — and a fold or a rotation
+    // still must not silently widen a narrowed list or close a task the user
+    // was working on. The column is read here, outside the width branch, so a
+    // window that grows or shrinks keeps the step it was on.
+    val panel by viewModel.panel.collectAsStateWithLifecycle()
+    val openTaskId = panel.openTaskId
     // Whether the open task's exchanges are open. It is not saved across a
     // fold or a rotation on purpose: reopening them is one tap, and restoring
     // them open would read a long exchange that nobody asked for again. Closed
@@ -205,7 +210,7 @@ fun ChatScreen(api: ApiClient) {
     // the panel has an answer, so a read in flight closes nothing.
     LaunchedEffect(openTaskId, tasks.hasLoaded, openTask == null) {
         if (openTaskId != null && openTask == null && tasks.hasLoaded) {
-            openTaskId = null
+            viewModel.closeTask()
             requestDraft = ""
             requestKey = newTaskReviewAnswerKey()
             requestChoiceTurnId = 0L
@@ -243,8 +248,10 @@ fun ChatScreen(api: ApiClient) {
         onCancelQueued = viewModel::cancelQueued,
         listState = messageList,
         memory = viewModel.scrollMemory,
-        panelOpen = panelOpen,
-        onTogglePanel = { panelOpen = !panelOpen },
+        panelOpen = panel.open,
+        onTogglePanel = viewModel::togglePanel,
+        stage = panel.railStage,
+        onStage = viewModel::stepRail,
         pollTasks = {
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 viewModel.pollTasksWhileVisible()
@@ -313,19 +320,19 @@ fun ChatScreen(api: ApiClient) {
             stopDraft = ""
             viewModel.closeRequests()
         },
-        // The saved status is read through the fold, because what a phone has
-        // saved was written by whichever build last ran here: a status this one
-        // no longer draws a chip for would narrow the list with no chip to
-        // press to widen it again.
-        filter = ChatTaskFilter(ChatTaskStatus.normaliseFilter(filterStatus), hideFinished),
-        onFilterChange = {
-            filterStatus = it.status
-            hideFinished = it.hideFinished
-        },
+        // The chosen status is still read through the normaliser. It now comes
+        // from the view model rather than the fold, so a status this build
+        // draws no chip for can no longer arrive from an older build's saved
+        // value — but the guard is what says the list is never narrowed to a
+        // status with no chip to press to widen it again, and that is still
+        // the rule.
+        filter = ChatTaskFilter(ChatTaskStatus.normaliseFilter(panel.filter.status), panel.filter.hideFinished),
+        onFilterChange = viewModel::narrowTasks,
         onTogglePin = viewModel::toggleTaskPin,
         openTask = openTask,
         onOpenTask = { task ->
-            openTaskId = task.id
+            // 레일도 함께 상세 칸으로 간다 — 그 한 걸음은 `openTask` 안에 있다.
+            viewModel.openTask(task.id)
             // A new task starts with an empty request rather than the last
             // one's words, which belonged to a different task — and with its
             // own key, so the two are never stored as one.
@@ -344,7 +351,7 @@ fun ChatScreen(api: ApiClient) {
             viewModel.clearTaskMaterials()
         },
         onCloseTask = {
-            openTaskId = null
+            viewModel.closeTask()
             turnsOpen = false
             viewModel.dismissTaskReviewAnswer()
             viewModel.clearTaskTurns()
@@ -442,6 +449,10 @@ internal fun ChatPanes(
     memory: ChatScrollMemory = remember { ChatScrollMemory() },
     panelOpen: Boolean,
     onTogglePanel: () -> Unit,
+    // 레일 위의 자리와 그것을 옮기는 길. 기본값이 있어 레이아웃만 보는 호출자는
+    // 첫 칸에서 시작한다.
+    stage: ChatRailStage = ChatRailStage.Chat,
+    onStage: (ChatRailStage) -> Unit = {},
     // Runs for exactly as long as the panel is on screen.
     pollTasks: suspend () -> Unit,
     taskListState: androidx.compose.foundation.lazy.LazyListState,
@@ -512,12 +523,21 @@ internal fun ChatPanes(
             .imePadding()
             .testTag("chat.screen"),
     ) {
-        val wide = isWideChatWindow(maxWidth)
+        // 중첩된 Column/Box 안에서는 BoxWithConstraints 의 maxWidth 가 암시적
+        // 수신자로 잡히지 않는다. 창 폭은 여기서 한 번 집어 두고 그 값을 쓴다.
+        val windowWidth = maxWidth
+        val wide = isWideChatWindow(windowWidth)
         // In a wide window the monitor takes the side pane, which the task list
         // and a task's detail share: the three are steps in one pane, never two
         // panels stacked, so the conversation keeps its half either way.
         val monitorInPane = wide && monitorOpen
-        val panelShown = wide && panelOpen && !monitorInPane
+        // 모니터가 옆 칸을 차지하는 동안에는 레일을 쓰지 않는다 — 그때의 배치는
+        // 예전 그대로 대화 | 모니터다.
+        val railShown = !monitorInPane
+        val reduceMotion = rememberReduceMotion()
+        // 목록 칸이 창 안에 있을 때만 읽는다. 「보이지 않는 창은 네트워크를 쓰지
+        // 않는다」는 계약은 레일이 되어도 같다.
+        val panelShown = railShown && ChatRailStage.List in ChatRail.visible(stage, wide)
 
         // Polling follows what is on screen: this effect exists only while the
         // panel does, so a narrow window or a collapsed panel costs no requests
@@ -531,68 +551,67 @@ internal fun ChatPanes(
 
         Column(Modifier.fillMaxSize()) {
         ChatMonitorSummaryLine(state = monitor, onOpen = onToggleMonitor)
-        Row(Modifier.fillMaxWidth().weight(1f)) {
-            Conversation(
-                state = state,
-                draft = draft,
-                onDraftChange = onDraftChange,
-                onSend = onSend,
-                onSync = onSync,
-                onRefresh = onRefresh,
-                onDismissNotice = onDismissNotice,
-                onCancelQueued = onCancelQueued,
-                listState = listState,
-                memory = memory,
-                // The toggle belongs to the wide layout only; a narrow window
-                // has no second pane to open.
-                panelOpen = if (wide) panelOpen else null,
-                onTogglePanel = onTogglePanel,
-                onOpenRequests = onOpenRequests,
-                modifier = Modifier.weight(DesignTokens.Split.paneWeight),
-            )
-            if (monitorInPane) {
-                Box(
-                    Modifier
-                        .fillMaxHeight()
-                        .width(DesignTokens.Split.rule)
-                        .background(DesignTokens.Colors.rule(CHAT_AREA)),
-                )
-                Box(Modifier.weight(DesignTokens.Split.paneWeight).fillMaxHeight()) {
-                    // Back belongs to the step the person took, so it returns to
-                    // the task pane rather than leaving the chat tab.
-                    BackHandler(onBack = onToggleMonitor)
-                    ChatMonitorPanel(
-                        state = monitor,
-                        listState = monitorListState,
-                        onOpenLog = onOpenMonitorLog,
-                        onRetry = onRetryMonitor,
-                    )
-                }
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+        if (railShown) {
+            // 뒤로 가기는 레일을 한 칸 되돌린다. 첫 칸에서는 넘겨, 탭을 떠나는
+            // 평소 동작이 된다.
+            val previous = ChatRail.back(stage)
+            BackHandler(enabled = previous != null) { previous?.let(onStage) }
+            // 단계가 바뀌면 지금 무엇이 보이는지 말해 준다 — 화면이 미끄러지는
+            // 것은 보이지 않는 사람에게는 아무 일도 아니기 때문이다.
+            val view = LocalView.current
+            LaunchedEffect(stage, wide) {
+                view.announceForAccessibility(chatRailAnnouncement(stage, wide))
             }
-            if (panelShown) {
-                Box(
-                    Modifier
-                        .fillMaxHeight()
-                        .width(DesignTokens.Split.rule)
-                        .background(DesignTokens.Colors.rule(CHAT_AREA)),
-                )
-                // 1:1 — the same weight as the conversation beside it. The pane
-                // shows the list or one task's detail, never both: the detail is
-                // a step into the same pane, so the conversation keeps its half.
-                Box(Modifier.weight(DesignTokens.Split.paneWeight).fillMaxHeight()) {
-                    if (openTask == null) {
-                        ChatTaskPanel(
-                            state = tasks,
-                            filter = filter,
-                            onFilterChange = onFilterChange,
-                            onSelect = onOpenTask,
-                            onTogglePin = onTogglePin,
-                            listState = taskListState,
-                        )
-                    } else {
-                        // Back belongs to the step the user took, so it returns
-                        // to the list instead of leaving the chat tab.
-                        BackHandler(onBack = onCloseTask)
+            ChatRailPanes(
+                stage = stage,
+                wide = wide,
+                window = windowWidth,
+                reduceMotion = reduceMotion,
+                chat = {
+                    Conversation(
+                        state = state,
+                        draft = draft,
+                        onDraftChange = onDraftChange,
+                        onSend = onSend,
+                        onSync = onSync,
+                        onRefresh = onRefresh,
+                        onDismissNotice = onDismissNotice,
+                        onCancelQueued = onCancelQueued,
+                        listState = listState,
+                        memory = memory,
+                        // 레일에는 접는 토글이 없다 — 다음 칸으로 나아가는 길만 있다.
+                        panelOpen = null,
+                        onTogglePanel = onTogglePanel,
+                        onOpenRequests = onOpenRequests,
+                        // 목록이 이미 창 안에 서 있으면(넓은 창의 ② 칸) 이 길은
+                        // 걷어 낸다 — 누를 수 있는데 아무 일도 않는 버튼이 된다.
+                        onOpenList = if (panelShown) {
+                            null
+                        } else {
+                            { onStage(ChatRailStage.List) }
+                        },
+                        // 이미 고른 작업이 있으면 목록을 건너뛰고 바로 상세로.
+                        onOpenDetail = if (openTask != null) {
+                            { onStage(ChatRailStage.Detail) }
+                        } else {
+                            null
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                },
+                list = {
+                    ChatTaskPanel(
+                        state = tasks,
+                        filter = filter,
+                        onFilterChange = onFilterChange,
+                        onSelect = onOpenTask,
+                        onTogglePin = onTogglePin,
+                        listState = taskListState,
+                    )
+                },
+                detail = {
+                    if (openTask != null) {
                         ChatTaskDetailPane(
                             task = openTask,
                             draft = requestDraft,
@@ -608,20 +627,55 @@ internal fun ChatPanes(
                             materials = materials,
                             onLoadMaterials = onLoadMaterials,
                             onRetryMaterials = onRetryMaterials,
-                            // A recorded address opens in the browser. A row
-                            // without one is not a tap at all, so nothing here
-                            // can navigate to a guessed address.
                             onOpenArtifact = { artifact ->
                                 if (artifact.openable) uriHandler.openUri(artifact.url)
                             },
-                            // No reply gate: the request becomes the task's next
-                            // turn, not part of the reply being written.
                             onStore = onStoreRequest,
-                            onBack = onCloseTask,
+                            // 뒤로는 목록으로 — 고른 작업은 그대로 둔다. 그래야
+                            // 목록의 선택 표시가 남고 「상세로 바로」가 살아 있다.
+                            onBack = { onStage(ChatRailStage.List) },
                         )
                     }
-                }
+                },
+            )
+        } else {
+        // 모니터가 옆 칸일 때의 배치 — 예전 그대로 대화 | 모니터 1:1.
+        Row(Modifier.fillMaxSize()) {
+            Conversation(
+                state = state,
+                draft = draft,
+                onDraftChange = onDraftChange,
+                onSend = onSend,
+                onSync = onSync,
+                onRefresh = onRefresh,
+                onDismissNotice = onDismissNotice,
+                onCancelQueued = onCancelQueued,
+                listState = listState,
+                memory = memory,
+                panelOpen = if (wide) panelOpen else null,
+                onTogglePanel = onTogglePanel,
+                onOpenRequests = onOpenRequests,
+                modifier = Modifier.weight(DesignTokens.Split.paneWeight),
+            )
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .width(DesignTokens.Split.rule)
+                    .background(DesignTokens.Colors.rule(CHAT_AREA)),
+            )
+            Box(Modifier.weight(DesignTokens.Split.paneWeight).fillMaxHeight()) {
+                // Back belongs to the step the person took, so it returns to
+                // the task pane rather than leaving the chat tab.
+                BackHandler(onBack = onToggleMonitor)
+                ChatMonitorPanel(
+                    state = monitor,
+                    listState = monitorListState,
+                    onOpenLog = onOpenMonitorLog,
+                    onRetry = onRetryMonitor,
+                )
             }
+        }
+        }
         }
         }
 
@@ -703,6 +757,10 @@ private fun Conversation(
     panelOpen: Boolean?,
     onTogglePanel: () -> Unit,
     onOpenRequests: () -> Unit = {},
+    // 레일의 다음 칸으로 나아가는 길. 목록은 언제나 열 수 있고, 상세는 이미 고른
+    // 작업이 있을 때만 — 그때는 목록을 건너뛴다.
+    onOpenList: (() -> Unit)? = null,
+    onOpenDetail: (() -> Unit)? = null,
     modifier: Modifier,
 ) {
     Column(modifier.fillMaxHeight().testTag("chat.messages.pane")) {
@@ -711,6 +769,8 @@ private fun Conversation(
             onSync = onSync,
             onRefresh = onRefresh,
             panelOpen = panelOpen,
+            onOpenList = onOpenList,
+            onOpenDetail = onOpenDetail,
             onTogglePanel = onTogglePanel,
             onOpenRequests = onOpenRequests,
         )
@@ -732,6 +792,8 @@ private fun Header(
     // panelOpen is null in a narrow window, which has no second pane to open,
     // so no toggle is drawn there at all.
     panelOpen: Boolean? = null,
+    onOpenList: (() -> Unit)? = null,
+    onOpenDetail: (() -> Unit)? = null,
     onTogglePanel: () -> Unit = {},
     onOpenRequests: () -> Unit = {},
 ) {
@@ -768,6 +830,25 @@ private fun Header(
         }
         if (panelOpen != null) {
             PanelToggle(panelOpen, onTogglePanel, Modifier.padding(end = DesignTokens.Spacing.sm))
+        }
+        // 레일에서는 접는 토글 대신 다음 칸으로 가는 길이 선다.
+        if (onOpenDetail != null) {
+            RailStep(
+                label = "상세로 바로",
+                description = "보던 작업 상세로 바로 가기",
+                tag = "chat.rail.toDetail",
+                onClick = onOpenDetail,
+                modifier = Modifier.padding(end = DesignTokens.Spacing.sm),
+            )
+        }
+        if (onOpenList != null) {
+            RailStep(
+                label = "작업 목록",
+                description = "작업 목록 열기",
+                tag = "chat.rail.toList",
+                onClick = onOpenList,
+                modifier = Modifier.padding(end = DesignTokens.Spacing.sm),
+            )
         }
         // 동기화·스킬 새로고침 두 아이콘 버튼을 간격으로 묶는다
         // (docs/design-system/components.md ScreenHeader action 슬롯).
@@ -806,6 +887,43 @@ private fun Header(
 }
 
 /** Collapses and reopens the task panel. Wide layout only. */
+/**
+ * 레일의 다음 칸으로 가는 버튼. 접는 토글과 달리 **방향이 하나**라서, 화살표도
+ * 오른쪽 하나뿐이다 — 누르면 창이 그쪽으로 밀린다.
+ */
+@Composable
+private fun RailStep(
+    label: String,
+    description: String,
+    tag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val accent = DesignTokens.Colors.accent(CHAT_AREA)
+    Row(
+        modifier
+            .clip(RoundedCornerShape(DesignTokens.Radius.chip))
+            .border(RULE_WIDTH, accent, RoundedCornerShape(DesignTokens.Radius.chip))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = DesignTokens.Spacing.md, vertical = DesignTokens.Spacing.xs)
+            .semantics { contentDescription = description }
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
+            color = accent,
+        )
+        Icon(
+            Icons.Outlined.KeyboardArrowRight,
+            contentDescription = null,
+            tint = accent,
+            modifier = Modifier.size(HEADER_ICON_SIZE),
+        )
+    }
+}
+
 @Composable
 private fun PanelToggle(open: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
     val ink = DesignTokens.Colors.ink(CHAT_AREA)
