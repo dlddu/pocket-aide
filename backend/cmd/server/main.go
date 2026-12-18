@@ -222,6 +222,10 @@ func main() {
 		// own conversation and so is a person's explicit gesture, never
 		// something the panel pulls while it is on screen.
 		p.Get("/api/chat/monitor", handlers.GetChatMonitor(chatEngine))
+		// The monitor's regular round — whether it is coming back, and the
+		// switch for it (platform AC-P5). The switch changes a schedule, not a
+		// conversation: it queues the monitor nothing.
+		p.Put("/api/chat/monitor/round", handlers.PutChatMonitorRound(chatEngine))
 		p.Get("/api/chat/monitor/turns/{receipt}", handlers.GetChatMonitorTurn(chatEngine))
 		// Which of this person's own recent requests the session is running, and
 		// an intent to wind down the one of them they name (AC12). The intent is

@@ -87,9 +87,18 @@ data class ChatMonitorUiState(
     val view: ChatMonitor? = null,
     val hasLoaded: Boolean = false,
     val error: ChatMonitorError? = null,
+    // A switch of the regular round is in flight. It disables the buttons so
+    // one press cannot become two requests, and it is separate from [isLoading]
+    // because the panel is fully readable while it is true.
+    val roundBusy: Boolean = false,
+    // Why the last switch was refused. Cleared when the next one is sent, so a
+    // sentence from an attempt a person has moved on from is never left under
+    // the button.
+    val roundError: ChatMonitorRoundError? = null,
 ) {
     val isLoading: Boolean get() = !hasLoaded && error == null
     val summary: ChatMonitorSummary? get() = view?.summary()
+    val roundState: ChatMonitorRoundState? get() = view?.roundState()
 }
 
 /**
@@ -395,6 +404,45 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
             // monitor's queue is on the session's own volume — clearing it
             // would draw a failed request as an empty monitor.
             _monitor.update { it.copy(hasLoaded = true, error = ChatMonitorError.from(e)) }
+        }
+    }
+
+    /**
+     * Turns the monitor's regular round on or off (platform AC-P5).
+     *
+     * [enabled] is the state asked for, never a flip of what is on screen: a
+     * panel drawn before the round changed under it would otherwise switch it
+     * the wrong way. The platform answers with the whole panel re-read, and that
+     * answer replaces the view — so what is shown after a press is what the
+     * platform holds, including a press that changed nothing.
+     *
+     * A switch in flight blocks a second one. It queues the monitor nothing:
+     * the round's first pass is started by the platform's own timer in the
+     * monitor's conversation.
+     */
+    fun setMonitorRound(enabled: Boolean) {
+        if (_monitor.value.roundBusy) return
+        _monitor.update { it.copy(roundBusy = true, roundError = null) }
+        viewModelScope.launch {
+            val mine = ++monitorReadSeq
+            try {
+                val view = api.setChatMonitorRound(enabled)
+                // A read that started before this switch must not land on top
+                // of its answer, which is why the switch takes a sequence too.
+                if (mine != monitorReadSeq) return@launch
+                _monitor.update {
+                    it.copy(view = view, hasLoaded = true, error = null, roundBusy = false, roundError = null)
+                }
+            } catch (e: CancellationException) {
+                _monitor.update { it.copy(roundBusy = false) }
+                throw e
+            } catch (e: Exception) {
+                if (mine != monitorReadSeq) return@launch
+                // The view is kept: the round did not stop existing because
+                // this switch was refused, and blanking the panel would hide
+                // the state the person is deciding about.
+                _monitor.update { it.copy(roundBusy = false, roundError = ChatMonitorRoundError.from(e)) }
+            }
         }
     }
 
