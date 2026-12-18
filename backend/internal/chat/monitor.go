@@ -58,6 +58,11 @@ type MonitorView struct {
 	Paired   bool             `json:"paired"`
 	Lane     *MonitorLane     `json:"lane,omitempty"`
 	Activity *MonitorActivity `json:"activity,omitempty"`
+	// Round is the monitor's regular round — whether it is coming back at all
+	// (platform AC-P5, monitor_round.go). The two halves above say what the
+	// lane is doing now, which cannot tell a monitor resting between rounds
+	// from one with no rounds left; this says which of the two it is.
+	Round *MonitorRound `json:"round,omitempty"`
 }
 
 // MonitorLane is the monitor's own answer about itself.
@@ -164,10 +169,10 @@ func (e *Engine) Monitor(ctx context.Context, userID int64) (MonitorView, error)
 	if err != nil {
 		return MonitorView{}, err
 	}
-	if conv.platformSessionID == "" {
+	if conv.PlatformSessionID == "" {
 		return MonitorView{SessionID: "", Paired: false}, nil
 	}
-	return e.monitorOf(ctx, conv.platformSessionID)
+	return e.monitorOf(ctx, conv.PlatformSessionID)
 }
 
 func (e *Engine) monitorOf(ctx context.Context, sessionID string) (MonitorView, error) {
@@ -226,6 +231,9 @@ func (e *Engine) monitorOf(ctx context.Context, sessionID string) (MonitorView, 
 		return activity.Turns[i].Turn > activity.Turns[j].Turn
 	})
 	out.Activity = &activity
+	// The round is its own hop and its own half: one that could not be read
+	// leaves the two above standing rather than failing the panel (AC-P5).
+	out.Round = e.monitorRoundOf(ctx, sessionID)
 	return out, nil
 }
 

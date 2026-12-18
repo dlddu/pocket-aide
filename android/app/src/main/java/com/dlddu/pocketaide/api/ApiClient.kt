@@ -100,6 +100,17 @@ class ApiClient(
         authenticated: Boolean = true,
     ): O = decode(response, send("PATCH", path, encode(request, body), authenticated))
 
+    // PUT states what the caller wants, so repeating it is safe. It is here for
+    // switches whose press must not toggle on a retry (the monitor's regular
+    // round), where POST would make a second press a second change.
+    suspend fun <I, O> put(
+        path: String,
+        body: I,
+        request: KSerializer<I>,
+        response: KSerializer<O>,
+        authenticated: Boolean = true,
+    ): O = decode(response, send("PUT", path, encode(request, body), authenticated))
+
     suspend fun delete(path: String, authenticated: Boolean = true) {
         send("DELETE", path, null, authenticated)
     }
