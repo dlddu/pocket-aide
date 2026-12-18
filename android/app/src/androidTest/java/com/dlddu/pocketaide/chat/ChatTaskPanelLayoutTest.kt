@@ -65,7 +65,9 @@ class ChatTaskPanelLayoutTest {
                     onSend = {},
                     onSync = {},
                     onRefresh = {},
+                    onArchiveRequested = {},
                     onDismissNotice = {},
+                    onDismissArchiveError = {},
                     onCancelQueued = {},
                     listState = rememberLazyListState(),
                     panelOpen = panelOpen,
@@ -92,9 +94,11 @@ class ChatTaskPanelLayoutTest {
                     onLoadTurns = {},
                     onRetryTurns = {},
                     onLoadMoreTurns = {},
-                    // 검토 자료는 자기 테스트가 본다. 이 테스트는 작업을 열지
-                    // 않으므로(`openTask = null`) 상세가 아예 그려지지 않고,
-                    // 이 값은 어느 판정에도 닿지 않는다.
+                    // 검토 자료는 자기 테스트가 본다. 답 없는 상태로 둬도 이
+                    // 테스트가 재는 것은 흔들리지 않는다 — 상세가 자기 작업의
+                    // 답을 기다리는 동안에도 `chat.tasks.detail` 은 그 상자
+                    // 자체이고 폭·자리를 그대로 차지하므로, 여기서 보는 1:1
+                    // 비율과 경계는 로딩 상태에서도 같은 값이다.
                     materials = ChatTaskMaterialsUiState(),
                     onLoadMaterials = {},
                     onRetryMaterials = {},

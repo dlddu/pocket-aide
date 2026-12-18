@@ -30,6 +30,7 @@ class AffirmationTest : E2eTest() {
         compose.waitForTag(rowTag)
 
         scenario = relaunch(scenario)
+        compose.openTab("Affirmations")
         compose.waitForTag("affirmations.list.header")
         compose.scrollTo(rowTag)
         compose.waitForTag(rowTag)
