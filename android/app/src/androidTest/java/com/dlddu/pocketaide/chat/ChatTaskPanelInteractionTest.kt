@@ -167,6 +167,10 @@ class ChatTaskPanelInteractionTest {
                     materials = ChatTaskMaterialsUiState(),
                     onLoadMaterials = {},
                     onRetryMaterials = {},
+                    manualApproval = ChatTaskManualApprovalUiState(),
+                    onLoadManualApproval = {},
+                    onRetryManualApproval = {},
+                    onRequestManualApproval = { _, _ -> },
                     onStoreRequest = {
                         stores++
                         sentPick = pickTurn

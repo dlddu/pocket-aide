@@ -125,6 +125,13 @@ class ChatTaskDetailTabReturnTest {
             materials = ChatTaskMaterialsUiState(),
             onLoadMaterials = {},
             onRetryMaterials = {},
+            // 이 왕복이 고정하는 것은 열린 작업이 그대로냐이므로, 수동 승인
+            // 영역은 읽기 전 빈 상태로 둔다 — 돌아오는 것만으로 요청이 나가지
+            // 않는다는 것은 요청 콜백이 아무것도 하지 않는 데서 드러난다.
+            manualApproval = ChatTaskManualApprovalUiState(),
+            onLoadManualApproval = {},
+            onRetryManualApproval = {},
+            onRequestManualApproval = { _, _ -> },
             onStoreRequest = {},
         )
     }
