@@ -26,12 +26,14 @@ import (
 // whose turns are framed by `\x1esession-platform input|output|end seq=N` lines.
 
 const (
-	// workloadCodex is session-platform's chat Codex type. It was "codex"
-	// until the platform split Codex into codex-chat and codex-task
-	// (session-platform AC-J1, 2026-11-07); a session made before the rename
-	// can still be listed under the old name, so adoption accepts both.
-	workloadCodex       = "codex-chat"
-	legacyWorkloadCodex = "codex"
+	// workloadCodex is the name a create request gives session-platform's chat
+	// Codex type. The platform takes it but has listed the session as
+	// codex-manager since its 2026-11-17 rename (session-platform AC-J1), and
+	// called the type "codex" before 2026-11-07. Adoption reads the list, so
+	// it accepts all three.
+	workloadCodex        = "codex-chat"
+	workloadCodexManager = "codex-manager"
+	legacyWorkloadCodex  = "codex"
 	// chatPlugin is the marketplace bundle whose skills the chat session runs
 	// with. The platform installs only what the create request names — it has
 	// no default for codex-chat since session-platform AC-A5 (2026-11-14).
@@ -112,9 +114,15 @@ type Platform interface {
 }
 
 // Pending is a reply still being written.
+//
+// quiet marks a hold that is not a reply at all — an action that needs the
+// session to itself for a moment (ArchiveSession). Pending leaves those out,
+// because an app that drew one would show a reply being written where none is.
 type Pending struct {
 	Content   string `json:"content"`
 	StartedAt int64  `json:"started_at"`
+
+	quiet bool
 }
 
 // PluginRefresh is session-platform's answer to a plugin refresh.
@@ -221,20 +229,27 @@ func turnContext(ctx context.Context) context.Context {
 func (e *Engine) Pending(userID int64) *Pending {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if p, ok := e.turns[userID]; ok {
+	if p, ok := e.turns[userID]; ok && !p.quiet {
 		copied := *p
 		return &copied
 	}
 	return nil
 }
 
-func (e *Engine) claim(userID int64) bool {
+func (e *Engine) claim(userID int64) bool { return e.hold(userID, false) }
+
+// claimQuiet takes the same one-at-a-time hold as claim for something that is
+// not a reply, so no turn can start under it and the apps are not told a reply
+// is being written.
+func (e *Engine) claimQuiet(userID int64) bool { return e.hold(userID, true) }
+
+func (e *Engine) hold(userID int64, quiet bool) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if _, busy := e.turns[userID]; busy {
 		return false
 	}
-	e.turns[userID] = &Pending{StartedAt: e.now().Unix()}
+	e.turns[userID] = &Pending{StartedAt: e.now().Unix(), quiet: quiet}
 	return true
 }
 
@@ -280,7 +295,7 @@ func (e *Engine) Send(ctx context.Context, userID int64, content string) (Messag
 	if err != nil {
 		return Message{}, err
 	}
-	sessionID, offset := conv.platformSessionID, conv.transcriptOffset
+	sessionID, offset := conv.PlatformSessionID, conv.transcriptOffset
 	if sessionID != "" {
 		// A turn this server lost track of (a restart mid-reply, or a follow
 		// that gave up while the turn kept running) is finished first, so the
@@ -498,8 +513,8 @@ func (e *Engine) Queue(ctx context.Context, userID int64, content string) (Messa
 		return Message{}, nil, cErr
 	}
 	// The reply in progress may take the message and change course with it.
-	if conv.platformSessionID != "" {
-		applied, sErr := e.steer(ctx, conv.platformSessionID, content)
+	if conv.PlatformSessionID != "" {
+		applied, sErr := e.steer(ctx, conv.PlatformSessionID, content)
 		if sErr != nil {
 			e.logger.Warn("chat: mid-turn delivery failed; queueing instead", "user", userID, "err", sErr)
 		}
@@ -621,8 +636,8 @@ func (e *Engine) drainQueued(ctx context.Context, userID, convID int64) {
 	// A turn given up on mid-way may still be running. The waiting message
 	// goes after it, as it would have had the follow never stopped: follow
 	// that turn first, and its own end drains the queue.
-	if conv, err := e.store.GetSession(ctx, userID, convID); err == nil && conv.platformSessionID != "" && conv.transcriptDelivered > 0 {
-		e.finishTurn(ctx, userID, convID, conv.platformSessionID, conv.transcriptOffset, conv.transcriptDelivered)
+	if conv, err := e.store.GetSession(ctx, userID, convID); err == nil && conv.PlatformSessionID != "" && conv.transcriptDelivered > 0 {
+		e.finishTurn(ctx, userID, convID, conv.PlatformSessionID, conv.transcriptOffset, conv.transcriptDelivered)
 		return
 	}
 	queued, err := e.store.TakeQueued(ctx, userID, convID)
@@ -639,7 +654,7 @@ func (e *Engine) drainQueued(ctx context.Context, userID, convID int64) {
 		e.keepQueued(ctx, userID, convID, queued)
 		return
 	}
-	sessionID, offset := conv.platformSessionID, conv.transcriptOffset
+	sessionID, offset := conv.PlatformSessionID, conv.transcriptOffset
 	if sessionID == "" {
 		if sessionID, offset, err = e.openSession(ctx, userID, convID); err != nil {
 			e.logger.Error("chat: dequeue open session", "user", userID, "err", err)
@@ -712,18 +727,18 @@ func (e *Engine) CatchUp(ctx context.Context, userID int64) {
 	}()
 	e.markCaughtUp(userID)
 	conv, err := e.store.Conversation(ctx, userID)
-	if err != nil || conv.platformSessionID == "" {
+	if err != nil || conv.PlatformSessionID == "" {
 		return
 	}
-	if !e.readable(ctx, conv.platformSessionID) {
+	if !e.readable(ctx, conv.PlatformSessionID) {
 		return
 	}
-	_, err = e.catchUp(ctx, userID, conv.ID, conv.platformSessionID, conv.transcriptOffset, conv.transcriptDelivered)
+	_, err = e.catchUp(ctx, userID, conv.ID, conv.PlatformSessionID, conv.transcriptOffset, conv.transcriptDelivered)
 	switch {
 	case errors.Is(err, errBusyHandedOff):
 		handedOff = true // the background follower releases the claim
 	case err != nil:
-		e.logger.Warn("chat: catch up on the session's own turns", "user", userID, "session", conv.platformSessionID, "err", err)
+		e.logger.Warn("chat: catch up on the session's own turns", "user", userID, "session", conv.PlatformSessionID, "err", err)
 	}
 }
 
@@ -945,7 +960,12 @@ func randomID() (string, error) {
 // carrying this user's name is adopted — before creating, and again when a
 // create fails — instead of leaving it orphaned. An adopted session is read
 // from its current end.
+//
+// It does not stop when the caller goes away: the platform finishes the create
+// regardless, and a session nobody recorded keeps the one login slot the next
+// send needs.
 func (e *Engine) openSession(ctx context.Context, userID, convID int64) (string, int64, error) {
+	ctx = context.WithoutCancel(ctx)
 	if id, end, ok := e.adoptSession(ctx, userID); ok {
 		return id, end, e.store.SetPlatform(ctx, userID, convID, id, end)
 	}
@@ -955,7 +975,7 @@ func (e *Engine) openSession(ctx context.Context, userID, convID int64) (string,
 		err = platformError("create", status, raw)
 	}
 	if err != nil {
-		if id, end, ok := e.adoptSession(context.WithoutCancel(ctx), userID); ok {
+		if id, end, ok := e.adoptSession(ctx, userID); ok {
 			e.logger.Warn("chat: adopted a codex session whose create failed", "user", userID, "session", id, "err", err)
 			return id, end, e.store.SetPlatform(ctx, userID, convID, id, end)
 		}
@@ -991,7 +1011,7 @@ func (e *Engine) adoptSession(ctx context.Context, userID int64) (string, int64,
 	id, newest := "", time.Time{}
 	for _, s := range list.Sessions {
 		created, _ := time.Parse(time.RFC3339Nano, s.CreatedAt)
-		if s.Name == sessionName(userID) && (s.WorkloadType == workloadCodex || s.WorkloadType == legacyWorkloadCodex) && (id == "" || created.After(newest)) {
+		if s.Name == sessionName(userID) && chatWorkload(s.WorkloadType) && (id == "" || created.After(newest)) {
 			id, newest = s.ID, created
 		}
 	}
@@ -1005,6 +1025,12 @@ func (e *Engine) adoptSession(ctx context.Context, userID int64) (string, int64,
 	return id, end, true
 }
 
+// chatWorkload reports whether the platform's name for a listed session's type
+// is one of the chat Codex type's.
+func chatWorkload(name string) bool {
+	return name == workloadCodexManager || name == workloadCodex || name == legacyWorkloadCodex
+}
+
 // RefreshPlugins asks the codex session to fetch its plugin skills again,
 // keeping the conversation (session-platform AC-J7). Between turns only.
 func (e *Engine) RefreshPlugins(ctx context.Context, userID int64) (PluginRefresh, error) {
@@ -1012,7 +1038,7 @@ func (e *Engine) RefreshPlugins(ctx context.Context, userID int64) (PluginRefres
 	if err != nil {
 		return PluginRefresh{}, err
 	}
-	if conv.platformSessionID == "" {
+	if conv.PlatformSessionID == "" {
 		return PluginRefresh{}, ErrNoConversation
 	}
 	if !e.claim(userID) {
@@ -1020,7 +1046,7 @@ func (e *Engine) RefreshPlugins(ctx context.Context, userID int64) (PluginRefres
 	}
 	defer e.release(userID)
 	status, raw, err := e.platform.Do(ctx, http.MethodPost,
-		"/sessions/"+url.PathEscape(conv.platformSessionID)+"/plugins/refresh", nil)
+		"/sessions/"+url.PathEscape(conv.PlatformSessionID)+"/plugins/refresh", nil)
 	if err != nil {
 		return PluginRefresh{}, err
 	}

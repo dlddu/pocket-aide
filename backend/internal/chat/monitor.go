@@ -169,10 +169,10 @@ func (e *Engine) Monitor(ctx context.Context, userID int64) (MonitorView, error)
 	if err != nil {
 		return MonitorView{}, err
 	}
-	if conv.platformSessionID == "" {
+	if conv.PlatformSessionID == "" {
 		return MonitorView{SessionID: "", Paired: false}, nil
 	}
-	return e.monitorOf(ctx, conv.platformSessionID)
+	return e.monitorOf(ctx, conv.PlatformSessionID)
 }
 
 func (e *Engine) monitorOf(ctx context.Context, sessionID string) (MonitorView, error) {

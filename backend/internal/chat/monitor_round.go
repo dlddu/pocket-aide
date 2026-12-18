@@ -130,7 +130,7 @@ func (e *Engine) SetMonitorRound(ctx context.Context, userID int64, enabled bool
 	if err != nil {
 		return MonitorView{}, err
 	}
-	if conv.platformSessionID == "" {
+	if conv.PlatformSessionID == "" {
 		// No session has answered this conversation yet, so there is no monitor
 		// and nothing to switch. It is the same answer the read gives.
 		return MonitorView{}, ErrNoConversation
@@ -139,7 +139,7 @@ func (e *Engine) SetMonitorRound(ctx context.Context, userID int64, enabled bool
 	if err != nil {
 		return MonitorView{}, err
 	}
-	path := "/sessions/" + url.PathEscape(conv.platformSessionID) + "/work/monitor/round"
+	path := "/sessions/" + url.PathEscape(conv.PlatformSessionID) + "/work/monitor/round"
 	status, raw, err := e.platform.Do(ctx, http.MethodPut, path, body)
 	if err != nil {
 		return MonitorView{}, fmt.Errorf("switch the monitor's regular round: %w", err)
@@ -165,7 +165,7 @@ func (e *Engine) SetMonitorRound(ctx context.Context, userID int64, enabled bool
 	// Answer with the whole panel, re-read, rather than with the round alone.
 	// The switch changes what the lane will be doing, so a screen that updated
 	// only its own switch would sit beside a stale lane half.
-	return e.monitorOf(ctx, conv.platformSessionID)
+	return e.monitorOf(ctx, conv.PlatformSessionID)
 }
 
 // workMonitorRound is the one read hop. It classifies refusals exactly as the
