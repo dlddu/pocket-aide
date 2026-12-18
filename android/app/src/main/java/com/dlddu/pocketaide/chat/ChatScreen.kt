@@ -949,6 +949,32 @@ private fun SessionPowerStrip(state: ChatUiState, onPowerOn: () -> Unit, onRetry
     }
 }
 
+@Composable
+private fun SessionPowerAction(label: String, isLoading: Boolean, tag: String, onClick: () -> Unit) {
+    val ink = DesignTokens.Colors.ink(CHAT_AREA)
+    Box(
+        Modifier
+            .clip(CircleShape)
+            .background(DesignTokens.Colors.card(CHAT_AREA))
+            .border(RULE_WIDTH, DesignTokens.Colors.rule(CHAT_AREA), CircleShape)
+            .clickable(enabled = !isLoading, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label }
+            .padding(horizontal = DesignTokens.Spacing.md, vertical = DesignTokens.Spacing.xs)
+            .testTag(tag),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (isLoading) {
+            CircularProgressIndicator(color = ink, strokeWidth = SPINNER_STROKE, modifier = Modifier.size(SPINNER_SIZE))
+        } else {
+            Text(
+                label,
+                style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm, FontWeight.SemiBold),
+                color = ink.copy(alpha = CHIP_TEXT_OPACITY),
+            )
+        }
+    }
+}
+
 /** Collapses and reopens the task panel. Wide layout only. */
 /**
  * 레일의 다음 칸으로 가는 버튼. 접는 토글과 달리 **방향이 하나**라서, 화살표도
