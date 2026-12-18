@@ -161,10 +161,10 @@ type TaskOpenPoint struct {
 // materials), so nothing is cached in the shape it is displayed in.
 type materialsFold struct {
 	sessionID string
-	facts map[int64]turnFacts
+	facts     map[int64]turnFacts
 	// order is the turn ids in the order they were folded, which is the order
 	// they happened in: the platform pages turns by ascending id.
-	order []int64
+	order     []int64
 	tail      *TaskTurn
 	through   int64
 	truncated bool

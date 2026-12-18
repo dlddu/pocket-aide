@@ -10,6 +10,7 @@
 // choose deliberately:
 //  1. a Markdown table whose header names 대안 · 장점 · 단점, and
 //  2. a 「대안별 장단점」 section whose items carry 장점/단점 labels.
+//
 // Decisions are read the same way, from a 「결정 사항」 section and nowhere else.
 // Everything outside those markers stays unread. A paragraph of explanation that
 // happens to sound conclusive is not a decision; a sentence on a choice button
@@ -269,7 +270,6 @@ func labelled(item string, labels []string) (string, string, bool) {
 	}
 	return "", "", false
 }
-
 
 type mdTable struct {
 	header []string
