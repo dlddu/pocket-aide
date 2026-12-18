@@ -122,7 +122,11 @@ class ChatTaskDetailTabReturnTest {
             onLoadTurns = {},
             onRetryTurns = {},
             onLoadMoreTurns = {},
-            materials = ChatTaskMaterialsUiState(),
+            // 검토 자료는 **열린 작업의** 읽은 빈 상태로 둔다 — 상세는 자기
+            // 작업의 답이 왔을 때 본문을 세우므로(한 로딩 상태), 답 없는 기본
+            // 상태로 두면 이 시험이 보는 제목이 로딩 뒤에 가린다. 실제 화면에서
+            // 그 답을 채우는 것은 뷰모델이다.
+            materials = ChatTaskMaterialsUiState(taskId = panel.openTaskId.orEmpty(), hasLoaded = true),
             onLoadMaterials = {},
             onRetryMaterials = {},
             onStoreRequest = {},

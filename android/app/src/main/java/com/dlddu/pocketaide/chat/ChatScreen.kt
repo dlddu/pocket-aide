@@ -224,7 +224,6 @@ fun ChatScreen(api: ApiClient) {
             turnsOpen = false
             viewModel.dismissTaskReviewAnswer()
             viewModel.clearTaskTurns()
-        viewModel.clearTaskMaterials()
             viewModel.clearTaskMaterials()
         }
     }
@@ -366,7 +365,6 @@ fun ChatScreen(api: ApiClient) {
             turnsOpen = false
             viewModel.dismissTaskReviewAnswer()
             viewModel.clearTaskTurns()
-        viewModel.clearTaskMaterials()
             viewModel.clearTaskMaterials()
         },
         onCloseTask = {
@@ -374,7 +372,6 @@ fun ChatScreen(api: ApiClient) {
             turnsOpen = false
             viewModel.dismissTaskReviewAnswer()
             viewModel.clearTaskTurns()
-        viewModel.clearTaskMaterials()
             viewModel.clearTaskMaterials()
         },
         taskReviewAnswer = taskReviewAnswer,
