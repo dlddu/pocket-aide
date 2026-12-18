@@ -82,11 +82,11 @@ func (e *Engine) TaskReviewTarget(ctx context.Context, userID int64, taskID stri
 	if err != nil {
 		return out, err
 	}
-	if conv.platformSessionID == "" {
+	if conv.PlatformSessionID == "" {
 		return out, ErrNoConversation
 	}
-	out.SessionID = conv.platformSessionID
-	list, err := e.tasksOf(ctx, conv.platformSessionID)
+	out.SessionID = conv.PlatformSessionID
+	list, err := e.tasksOf(ctx, conv.PlatformSessionID)
 	if err != nil {
 		return out, err
 	}
@@ -104,7 +104,7 @@ func (e *Engine) TaskReviewTarget(ctx context.Context, userID int64, taskID stri
 		// would be a judgment about work it did not read.
 		return out, ErrTaskNotFound
 	}
-	fold, err := e.foldTaskTurns(ctx, conv.platformSessionID, taskID)
+	fold, err := e.foldTaskTurns(ctx, conv.PlatformSessionID, taskID)
 	if err != nil {
 		return out, err
 	}

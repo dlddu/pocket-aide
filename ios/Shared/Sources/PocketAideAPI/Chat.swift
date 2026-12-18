@@ -7,10 +7,27 @@ import Foundation
 public struct ChatConversation: Codable, Hashable, Sendable {
     public let id: Int64
     public let title: String
+    /// The codex session answering this conversation, empty until the first
+    /// message opens one. The screen names it when it archives (PRD-1 AC15),
+    /// so the archive cannot land on a session that took over since.
+    public let sessionID: String
 
-    public init(id: Int64, title: String) {
+    enum CodingKeys: String, CodingKey {
+        case id, title
+        case sessionID = "session_id"
+    }
+
+    public init(id: Int64, title: String, sessionID: String = "") {
         self.id = id
         self.title = title
+        self.sessionID = sessionID
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(Int64.self, forKey: .id)
+        title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
+        sessionID = try container.decodeIfPresent(String.self, forKey: .sessionID) ?? ""
     }
 }
 
@@ -77,6 +94,35 @@ public struct ChatThread: Codable, Sendable {
     public let messages: [ChatMessage]
     public let pending: ChatPending?
     public let queued: ChatQueued?
+}
+
+/// The message being written but not sent, and the conversation it was written
+/// in.
+///
+/// It is held beside the conversation rather than by the chat tab's view so
+/// that leaving the tab does not take the words with it. Nothing of this
+/// reaches disk: coming back within the app is what it is for, and a restart
+/// starts empty.
+public struct ChatDraft: Hashable, Sendable {
+    /// What keeps two conversations' drafts apart. `nil` is a draft written
+    /// before any conversation was known, which the first one read adopts; any
+    /// *other* conversation arriving means these words were written somewhere
+    /// else, and they are dropped rather than shown under it.
+    public let conversationID: Int64?
+    public var text: String
+
+    public init(conversationID: Int64? = nil, text: String = "") {
+        self.conversationID = conversationID
+        self.text = text
+    }
+
+    public func belonging(to conversationID: Int64) -> ChatDraft {
+        guard let owner = self.conversationID else {
+            return ChatDraft(conversationID: conversationID, text: text)
+        }
+        if owner == conversationID { return self }
+        return ChatDraft(conversationID: conversationID)
+    }
 }
 
 /// A send either went out at once or, with a reply already in progress, is
@@ -225,4 +271,5 @@ public extension APIClient {
     func refreshChatPlugins() async throws -> ChatPluginRefresh {
         try await post("/api/chat/refresh-plugins", body: ChatEmptyPayload(), authenticated: true)
     }
+
 }
