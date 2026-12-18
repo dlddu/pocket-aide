@@ -16,7 +16,7 @@
 
 PocketAide 제품 개요와 가치는 [`../product/values.md`](../product/values.md)를 따른다. 이 여정은 **이미 구현된 동작**을 다룬다 — 작성 시점(`main` `01bc08f`) 기준으로 임시 공간의 텍스트 메모 추가·메타 줄·분류 이동(PRD-4 #64)과 개인·회사 투두의 분리·CRUD·임시 공간으로부터의 분류(PRD-3)가 착지해 있다. 화면 문구와 동작은 `ScratchpadView`·`ScratchpadViewModel`·`TodoListView`·`TodoEditSheet`와 서버 `POST /api/scratchpad`·`POST /api/scratchpad/{id}/move`·`PATCH /api/todos/{area}/{id}`에서 가져왔다. 구현 전인 것은 표시한다: 위젯의 미분류 개수(PRD-8 AC9), 숏컷 음성 캡처(PRD-6), 승인 탭 도입에 따른 탭 바 재구성(PRD-12).
 
-탭 위치에 관한 사실: 현재 앱 탭은 일곱 개라 iOS가 앞 네 개(다짐 · PR 모니터 · 채팅 · 임시공간)만 탭 바에 두고 개인·회사·루틴은 「더 보기」 안에 넣는다. PRD-12 재구성(`tokens.md` §7 — 다짐 · PR 모니터 · 승인 · 채팅 · 더 보기) 뒤에는 임시 공간도 「더 보기」로 들어간다.
+탭 위치에 관한 사실: iOS 는 앞 네 개와 「더 보기」만 탭 바에 둔다. `tokens.md` §7 2026-12-17 개정 기준 하단은 채팅 · 승인 · 세션 · 알림 기록 · 더 보기이고, 임시 공간·개인·회사·루틴·다짐은 「더 보기」 안이다.
 
 다루지 않는 것: 운전 중 숏컷 음성 캡처(`JRN-voice-capture-while-driving`의 몫 — 그 여정은 분류로 넘기는 지점까지만 보고, 분류 정리 자체는 이 여정이 맡는다), 다짐 우선순위 시트의 세부(`JRN-affirmation-daily-exposure`), 루틴 단계 편집(`JRN-morning-routine-start`), 회사 투두를 실제로 처리·완료하는 일.
 
