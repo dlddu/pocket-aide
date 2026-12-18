@@ -231,6 +231,35 @@ data class ChatStopUiState(
     val error: ChatStopError? = null,
 )
 
+/**
+ * Where the chat tab is standing in its task panel: whether the panel is open,
+ * how its list is narrowed, which task's detail it is showing, and which column
+ * of the rail (대화 · 작업 목록 · 작업 상세) the window is standing on.
+ *
+ * This is the tab's position rather than the screen's, which is why it is kept
+ * here instead of by the composition that draws it. A tab in RootScreen is one
+ * `when` branch with no saveable state holder, so stepping to another tab takes
+ * ChatScreen out of composition entirely — everything it remembered goes with
+ * it, and a person who was reading one task's detail came back to the list.
+ * Held by the view model, which outlives the branch, the tab is re-entered on
+ * the same task's detail, and back from there still steps to the list rather
+ * than out of the tab (PRD-AI채팅.AC10).
+ */
+data class ChatPanelUiState(
+    val open: Boolean = true,
+    val filter: ChatTaskFilter = ChatTaskFilter(),
+    // The task whose detail is showing, or null for the list. An id, not the
+    // row: the row is resolved from the ledger on every read, so a task that
+    // leaves the ledger closes instead of freezing here.
+    val openTaskId: String? = null,
+    // 레일 위에서 창이 서 있는 칸. 여기 있는 이유는 위와 같다 — 탭을 다녀와도
+    // **보던 칸 그대로**여야 열어 둔 상세가 그 자리에 있다(AC10). 화면이 들고
+    // 있으면 탭을 떠날 때 칸이 ① 로 되감겨, 상세는 열려 있는데 창은 대화에 서
+    // 있는 어긋난 자리가 된다. 폭 분기 바깥이기도 해서 창이 넓어지거나 좁아져도
+    // 단계는 유지된다.
+    val railStage: ChatRailStage = ChatRailStage.Chat,
+)
+
 class ChatViewModel(
     private val api: ApiClient,
     // The clock the session-state refresh window is measured against. Injected
@@ -239,6 +268,12 @@ class ChatViewModel(
 ) : ViewModel() {
     private val _state = MutableStateFlow(ChatUiState())
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
+
+    // Where the task panel is standing lives here for the same reason as the
+    // reading position below: this view model is what survives the user moving
+    // to another tab.
+    private val _panel = MutableStateFlow(ChatPanelUiState())
+    val panel: StateFlow<ChatPanelUiState> = _panel.asStateFlow()
 
     // The reading position of the message list lives here because this view
     // model is what survives the user moving to another tab — the screen and
@@ -548,6 +583,47 @@ class ChatViewModel(
 
     fun dismissNotice() {
         _state.update { it.copy(notice = null) }
+    }
+
+    fun togglePanel() {
+        _panel.update { it.copy(open = !it.open) }
+    }
+
+    fun narrowTasks(filter: ChatTaskFilter) {
+        _panel.update { it.copy(filter = filter) }
+    }
+
+    /**
+     * Steps into one task's detail, and [closeTask] steps back out to the list.
+     * Neither reads anything: they move where the tab is standing, and the
+     * screen is what decides which reads that position asks for.
+     */
+    fun openTask(taskId: String) {
+        // 상세로 들어가는 것은 레일에서 상세 칸으로 가는 것이기도 하다. 둘이 따로
+        // 움직이면 탭을 다녀왔을 때 「열어 둔 상세」가 열린 채로 창 밖에 서 있다.
+        _panel.update { it.copy(openTaskId = taskId, railStage = ChatRailStage.Detail) }
+    }
+
+    fun closeTask() {
+        // 상세가 닫히면 레일도 목록 칸으로 물러난다 — 작업이 기록에서 사라져
+        // 닫히는 경우가 있어서, 그대로 두면 빈 상세 칸이 서 있게 된다. 아직
+        // 상세 칸에 서 있을 때만 물러나므로, 대화 칸에 있던 사람을 끌어오지는
+        // 않는다.
+        _panel.update {
+            it.copy(
+                openTaskId = null,
+                railStage = if (it.railStage == ChatRailStage.Detail) {
+                    ChatRailStage.List
+                } else {
+                    it.railStage
+                },
+            )
+        }
+    }
+
+    /** 레일을 다른 칸으로 옮긴다 — 어느 칸으로 갈지는 화면이 정한다. */
+    fun stepRail(stage: ChatRailStage) {
+        _panel.update { it.copy(railStage = stage) }
     }
 
     /**
