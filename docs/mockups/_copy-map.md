@@ -1,6 +1,6 @@
 ---
 type: mockup-copy-map
-last_updated: 2026-12-11
+last_updated: 2026-12-10
 ---
 
 # 카피 ↔ 구현 대응표
@@ -36,25 +36,27 @@ last_updated: 2026-12-11
 
 ## 집계
 
+> **2026-12-17 탭 개정 drift**: `tokens.md` §7 하단 노출이 채팅 · 승인 · 세션 · 알림 기록 · 더 보기로 바뀌면서 탭바가 있는 12장의 탭 라벨 텍스트 노드가 함께 바뀌었다(`다짐`·`PR 모니터` 가 빠지고 `채팅`·`알림 기록` 이 들어왔다). 표 A 의 `PR 모니터` 근거만 이 PR 에서 고쳤고, 표 B 의 탭 라벨 행과 행 수는 이 표를 기계로 다시 세우는 reconciler 패스의 몫으로 남겼다 — 이 단락이 지워질 때까지 표 B 탭 라벨 행은 낡은 것으로 읽는다.
+
 남은 카피 drift: 표 A `구현 대기` 5행 · `목업 대기` 22행, 표 B `구현 대기` 23행. (같은 차이가 양쪽 표에 한 행씩 나올 수 있다.)
 
 | 표 | 판정 | 행 수 |
 |---|---|---|
 | A | 일치 | 212 |
-| A | 데이터 | 14 |
+| A | 데이터 | 13 |
 | A | 비표시 | 44 |
 | A | 기준 4 | 5 |
 | A | 구현 대기 | 5 |
 | A | 목업 대기 | 22 |
-| B | 일치 | 280 |
-| B | 외부 | 129 |
+| B | 일치 | 279 |
+| B | 외부 | 131 |
 | B | 예시 데이터 | 202 |
-| B | 목업 전용 | 170 |
+| B | 목업 전용 | 172 |
 | B | 미구현 영역 | 12 |
 | B | 기준 4 | 4 |
 | B | 구현 대기 | 23 |
 
-## 표 A — 정방향 (구현 리터럴 → 목업) · 302행
+## 표 A — 정방향 (구현 리터럴 → 목업) · 301행
 
 | 구현 파일 | 리터럴 | 판정 | 근거 |
 |---|---|---|---|
@@ -187,7 +189,6 @@ last_updated: 2026-12-11
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationsScreen.kt` | `새 알림` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationsScreen.kt` | `받은 알림이 없어요.` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationsScreen.kt` | `등록한 호출자가 보낸 알림이 여기에 남습니다.` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
-| `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationsScreen.kt` | `전체 읽음` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/prmonitor/PrMonitorGroupCard.kt` | `방금 진입` | 일치 | `screen-pr-monitor-history` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/prmonitor/PrMonitorGroupCard.kt` | `PR 없음 · ${group.headBranch} 직접 푸시` | 일치 | `screen-pr-monitor-history` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/prmonitor/PrMonitorGroupCard.kt` | `PR` | 기준 4 | 링크 칩 라벨 — 낱말 「PR」 은 목업 「↗ PR」 과 같고 `↗` 글리프 ↔ 벡터 아이콘 차이는 구조 대조의 몫 |
@@ -345,7 +346,7 @@ last_updated: 2026-12-11
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/DeviceNameSheet.kt` | `저장` | 일치 | `screen-device-name` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/DeviceNameSheet.kt` | `건너뛰기` | 일치 | `screen-device-name` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | `다짐` | 일치 | `screen-affirmations` 에 같은 텍스트 |
-| `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | `PR 모니터` | 일치 | `screen-scratchpad` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | `PR 모니터` | 일치 | `screen-scratchpad` 「더 보기」 목록에 같은 텍스트 (2026-12-17 탭 개정으로 `screen-affirmations` 탭바에서는 빠졌다) |
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | `승인` | 일치 | `screen-affirmations` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | `세션` | 일치 | `screen-affirmations` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | `더 보기` | 일치 | `screen-affirmations` 에 같은 텍스트 |
@@ -355,13 +356,13 @@ last_updated: 2026-12-11
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | `회사` | 일치 | `screen-scratchpad` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | `루틴` | 일치 | `screen-routines` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | `알림 기록` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
-| `android/app/src/main/java/com/dlddu/pocketaide/ui/RootScreen.kt` | `$approvalBadge` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
-| `android/app/src/main/java/com/dlddu/pocketaide/ui/RootScreen.kt` | `$scratchpadBadge` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | `커밋 상태` | 일치 | `screen-scratchpad` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/ui/RootScreen.kt` | `$badge` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/RootScreen.kt` | `알림 권한이 꺼져 있어 PR 푸시가 도착하지 않습니다. 설정에서 켜기` | 일치 | `screen-pr-monitor-history` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/widget/PocketAideWidget.kt` | `${UpcomingEvents.startLabel(event, entry.date)} ${event.title}` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/widget/WidgetHeaderLayout.kt` | `${UpcomingEvents.startLabel(event, now)} ${event.title}` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
 
-## 표 B — 역방향 (목업 텍스트 → 구현) · 820행
+## 표 B — 역방향 (목업 텍스트 → 구현) · 819행
 
 | 목업 | 텍스트 | 판정 | 근거 |
 |---|---|---|---|
@@ -597,6 +598,8 @@ last_updated: 2026-12-11
 | `screen-chat-text` | `세션` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 대응 파일이 아닌 Kotlin 파일 `RootTab.kt` 의 리터럴(탭 라벨) |
 | `screen-chat-text` | `더 보기` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 대응 파일이 아닌 Kotlin 파일 `RootTab.kt` 의 리터럴(탭 라벨) |
 | `screen-chat-text` | `PRD-1 · AC1 텍스트 송수신, AC2 음성 모드 진입(우측 하단 버튼), AC4 세션 헤더 — 일자/메시지 수 표시` | 목업 전용 | 갤러리 크롬·프레임 캡션·상태바 |
+| `screen-chat-text` | `오류 — 로그인 슬롯 소진` | 목업 전용 | 갤러리 크롬·프레임 캡션·상태바 |
+| `screen-chat-text` | `로그인 슬롯이 모두 사용 중이에요. 다른 세션이 끝난 뒤 다시 시도해 주세요.` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/chat/Chat.kt` | 대응 파일이 아닌 Kotlin 파일 `Chat.kt` 의 리터럴(오류 분류 문구) |
 | `screen-device-name` | `← 모든 목업` | 목업 전용 | 갤러리 크롬(목업 목록 링크·번호 제목) |
 | `screen-device-name` | `/` | 목업 전용 | 갤러리 크롬(목업 목록 링크·번호 제목) |
 | `screen-device-name` | `17 · 기기 이름 시트` | 목업 전용 | 갤러리 크롬(목업 목록 링크·번호 제목) |
@@ -628,7 +631,6 @@ last_updated: 2026-12-11
 | `screen-external-notifications` | `자동화가 보낸 알림 · 보낸 호출자와 요청 주체` | 일치 | `ExternalNotificationsScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-external-notifications` | `2` | 예시 데이터 | 미확인 수(헤더 배지) |
 | `screen-external-notifications` | `새 알림` | 일치 | `ExternalNotificationsScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
-| `screen-external-notifications` | `전체 읽음` | 일치 | `ExternalNotificationsScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-external-notifications` | `최근 알림` | 일치 | `ExternalNotificationsScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-external-notifications` | `homelab-k3s-mcp · SA` | 예시 데이터 | 호출자 칩 — 구현은 `ExternalNotificationFormatting.callerLabel`(「<등록 이름> · 키/SA」) |
 | `screen-external-notifications` | `09:41` | 예시 데이터 | 받은 시각 — `ExternalNotificationFormatting.time`(오늘 「HH:mm」) |
@@ -1033,6 +1035,8 @@ last_updated: 2026-12-11
 | `screen-sessions` | `삭제` | 일치 | `SessionDetailScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-sessions` | `상세 — 아카이브 꺼짐` | 목업 전용 | 갤러리 크롬·프레임 캡션·상태바 |
 | `screen-sessions` | `이 환경에서는 아카이브가 꺼져 있어요. 세션은 그대로 유지되고 데이터는 사라지지 않아요.` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/sessions/Sessions.kt` | 대응 파일이 아닌 Kotlin 파일 `Sessions.kt` 의 리터럴(공용 문구·도메인 모델의 표시 이름·위젯 문구 등) |
+| `screen-sessions` | `오류 — 로그인 슬롯 소진` | 목업 전용 | 갤러리 크롬·프레임 캡션·상태바 |
+| `screen-sessions` | `로그인 슬롯이 모두 사용 중이에요. 다른 세션이 끝난 뒤 다시 시도해 주세요.` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/sessions/Sessions.kt` | 대응 파일이 아닌 Kotlin 파일 `Sessions.kt` 의 리터럴(오류 분류 문구) |
 | `screen-todo-personal` | `← 모든 목업` | 목업 전용 | 갤러리 크롬(목업 목록 링크·번호 제목) |
 | `screen-todo-personal` | `/` | 목업 전용 | 갤러리 크롬(목업 목록 링크·번호 제목) |
 | `screen-todo-personal` | `04 · 개인 투두` | 목업 전용 | 갤러리 크롬(목업 목록 링크·번호 제목) |

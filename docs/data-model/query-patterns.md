@@ -89,7 +89,7 @@
 | Q-80 | `update mail_accounts \| eq(id, user_id) \| - \| -` | PK(mail_accounts) | `backend/internal/mail/store.go::Store::ReplacePassword`, `backend/internal/mail/store.go::Store::SetNeedsReconnect` |
 | Q-81 | `delete mail_accounts \| eq(id, user_id) \| - \| -` | PK(mail_accounts) | `backend/internal/mail/store.go::Store::Delete` |
 | Q-90 | `insert chat_sessions \| - \| - \| -` | — | `backend/internal/chat/store.go::Store::CreateSession` |
-| Q-91 | `select chat_sessions \| eq(id, user_id) \| - \| -` | PK(chat_sessions) | `backend/internal/chat/store.go::Store::GetQueued`, `backend/internal/chat/store.go::Store::GetSession`, `backend/internal/chat/store.go::Store::TakeQueued`, `backend/internal/chat/store.go::Store::appendMessage` |
+| Q-91 | `select chat_sessions \| eq(id, user_id) \| - \| -` | PK(chat_sessions) | `backend/internal/chat/attachments.go::Attachments::ownedSession`, `backend/internal/chat/store.go::Store::GetQueued`, `backend/internal/chat/store.go::Store::GetSession`, `backend/internal/chat/store.go::Store::TakeQueued`, `backend/internal/chat/store.go::Store::appendMessage` |
 | Q-92 | `select chat_sessions \| eq(user_id) \| - \| order(updated_at desc, id desc)` | idx_chat_sessions_user_updated | `backend/internal/chat/store.go::Store::Conversation` |
 | Q-93 | `update chat_sessions \| eq(id) \| - \| -` | PK(chat_sessions) | `backend/internal/chat/store.go::Store::appendMessage` |
 | Q-94 | `insert chat_messages \| - \| - \| -` | — | `backend/internal/chat/store.go::Store::appendMessage` |
@@ -105,6 +105,11 @@
 | Q-101 | `select approval_caller_keys,commit_status_requests \| eq(approval_caller_keys.id=commit_status_requests.caller_key_id, commit_status_requests.status, commit_status_requests.user_id) \| - \| order(commit_status_requests.processed_at desc, commit_status_requests.id desc)` | approval_caller_keys: PK(approval_caller_keys); commit_status_requests: idx_commit_status_requests_user_status_created | `backend/internal/commitstatus/store.go::Store::ListHistory` |
 | Q-102 | `update commit_status_requests \| eq(id, status, user_id) \| - \| -` | PK(commit_status_requests) | `backend/internal/commitstatus/store.go::Store::markApproved`, `backend/internal/commitstatus/store.go::Store::markRejected`, `backend/internal/commitstatus/store.go::Store::setLastError` |
 | Q-104 | `update chat_sessions \| eq(id, queued_id, user_id) \| - \| -` | PK(chat_sessions) | `backend/internal/chat/store.go::Store::ClearQueued` |
+| Q-109 | `insert chat_attachments \| - \| - \| -` | — | `backend/internal/chat/attachments.go::Attachments::Put` |
+| Q-110 | `select chat_attachments \| eq(id) \| - \| -` | PK(chat_attachments) | `backend/internal/chat/attachments.go::Attachments::Put`, `backend/internal/chat/attachments.go::Attachments::sweepOrphans` |
+| Q-111 | `select chat_attachments \| eq(id, session_id, user_id) \| - \| -` | PK(chat_attachments) | `backend/internal/chat/attachments.go::Attachments::Delete`, `backend/internal/chat/attachments.go::Attachments::Resolve` |
+| Q-112 | `select chat_attachments \| - \| range(created_at) \| -` | idx_chat_attachments_created | `backend/internal/chat/attachments.go::Attachments::Prune` |
+| Q-113 | `delete chat_attachments \| eq(id) \| - \| -` | PK(chat_attachments) | `backend/internal/chat/attachments.go::Attachments::Delete`, `backend/internal/chat/attachments.go::Attachments::Prune`, `backend/internal/chat/attachments.go::Attachments::Put` |
 
 ## 수동 형태
 
