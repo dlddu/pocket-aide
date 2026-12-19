@@ -105,6 +105,8 @@ stateDiagram-v2
 - AC10: 작업 패널 — 보는 방식과, 기록에 남기는 요청 (PRD-1: `prd-ai-chat.md`)
   — 이 문서는 AC10 중 **작업 기록의 상태와 그 표시**만 다룬다. 같은 AC의 선택지(기록이 쓴 문장)·작업 이력(턴)·요청
   저장의 세부는 아직 시나리오가 없다(기존 공백 — 아래 「이 문서가 다루지 않는 것」).
+- AC15: 이 대화를 맡은 세션 아카이브 (PRD-1: `prd-ai-chat.md`) — 아래 시나리오 17~19.
+- AC16: 분리된 모니터의 정기 확인을 채팅 탭에서 켜고 끈다 (PRD-1: `prd-ai-chat.md`) — 아래 시나리오 20~22.
 
 ## 달성 가치
 - V9: 개발 워크플로우 인지 부하 감소 (「파악」) — 맡긴 일이 지금 어디에 서 있는지를 대화를 되짚지 않고 본다.
@@ -784,3 +786,202 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskPanelInteractionTest.kt`
   (`aFinishedTaskOffersNoRequestBox`, `aTaskNotInReviewOffersNoAnswerBox`)
 
+### 시나리오 17: 아카이브는 확인한 그 세션에만 닿고, 다음 메시지가 그 세션을 되살린다
+- **사전 조건**: 사용자 A로 로그인. 이 대화를 맡은 codex 세션 하나(`cx1`)가 있고 그 대화의 이력(`chat_messages`)에
+  메시지가 남아 있다. `cx1` 은 아직 아카이브되지 않았다(플랫폼 상태가 `snapshot` 이 아니다).
+- **실행 단계**:
+  1. 메시지를 주고받아 대화가 살아 있는 상태를 만든다.
+  2. 채팅 화면의 「이 대화를 맡은 세션 아카이브」 버튼을 누른다.
+  3. 확인창의 문구와 그것이 지목한 세션을 본다.
+  4. 확인창에서 「아카이브」를 누른다.
+  5. 화면에 남는 아카이브 결과 문구를 본다.
+  6. 그 뒤 이 대화에 메시지를 하나 더 보낸다.
+  7. 서버가 그 메시지를 어떤 세션으로 보냈는지 본다.
+- **기대 결과**:
+  - 2단계: 확인창의 제목은 「이 대화를 맡은 세션을 아카이브할까요?」 이고 본문은 「환경을 반납하고 작업 내용은 보관해요.
+    대화 기록은 그대로이고, 다음 메시지를 보내면 이 세션이 복원되어 이어져요.」 다 — **삭제**라는 말이 없고, 무엇이
+    반납되고 무엇이 남는지가 함께 말해진다.
+  - 3단계: 확인창은 **그 세션(`cx1`)을 지목해** 떠 있다. 「지금 것 아무거나」 를 아카이브하는 길이 아니다.
+  - 4단계: 요청은 `POST /api/chat/archive` 로 **지목한 세션 id**(`{"session_id":"cx1"}`)를 실어 간다. 서버는 그 세션을
+    **로그인한 사용자의 대화 행**에서 유도한다 — 요청이 고른 세션을 그대로 믿지 않는다.
+  - 5단계: 「아카이브됨」과 아카이브 시각·크기가 보인다. 그 문구는 **플랫폼이 되읽은 값**으로 말해진다 — 앱이 마지막으로
+    누른 값을 기억해 「아카이브됨」 이라고 우기지 않는다.
+  - 6단계: 대화 이력은 그대로 남아 있다. 아카이브가 **대화 기록을 지우지 않는다**.
+  - 7단계: 그 메시지는 **같은 세션(`cx1`)으로** 나가고 새 대화가 시작되지 않는다 — 맥락이 이어진다.
+- **검증 AC**: AC15
+- **구현 상태**: 구현됨(앱·백엔드) — 백엔드가 대화 행이 가리키는 세션에 플랫폼의 명시적 스냅샷
+  (`POST /sessions/{id}/snapshot`)을 건다(`backend/internal/chat/archive.go`). 확인과 실행이 두 단계여서, 그 사이에
+  담당 세션이 바뀌면 서버가 `ErrArchiveSessionChanged` 로 거절한다. 결과는 요청이 아니라 **플랫폼에서 다시 읽은 상태**
+  (`state` 가 `snapshot` 이고 `archived` 가 참)로 말한다.
+- **관련 코드 테스트**: `backend/internal/chat/archive_test.go` —
+  `TestEngine_ArchivesTheSessionAnsweringTheConversation`,
+  `TestEngine_ArchivedConversationCarriesOnInTheSameSession`,
+  `backend/internal/handlers/chat.go` — `ArchiveChatSession`(`POST /api/chat/archive`),
+  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatViewModelTest.kt` —
+  `archiveSendsTheConfirmedSessionAndKeepsTheConversation`
+
+### 시나리오 18: 아카이브가 「하지 않는다」는 말은 실패마다 다르다
+- **사전 조건**: 사용자 A로 로그인. 이 대화가 codex 세션을 아직 한 번도 받지 않은 경우 · 답이 진행 중인 경우 ·
+  대기 메시지가 있는 경우 · 확인창을 띄운 뒤 담당 세션이 다른 세션으로 바뀐 경우 · 플랫폼에 그 세션이 이미 없는 경우 ·
+  플랫폼의 아카이브 게이트가 꺼진 경우 · 로그인 슬롯이 소진된 경우 — 를 차례로 만든다.
+- **실행 단계**:
+  1. 첫 메시지 전의 대화에서 아카이브를 시도한다.
+  2. 답이 진행 중인 대화에서 아카이브를 시도한다.
+  3. 대기 메시지가 있는 대화에서 아카이브를 시도한다.
+  4. 확인창을 띄운 뒤, 그 사이 대화의 담당 세션이 다른 세션으로 바뀐 상태에서 「아카이브」를 누른다.
+  5. 플랫폼에 그 세션이 이미 없는 상태에서 아카이브를 시도한다.
+  6. 플랫폼의 아카이브 게이트가 꺼진 환경에서 아카이브를 시도한다.
+  7. 로그인 슬롯이 소진된 상태에서 아카이브를 시도한다.
+  8. 각 시도 뒤 대화 이력과 작성 중인 입력칸을 본다.
+- **기대 결과**:
+  - 1단계: 「누를 수 없다」 — 첫 메시지 전에는 세션이 없어 아카이브가 **제시되지 않는다**(누르는 것도 아니다).
+    메시지를 먼저 보내라고 말하지 않는다 — 아직 세션이 없다는 말로 안다.
+  - 2단계: **거절**된다 — 답이 진행 중일 때는 받지 않는다. 이때 화면에 「답을 쓰는 중」 이라고 **보이지 않는다** —
+    아카이브가 잡은 점유는 답이 아니다. 다만 그 사이 보내기는 막힌다.
+  - 3단계: **거절**된다 — 대기 메시지가 있으면 받지 않는다. 다음 읽기가 그 메시지를 보내고 보내기는 세션을 복원하므로,
+    지금 요청하지 않은 일로 아카이브가 되돌려진다.
+  - 4단계: **거절**되고 그 거부는 다른 실패와 **다른 말**이다(담당 교체의 거절). 앱은 대화를 **다시 읽어** 지금 담당
+    세션을 보인다.
+  - 5단계: 「이미 사라진 세션」 이라고 말한다 — **아카이브된 것이 없고 잃은 것도 없다**. 이력은 남고 다음 메시지가 새
+    세션을 연다.
+  - 6단계: 「아카이브 꺼짐」 이라고 말한다 — 실패가 아니라 **이 환경에서는 아카이브가 꺼져 있고 세션은 그대로**,
+    데이터 손실 없음이라는 말이다.
+  - 7단계: 7단계의 것은 **로그인 슬롯 소진**(AC7 의 503)이다 — 「아카이브 꺼짐」 과 구분되는 **다른 말**로 말한다.
+  - 8단계: 어느 경우에도 **대화 이력과 작성 중인 입력은 그대로**다. 실패가 입력을 지우지 않는다.
+- **검증 AC**: AC15
+- **구현 상태**: 구현됨(앱·백엔드) — 거절마다 다른 코드와 다른 말을 준다(`backend/internal/handlers/chat.go` —
+  `chat_archive_no_session`·`chat_archive_busy`·`chat_archive_queued`·`chat_archive_session_changed`·
+  `chat_archive_session_gone`·`chat_archive_disabled`). 「아카이브 꺼짐」 은 플랫폼의 게이트가 꺼진 상태이지
+  슬롯 소진이 아니다 — 둘은 앱에서 다른 말로 갈라진다.
+- **관련 코드 테스트**: `backend/internal/chat/archive_test.go` —
+  `TestEngine_ArchiveWithNoSessionYet`,
+  `TestEngine_ArchiveWaitsForTheReplyInProgress`,
+  `TestEngine_ArchiveRefusesWithAMessageWaiting`,
+  `TestEngine_ArchiveRefusesASessionThatNoLongerAnswers`,
+  `TestEngine_ArchiveOfASessionThePlatformNoLongerHas`,
+  `TestEngine_ArchiveWhenTheGateIsOff`,
+  `TestEngine_ArchiveKeepsTheAuthPoolRefusalApart`,
+  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatViewModelTest.kt` —
+  `archiveIsNotOfferedBeforeASessionAnswersTheConversation`,
+  `archiveIsHeldWhileAReplyIsInProgressOrAMessageWaits`,
+  `archiveRefusedWhenAnotherSessionTookOverRereadsTheConversation`
+
+### 시나리오 19: 아카이브는 transcript 를 읽지 않고, 남의 세션도 아카이브하지 않는다
+- **사전 조건**: 사용자 A로 로그인. 이 대화를 맡은 codex 세션(`cx1`)이 있고, **다른 사용자 B** 의 대화도 `cx2` 라는
+  세션을 함께 가리킨다. 플랫폼 호출 기록을 볼 수 있는 격리된(fake) 플랫폼 관측 창구가 있다.
+- **실행 단계**:
+  1. 아카이브를 한 번 실행한다.
+  2. 그 실행 동안 플랫폼에 transcript 를 조회한 호출이 있었는지 관측 창구에서 본다.
+  3. 아카이브 요청을 두 번 겹쳐 보낸다(연속 탭).
+  4. 두 요청 중 나중 것이 도착했을 때 플랫폼에 세션 스냅샷 호출이 몇 번 갔는지 본다.
+  5. 사용자 B 의 대화에서 `cx2` 를 지목해 아카이브를 시도한다(앱 화면에 없는 길이므로 API 로).
+  6. 아카이브가 실패한 뒤 작성 중인 입력칸의 글자를 본다.
+- **기대 결과**:
+  - 2단계: **transcript 조회가 0건**이다. 아카이브는 transcript 를 한 줄도 읽지 않는다 — 플랫폼의 읽기는 아카이브된
+    세션을 복원하므로, 읽으면 「조회」가 곧 「복원」이 되기 때문이다. 결과 상태는 세션 레코드에서 다시 읽는다.
+  - 3~4단계: 요청이 **겹치지 않는다**. 플랫폼에 세션 스냅샷 호출이 **한 번**만 간다.
+  - 5단계: **거절**된다 — 아카이브되지 않는다. 서버는 로그인한 사용자의 대화 행에서만 세션을 유도하므로 다른 사용자의
+    세션에 닿지 않는다.
+  - 6단계: 실패해도 **작성 중인 입력은 그대로**다.
+- **검증 AC**: AC15
+- **구현 상태**: 구현됨(앱·백엔드) — 세션은 요청이 아니라 **로그인한 사용자의 대화 행**에서 유도한다
+  (`backend/internal/chat/archive.go` — `TestEngine_ArchiveStaysInTheCallersConversation`). 아카이브는 플랫폼의
+  스냅샷 경로 하나만 쓰고 transcript 를 읽지 않는다.
+- **관련 코드 테스트**: `backend/internal/chat/archive_test.go` —
+  `TestEngine_ArchiveStaysInTheCallersConversation`,
+  `TestEngine_ArchiveHoldsTheSessionWithoutLookingLikeAReply`,
+  `TestEngine_ArchiveReportsAcceptedWhenTheReReadFails`
+
+### 시나리오 20: 정기 확인 한 줄은 「켜짐」과 「지금 확인 중」을 다르게 말하고, 꺼진 옆에는 주기가 없다
+- **사전 조건**: 사용자 A로 로그인. 이 대화에 **분리된 모니터**가 있고 그 모니터의 정기 확인이 **켜진** 회차 하나 ·
+  **꺼진** 회차 하나 · **지금 도는** 회차 하나를 준비한다.
+- **실행 단계**:
+  1. 채팅 탭의 모니터 패널을 연다.
+  2. 정기 확인 한 줄을 읽는다(켜진 회차).
+  3. 꺼진 회차의 한 줄을 읽는다.
+  4. 지금 도는 회차의 한 줄을 읽는다.
+- **기대 결과**:
+  - 2단계: 켜진 회차는 「정기 확인 켜짐」 과 함께 **주기**와 **다음 확인 시각**을 말한다(예: 「다음 03:14」).
+  - 3단계: 꺼진 회차는 「정기 확인 꺼짐 — 모니터가 스스로 다시 보지 않아요.」 이고 **주기도 다음 시각도 옆에 없다** —
+    「30분마다」가 남아 있으면 잠시 멈춘 것으로 읽힌다.
+  - 4단계: 「지금 확인 중」 은 **「켜짐」과 다른 칸**이다(켜진 회차는 대개 회차 사이에 있다). 「지금 확인 중」 이
+    「켜짐」 을 대신하지 않는다.
+- **검증 AC**: AC16
+- **구현 상태**: 구현됨(앱·백엔드) — 백엔드가 모니터 회차의 주기를 플랫폼에서 **되읽어** 그린다
+  (`backend/internal/chat/monitor_round.go` — 꺼져 있으면 `interval`·`next_run_at` 이 비어 있다).
+  안드로이드는 「정기 확인 꺼짐 — 모니터가 스스로 다시 보지 않아요.」 / 「정기 확인 켜짐」 을 그린다
+  (`android/.../chat/ChatMonitor.kt`).
+- **관련 코드 테스트**: `backend/internal/chat/monitor_round_test.go` —
+  `TestMonitorRound_ThePanelShowsWhetherTheRoundIsOn`,
+  `TestMonitorRound_AnOffRoundCarriesNoIntervalOrNextRun`,
+  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatMonitorRoundTest.kt` —
+  `an on round says how often and when next`,
+  `an off round says off and names no interval`,
+  `a round in flight says so without stopping being on`
+
+### 시나리오 21: 켜기와 끄기는 토글이 아니라, 플랫폼이 쥔 값을 되읽어 그린다
+- **사전 조건**: 사용자 A로 로그인. 이 대화에 분리된 모니터가 있고 정기 확인은 **꺼짐**이다. 플랫폼은 요청에 실린
+  **원하는 상태**를 그대로 받고 되읽는다.
+- **실행 단계**:
+  1. 「정기 확인 켜기」를 누른다.
+  2. 플랫폼에 보낸 요청의 모양을 본다(원하는 상태가 실렸는가).
+  3. 돌아온 값으로 한 줄이 다시 그려지는 것을 본다.
+  4. 「정기 확인 켜기」를 **한 번 더** 누른다.
+  5. 플랫폼이 가진 상태를 다시 읽는다.
+  6. 「정기 확인 끄기」를 누른다.
+  7. 그 뒤 회차가 더 도는지 본다.
+  8. 플랫폼이 예약을 잃은 뒤의 읽기가 어떤 말로 도착하는지 본다.
+- **기대 결과**:
+  - 2단계: 플랫폼에는 **원하는 상태**가 그대로 전달된다. 모델에게 부탁하는 것이 아니라 플랫폼의 전용 경로를 쓴다.
+  - 3단계: 화면은 **누른 값이 아니라 플랫폼이 쥔 값**을 그린다.
+  - 4~5단계: 같은 버튼을 **두 번 눌러도 토글되지 않는다** — 켜기를 두 번 눌러도 꺼지지 않는다. 플랫폼이 쥔 상태는
+    그대로다.
+  - 6~7단계: 「끄기」 뒤에는 실제로 **회차가 더 돌지 않는다**.
+  - 8단계: 플랫폼이 예약을 잃은 뒤의 읽기는 **「꺼짐」**이 되고, 앱은 **마지막으로 누른 값을 기억해 「켜짐」이라고
+    우기지 않는다**.
+- **검증 AC**: AC16
+- **구현 상태**: 구현됨(앱·백엔드) — `PUT /api/chat/monitor/round` 가 **원하는 상태**를 플랫폼에 보내고
+  **되읽은 값**을 답한다(`backend/internal/handlers/chat_monitor.go`). 그래서 두 번 눌러도 토글되지 않는다.
+- **관련 코드 테스트**: `backend/internal/chat/monitor_round_test.go` —
+  `TestMonitorRound_TurningItOnAndOffChangesWhatThePlatformHolds`,
+  `TestMonitorRound_TheDisplayFollowsThePlatformNotTheLastPress`,
+  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatMonitorRoundTest.kt` —
+  `turning the round on sends the wanted state and shows what came back`,
+  `turning the round off sends the wanted state and shows off`,
+  `pressing on twice asks for on twice`
+
+### 시나리오 22: 다섯 경계는 서로 다른 말이고, 읽지 못함은 「꺼짐」이 아니며 스위치는 프롬프트를 0건 맡긴다
+- **사전 조건**: 사용자 A로 로그인. 분리된 모니터가 없는 대화 · 정기 확인을 켤 수 없는 대화 · 채팅 세션이 깨어 있지
+  않은 대화 · 그 주기로는 돌 수 없는 대화 · 그 밖의 실패가 나는 대화 — 를 각각 준비한다. 상태를 읽지 못하게 만든
+  대화도 하나 준비한다.
+- **실행 단계**:
+  1. 분리된 모니터가 없는 대화에서 정기 확인 상태를 본다.
+  2. 상태를 읽지 못한 대화에서 그 한 줄과 스위치를 본다.
+  3. 다섯 경계가 나는 대화에서 각각의 한 줄을 읽는다.
+  4. 실패가 났을 때 읽어 둔 모니터 패널이 지워지는지 본다.
+  5. 스위치를 눌러 정기 확인을 켠다.
+  6. 그 직후 모니터 대화의 프롬프트 수와 사람 채팅의 턴 수를 센다.
+- **기대 결과**:
+  - 1단계: 「이 대화의 세션은 분리된 모니터를 두지 않아 정기 확인이 없어요.」 이고 **빈 줄이 아니다**.
+  - 2단계: 읽지 못하면 그 줄은 **이유와 함께 「알 수 없다」**이고 **스위치를 내놓지 않는다**. 「꺼짐」이 아니다 —
+    「꺼짐」은 사람이 「켜기」를 눌러 행동하는 사실이므로, 이미 돌고 있을지 모르는 회차 위에 「켜기」를 내놓으면
+    버튼이 추측이 된다.
+  - 3단계: 다섯 경계가 **서로 다른 문구**다 — 분리된 모니터 없음 / 이 대화의 세션은 정기 확인을 켜고 끌 수 없어요 /
+    채팅 세션이 깨어 있지 않아 정기 확인을 바꾸지 못했어요 / 그 주기로는 정기 확인을 돌릴 수 없어요 /
+    정기 확인을 바꾸지 못했어요(잠시 뒤 다시 시도해요).
+  - 4단계: 실패해도 **읽어 둔 패널을 지우지 않는다** — 사람이 판단 중인 상태를 가리게 되지 않는다.
+  - 5~6단계: 스위치는 모니터에 **프롬프트를 0건** 맡기고 사람의 채팅에 **턴을 0건** 만든다. 켠 회차의 첫 확인은
+    **모니터의 대화에서** 돈다.
+- **검증 AC**: AC16
+- **구현 상태**: 구현됨(앱·백엔드) — 상태를 읽지 못한 것은 `observed=false` 로 **꺼짐과 분리**되어 돌아온다
+  (`backend/internal/chat/monitor_round.go` — `Observed`/`Unobserved`). 다섯 거절은 경계마다 다른 코드다
+  (`backend/internal/handlers/chat_monitor.go` — `monitor_round_unavailable`·`monitor_round_invalid` 등).
+- **관련 코드 테스트**: `backend/internal/chat/monitor_round_test.go` —
+  `TestMonitorRound_AnUnreadableRoundIsUnobservedNotOff`,
+  `TestMonitorRound_TheSwitchTellsItsRefusalsApart`,
+  `TestMonitorRound_AConversationWithNoSessionHasNothingToSwitch`,
+  `TestMonitorRound_SwitchingWritesNoPromptAndStartsNoTurn`,
+  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatMonitorRoundTest.kt` —
+  `an unobserved round is not an off round`,
+  `the switch tells its refusals apart`,
+  `a session with no separate monitor has no round to switch`
