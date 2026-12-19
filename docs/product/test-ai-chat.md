@@ -101,6 +101,7 @@ stateDiagram-v2
 두 번째 라벨로 되살리지 않는다.
 
 ## 검증 대상 AC
+- AC13: 읽던 자리로 돌아오기 (PRD-1: `prd-ai-chat.md`) — 아래 시나리오 13~16. 떠난 사이에 읽던 메시지가 사라지면(지움·동기화·새 대화) 자리 대신 **끝**으로 오고, 끝에서 떨어져 있는 동안 「맨 아래로」 버튼이 목록 우하단에 떠 가장 새 내용으로 되돌아간다.
 - AC12: 진행 중인 요청 **한 건**을 골라 그만두라고 전한다 (PRD-1: `prd-ai-chat.md`) — 아래 시나리오 11.
 - AC10: 작업 패널 — 보는 방식과, 기록에 남기는 요청 (PRD-1: `prd-ai-chat.md`)
   — 이 문서는 AC10 중 **작업 기록의 상태와 그 표시**만 다룬다. 같은 AC의 선택지(기록이 쓴 문장)·작업 이력(턴)·요청
@@ -784,3 +785,70 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskPanelInteractionTest.kt`
   (`aFinishedTaskOffersNoRequestBox`, `aTaskNotInReviewOffersNoAnswerBox`)
 
+### 시나리오 13: 읽던 자리를 떠났다 돌아와도 그 메시지는 같은 자리에 있다
+- **사전 조건**: 대화에 읽을 만한 메시지가 여럿 있다. 지금은 대화의 **끝**에 있고, 두 번째 메시지를 읽고 있다.
+- **실행 단계**:
+  1. 목록을 올려 두 번째 메시지까지 읽는다.
+  2. 다른 탭(다짐)으로 나갔다가 채팅 탭으로 돌아온다.
+  3. 끝으로 내려가 다른 탭으로 나갔다가 채팅 탭으로 돌아온다.
+  4. 앱을 완전히 끄고 다시 켜서 채팅 탭을 연다.
+- **기대 결과**:
+  - 1·2단계: 두 번째 메시지가 **떠나간 그 자리에 그대로** 있다. 대화를 맨 위에서 맨 아래까지 훑는 이동이 없다.
+  - 3단계: 끝에 있던 대화가 **끝에 그대로** 있다.
+  - 4단계: 대화가 **끝에 즉시** 놓인다 — 맨 위에서 맨 아래까지 훑는 이동이 없다.
+- **검증 AC**: AC13
+- **구현 상태**: 구현됨 (앱) — 자리는 **메시지 id** 로 기억한다(`ChatViewModel.scrollMemory` 의 `ChatScrollMemory`). 앱을 다시 켜도 그 세션의 대화 자리는 없고, 첫 진입은 끝에 즉시 놓인다.
+- **관련 코드 테스트**: `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatScrollBehaviorTest.kt`
+  (`theReadingPositionSurvivesLeavingTheTabAndComingBack` · `aVisitThatEndedAtTheNewestMessageComesBackToTheNewestMessage`),
+  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatScrollTest.kt`
+  (`theAnchoredMessageIsFoundWhereItNowSitsAndNotWhereItSat`)
+
+### 시나리오 14: 읽던 메시지가 사라지면 다른 메시지 앞이 아니라 끝으로 돌아온다
+- **사전 조건**: 대화에 읽을 만한 메시지가 여럿 있다. 두 번째 메시지를 읽고 있다.
+- **실행 단계**:
+  1. 목록을 올려 두 번째 메시지까지 읽는다.
+  2. 다른 탭으로 나간다.
+  3. 대화의 두 번째 메시지를 **지운다**(또는 동기화로 그 메시지의 이력이 달라지게 한다).
+  4. 채팅 탭으로 돌아온다.
+  5. 아예 **새 대화**를 시작하고 채팅 탭을 연다.
+- **기대 결과**:
+  - 3·4단계: 돌아오면 **끝**에 놓인다 — 사라진 메시지를 **다른 메시지 앞**에 데려다 놓지 않는다.
+  - 5단계: 새 대화는 **끝에 즉시** 놓인다.
+- **검증 AC**: AC13
+- **구현 상태**: 구현됨 (앱) — 기억하는 것은 메시지 **id** 다. 그 id 의 메시지가 목록에 없으면 자리로 삼을 수 없어 끝으로 온다.
+- **관련 코드 테스트**: `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatScrollBehaviorTest.kt`
+  (`comingBackAfterTheMessageBeingReadIsGoneLandsAtTheEnd`),
+  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatScrollTest.kt`
+  (`aDeletedAnchorMessageHasNoPlaceSoTheVisitLandsAtTheEnd` · `aConversationThatStartedOverHasNoneOfTheAnchoredIdsSoTheVisitLandsAtTheEnd`)
+
+### 시나리오 15: 끝에서 떨어져 있으면 「맨 아래로」가 목록 우하단에 뜬다
+- **사전 조건**: 대화에 읽을 만한 메시지가 여럿 있고, 지금은 대화의 끝에 있다.
+- **실행 단계**:
+  1. 목록을 올려 끝에서 떨어져 있는 상태를 만든다.
+  2. 목록의 우하단을 본다.
+  3. 「맨 아래로」를 누른다.
+  4. 끝에 닿은 뒤 **답이 더 오는 동안** 기다린다.
+- **기대 결과**:
+  - 2단계: 목록 우하단에 **「맨 아래로」** 버튼이 떠 있다.
+  - 3단계: 가장 새 내용으로 간다.
+  - 4단계: **AC9 의 따라가기가 되살아난다** — 답이 더 와도 화면이 끝을 따라간다.
+- **검증 AC**: AC13
+- **구현 상태**: 구현됨 (앱) — `ChatScreen.kt` 의 `ListEndButton`(contentDescription 「맨 아래로」 · testTag `chat.listend.button`).
+- **관련 코드 테스트**: `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatScrollBehaviorTest.kt`
+  (`theListEndButtonOffersTheWayBackAndFollowingResumesFromThere`)
+
+### 시나리오 16: 끝에 있으면 「맨 아래로」 버튼은 없다
+- **사전 조건**: 대화에 읽을 만한 메시지가 여럿 있고, 지금은 대화의 끝에 있다.
+- **실행 단계**:
+  1. 대화의 끝에 있는 상태로 목록의 우하단을 본다.
+  2. 화면을 회전한다. 접기·펼치기를 한다. 키보드를 연다.
+  3. 각 상태에서 자리와 버튼을 다시 본다.
+- **기대 결과**:
+  - 1단계: **「맨 아래로」 버튼이 없다**. 끝에 있으면 되돌아갈 곳이 없다.
+  - 2·3단계: 회전·접기 펼치기·키보드 열기에도 **자리와 버튼의 유무가 그대로**다 — 화면 상태가 자리를 바꾸지 않는다.
+- **검증 AC**: AC13
+- **구현 상태**: 구현됨 (앱) — 자리는 뷰모델(`ChatViewModel.scrollMemory`)에 있고 화면 상태는 그 값을 읽기만 한다.
+- **관련 코드 테스트**: `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatScrollBehaviorTest.kt`
+  (`theReadingPositionSurvivesLeavingTheTabAndComingBack` · `aVisitThatEndedAtTheNewestMessageComesBackToTheNewestMessage`),
+  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatScrollTest.kt`
+  (`readingAnEarlierMessageIsNotTheEndEvenWhenItEndsInsideTheViewport`)
