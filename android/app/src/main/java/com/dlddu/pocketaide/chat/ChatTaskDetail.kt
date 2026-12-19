@@ -99,7 +99,7 @@ fun ChatTaskDetailPane(
     draft: String,
     onDraftChange: (String) -> Unit,
     onChoicePicked: (ChatTaskChoice) -> Unit,
-    request: ChatTaskRequestUiState,
+    request: ChatTaskReviewAnswerUiState,
     onStore: () -> Unit,
     turns: ChatTaskTurnsUiState,
     turnsOpen: Boolean,
@@ -117,94 +117,151 @@ fun ChatTaskDetailPane(
     // The outcome belongs to the task it was sent about; another task's result
     // must not appear under this one.
     val mine = request.taskId == task.id
+    // Reading the review materials belongs to the task being open, not to the
+    // block that draws them: that block is not composed until the answer is
+    // here, so an effect inside it would be waiting for a composition that is
+    // waiting for the read. This is the one place the read starts — on opening
+    // the task, and again when the panel's own poll says this task's exchanges
+    // moved.
+    LaunchedEffect(task.id, ChatTaskHistorySignal.of(task)) { onLoadMaterials() }
+    // Whether this task's materials have been answered — read, or refused with
+    // a reason. Until then the whole pane is one loading state: the title, the
+    // ledger fields and the materials all come out of this one opening, and
+    // drawing the first two while the third is still in the air is what made
+    // the materials look like a second screen loading inside the first.
+    //
+    // Only the *first* answer gates it. A re-read keeps
+    // [ChatTaskMaterialsUiState.hasLoaded] (and what is already drawn), so a
+    // turn arriving never takes a pane somebody is reading back to this state.
+    // An answer for another task is not an answer for this one: switching tasks
+    // comes back here rather than leaving the previous task's pull requests
+    // under this title.
+    val answered = materials.taskId == task.id && (materials.hasLoaded || materials.error != null)
     Column(
         modifier
             .fillMaxSize()
             .background(DesignTokens.Colors.surface(DETAIL_AREA))
             .testTag("chat.tasks.detail"),
     ) {
-        DetailHeader(task, onBack)
-        Column(
-            Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = DesignTokens.Spacing.xl, vertical = DesignTokens.Spacing.lg),
-            verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.md),
-        ) {
-            // What the task is for and how it will be known to be done. Both
-            // come from the task row the panel polls rather than from the
-            // exchanges, so they are on screen before anybody opens those —
-            // and they stay as fresh as the panel's own reads. The older
-            // ledger shape had no column for either, so a carried-over task
-            // says "not recorded" rather than showing a blank.
-            Field("무엇을 · 왜", task.description, "chat.tasks.detail.description")
-            Field("완료 기준", task.completionCriteria, "chat.tasks.detail.criteria")
-            task.observation?.let { observation ->
-                observation.requestedAt?.let { Field("요청 접수", it, "chat.tasks.detail.round.requested") }
-                Field("관측 시각", observation.observedAt, "chat.tasks.detail.round.observed")
-                Field("관측 당시 담당", observation.owner, "chat.tasks.detail.round.owner")
-                Field("처리 결과 · 대기 이유", observation.evidence, "chat.tasks.detail.round.evidence")
-                Field("다음 확인 조건", observation.next, "chat.tasks.detail.round.next")
+        DetailHeader(task, onBack, identityShown = answered)
+        if (!answered) {
+            // The way back is the one thing that does not wait: a pane that is
+            // still reading must not be a pane nobody can leave.
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(
+                    color = DesignTokens.Colors.ink(DETAIL_AREA).copy(alpha = MUTED_OPACITY),
+                    strokeWidth = SPINNER_STROKE,
+                    modifier = Modifier.size(SPINNER_SIZE).testTag("chat.tasks.detail.loading"),
+                )
             }
-            // The materials for reviewing this task, read once for this task
-            // when the pane opens. They are up here because a task in review is
-            // opened to decide something, and the exchanges that hold the same
-            // facts at length stay closed at the bottom.
-            ReviewMaterials(
-                task = task,
-                state = materials,
-                onLoad = onLoadMaterials,
-                onRetry = onRetryMaterials,
-                onOpenArtifact = onOpenArtifact,
-            )
-            // The turn whose sentences are on offer, when there are any. It is
-            // read from the task row beside the choices themselves, so it is
-            // that turn's words and not whichever turn happens to be open or
-            // last.
-            val offering = task.choiceTurn?.takeIf { task.choices.isNotEmpty() && it.hasAny }
-            // What the session is asking, which is the nearest thing the
-            // agreed records have to the ledger's free-text reason and next
-            // action — those were the parent's own bookkeeping and never part
-            // of what a person reads.
-            //
-            // It moves next to the choices when the offering turn asked one,
-            // because that is the question those sentences answer and one
-            // question read twice in two places is a person wondering which of
-            // them is being asked. When the offering turn asked none — and on
-            // a task with no choices at all — this stays exactly where it was.
-            if (offering?.question.isNullOrBlank()) {
-                Field("묻는 것", task.waiting?.question.orEmpty(), "chat.tasks.detail.question")
+        } else {
+            Column(
+                Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = DesignTokens.Spacing.xl, vertical = DesignTokens.Spacing.lg),
+                verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.md),
+            ) {
+                // What the task is for and how it will be known to be done. Both
+                // come from the task row the panel polls rather than from the
+                // exchanges — no exchange is read to draw them, and they stay as
+                // fresh as the panel's own reads. The older ledger shape had no
+                // column for either, so a carried-over task says "not recorded"
+                // rather than showing a blank.
+                Field("무엇을 · 왜", task.description, "chat.tasks.detail.description")
+                Field("완료 기준", task.completionCriteria, "chat.tasks.detail.criteria")
+                task.observation?.let { observation ->
+                    observation.requestedAt?.let { Field("요청 접수", it, "chat.tasks.detail.round.requested") }
+                    Field("관측 시각", observation.observedAt, "chat.tasks.detail.round.observed")
+                    Field("관측 당시 담당", observation.owner, "chat.tasks.detail.round.owner")
+                    Field("처리 결과 · 대기 이유", observation.evidence, "chat.tasks.detail.round.evidence")
+                    Field("다음 확인 조건", observation.next, "chat.tasks.detail.round.next")
+                }
+                // The materials for reviewing this task, which arrived with the
+                // rest of this pane rather than after it. They are up here because
+                // a task in review is opened to decide something, and the exchanges
+                // that hold the same facts at length stay closed at the bottom.
+                ReviewMaterials(
+                    state = materials,
+                    onRetry = onRetryMaterials,
+                    onOpenArtifact = onOpenArtifact,
+                )
+                // The turn whose sentences are on offer, when there are any. It is
+                // read from the task row beside the choices themselves, so it is
+                // that turn's words and not whichever turn happens to be open or
+                // last.
+                val offering = task.choiceTurn?.takeIf { task.choices.isNotEmpty() && it.hasAny }
+                // What the session is asking, which is the nearest thing the
+                // agreed records have to the ledger's free-text reason and next
+                // action — those were the parent's own bookkeeping and never part
+                // of what a person reads.
+                //
+                // It moves next to the choices when the offering turn asked one,
+                // because that is the question those sentences answer and one
+                // question read twice in two places is a person wondering which of
+                // them is being asked. When the offering turn asked none — and on
+                // a task with no choices at all — this stays exactly where it was.
+                if (offering?.question.isNullOrBlank()) {
+                    Field("묻는 것", task.waiting?.question.orEmpty(), "chat.tasks.detail.question")
+                }
+                task.waiting?.let { Waiting(it) }
+                Box(Modifier.fillMaxWidth().height(RULE).background(DesignTokens.Colors.rule(DETAIL_AREA)))
+                if (ChatTaskStatus.isFinished(task.status)) {
+                    // Finished work takes no answer, so there is nothing to pick
+                    // and no box to type in — only where the next step lives.
+                    Note(
+                        CHAT_TASK_CLOSED_NOTE,
+                        DesignTokens.Colors.ink(DETAIL_AREA).copy(alpha = MUTED_OPACITY),
+                        "chat.tasks.detail.closed",
+                    )
+                } else if (!chatTaskTakesReviewAnswer(task.status)) {
+                    // Live work nobody asked anything of: there is no question to
+                    // answer here, and what the person wants to add belongs in the
+                    // chat, where the manager can act on it.
+                    Note(
+                        CHAT_TASK_NOT_IN_REVIEW_NOTE,
+                        DesignTokens.Colors.ink(DETAIL_AREA).copy(alpha = MUTED_OPACITY),
+                        "chat.tasks.detail.notInReview",
+                    )
+                } else {
+                    offering?.let { ChoiceTurn(it) }
+                    Choices(task.choices, onChoicePicked)
+                    RequestField(
+                        draft = draft,
+                        onDraftChange = onDraftChange,
+                        request = if (mine) request else ChatTaskReviewAnswerUiState(),
+                        onStore = onStore,
+                    )
+                }
+                Box(Modifier.fillMaxWidth().height(RULE).background(DesignTokens.Colors.rule(DETAIL_AREA)))
+                // Last, and closed until asked for: a long exchange must not push
+                // what is being asked off the screen, and a closed one is read
+                // from nowhere.
+                Turns(
+                    task = task,
+                    open = turnsOpen,
+                    onToggle = onToggleTurns,
+                    turns = turns,
+                    onLoad = onLoadTurns,
+                    onRetry = onRetryTurns,
+                    onLoadMore = onLoadMoreTurns,
+                )
             }
-            task.waiting?.let { Waiting(it) }
-            Box(Modifier.fillMaxWidth().height(RULE).background(DesignTokens.Colors.rule(DETAIL_AREA)))
-            offering?.let { ChoiceTurn(it) }
-            Choices(task.choices, onChoicePicked)
-            RequestField(
-                draft = draft,
-                onDraftChange = onDraftChange,
-                request = if (mine) request else ChatTaskRequestUiState(),
-                status = task.status,
-                onStore = onStore,
-            )
-            Box(Modifier.fillMaxWidth().height(RULE).background(DesignTokens.Colors.rule(DETAIL_AREA)))
-            // Last, and closed until asked for: a long exchange must not push
-            // what is being asked off the screen, and a closed one is read
-            // from nowhere.
-            Turns(
-                task = task,
-                open = turnsOpen,
-                onToggle = onToggleTurns,
-                turns = turns,
-                onLoad = onLoadTurns,
-                onRetry = onRetryTurns,
-                onLoadMore = onLoadMoreTurns,
-            )
         }
     }
 }
 
+/**
+ * The pane's top: the way back, and — once the pane has something to show —
+ * whose task this is.
+ *
+ * [identityShown] is false only while the pane is still reading, and it is what
+ * keeps the title from standing above a screen that is still filling in. The
+ * way back is never behind it: a pane nobody can leave is worse than a pane
+ * with no title yet.
+ */
 @Composable
-private fun DetailHeader(task: ChatTask, onBack: () -> Unit) {
+private fun DetailHeader(task: ChatTask, onBack: () -> Unit, identityShown: Boolean) {
     val ink = DesignTokens.Colors.ink(DETAIL_AREA)
     Column(
         Modifier
@@ -236,27 +293,29 @@ private fun DetailHeader(task: ChatTask, onBack: () -> Unit) {
                 color = ink.copy(alpha = MUTED_OPACITY),
             )
         }
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
-            verticalAlignment = Alignment.Top,
-        ) {
+        if (identityShown) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Text(
+                    task.title.ifBlank { task.id },
+                    style = DesignTokens.Typography.style(DesignTokens.Typography.bodyLg, FontWeight.Bold),
+                    color = ink,
+                    modifier = Modifier.weight(1f).testTag("chat.tasks.detail.title"),
+                )
+                StatusBadge(task.status, tag = "chat.tasks.detail.status.${task.status}")
+            }
+            // The id is what the follow-up names, so it is on screen rather
+            // than hidden inside the message.
             Text(
-                task.title.ifBlank { task.id },
-                style = DesignTokens.Typography.style(DesignTokens.Typography.bodyLg, FontWeight.Bold),
-                color = ink,
-                modifier = Modifier.weight(1f).testTag("chat.tasks.detail.title"),
+                "작업 ID ${task.id}",
+                style = DesignTokens.Typography.style(DesignTokens.Typography.caption2xs),
+                color = ink.copy(alpha = MUTED_OPACITY),
+                modifier = Modifier.testTag("chat.tasks.detail.id"),
             )
-            StatusBadge(task.status, tag = "chat.tasks.detail.status.${task.status}")
         }
-        // The id is what the follow-up names, so it is on screen rather than
-        // hidden inside the message.
-        Text(
-            "작업 ID ${task.id}",
-            style = DesignTokens.Typography.style(DesignTokens.Typography.caption2xs),
-            color = ink.copy(alpha = MUTED_OPACITY),
-            modifier = Modifier.testTag("chat.tasks.detail.id"),
-        )
     }
     Box(Modifier.fillMaxWidth().height(DesignTokens.Split.rule).background(DesignTokens.Colors.rule(DETAIL_AREA)))
 }
@@ -312,25 +371,21 @@ private fun Field(label: String, value: String, tag: String) {
  *
  * None of it costs the task list anything. It is one read for the one task
  * somebody opened, triggered by the same signal the exchanges use, so the list
- * — and a panel of any number of rows — reads no history at all.
+ * — and a panel of any number of rows — reads no history at all. The read is
+ * started by [ChatTaskDetailPane] rather than by this block, which is not
+ * composed until that read has answered.
  */
 @Composable
 private fun ReviewMaterials(
-    task: ChatTask,
     state: ChatTaskMaterialsUiState,
-    onLoad: () -> Unit,
     onRetry: () -> Unit,
     onOpenArtifact: (ChatTaskArtifact) -> Unit,
 ) {
     val ink = DesignTokens.Colors.ink(DETAIL_AREA)
-    // Reading starts here: on opening the task, and again when the panel's own
-    // poll says this task's exchanges moved.
-    LaunchedEffect(task.id, ChatTaskHistorySignal.of(task)) { onLoad() }
-    // An answer belongs to the task it was read for. Switching tasks quickly
-    // leaves the previous task's answer in state for an instant, and drawing it
-    // under this title would put one task's pull requests under another's name.
-    val mine = state.taskId == task.id
-    val materials = if (mine) state.materials else ChatTaskMaterials()
+    // These are this task's own: the pane composes this block only once its
+    // gate has an answer for the task on screen, so there is no second check
+    // here for the instant a switch leaves the previous task's answer in state.
+    val materials = state.materials
     Column(
         Modifier.fillMaxWidth().testTag("chat.tasks.detail.materials"),
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.md),
@@ -342,12 +397,6 @@ private fun ReviewMaterials(
             modifier = Modifier.testTag("chat.tasks.detail.materials.label"),
         )
         when {
-            !mine || (state.isLoading && !state.hasLoaded) -> CircularProgressIndicator(
-                color = ink.copy(alpha = MUTED_OPACITY),
-                strokeWidth = SPINNER_STROKE,
-                modifier = Modifier.size(SPINNER_SIZE).testTag("chat.tasks.detail.materials.loading"),
-            )
-
             state.error != null -> {
                 // Why it could not be read, which is never "this task produced
                 // nothing" — the records are still on the slot.
@@ -731,7 +780,7 @@ private fun Choices(choices: List<ChatTaskChoice>, onPicked: (ChatTaskChoice) ->
     val ink = DesignTokens.Colors.ink(DETAIL_AREA)
     Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)) {
         Text(
-            "이 작업에 보낼 요청",
+            "이 검토에 보낼 답변",
             style = DesignTokens.Typography.style(DesignTokens.Typography.caption2xs),
             color = ink.copy(alpha = MUTED_OPACITY),
         )
@@ -812,8 +861,7 @@ private fun Waiting(waiting: ChatTaskWaiting) {
 private fun RequestField(
     draft: String,
     onDraftChange: (String) -> Unit,
-    request: ChatTaskRequestUiState,
-    status: String,
+    request: ChatTaskReviewAnswerUiState,
     onStore: () -> Unit,
 ) {
     val ink = DesignTokens.Colors.ink(DETAIL_AREA)
@@ -857,7 +905,7 @@ private fun RequestField(
                 Text(
                     // Says what the tap does, including that a failed one is a
                     // retry rather than a second request.
-                    if (request.error != null) "다시 저장하기" else "요청 등록",
+                    if (request.error != null) "다시 보내기" else "답변 보내기",
                     style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm, FontWeight.Bold),
                     color = DesignTokens.Colors.card(DETAIL_AREA),
                 )
@@ -877,12 +925,12 @@ private fun RequestField(
         when {
             request.error != null -> Note(request.error.message, DesignTokens.StatusColors.failure(), "chat.tasks.detail.error")
             request.stored != null -> Note(
-                chatTaskRequestNote(request.replayed, request.relay),
+                chatTaskReviewAnswerNote(request.replayed),
                 ink.copy(alpha = MUTED_OPACITY),
                 "chat.tasks.detail.stored",
             )
             else -> Note(
-                chatTaskRequestHint(status),
+                chatTaskReviewAnswerHint(),
                 ink.copy(alpha = MUTED_OPACITY),
                 "chat.tasks.detail.hint",
             )
