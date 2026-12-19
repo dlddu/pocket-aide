@@ -21,6 +21,13 @@ data class ChatUiState(
     val messages: List<ChatMessage> = emptyList(),
     val pending: ChatPending? = null,
     val queued: ChatQueued? = null,
+    /** Photos the composer is holding for the next message, in the order they
+     *  were picked. They are already on the server; a send names their ids. */
+    val attachments: List<ChatAttachment> = emptyList(),
+    /** Why the last pick could not be attached. Separate from [error] so a
+     *  refused photo does not read as a failed message. */
+    val attachmentError: ChatAttachmentError? = null,
+    val isAttaching: Boolean = false,
     val hasLoaded: Boolean = false,
     val isSending: Boolean = false,
     val isRefreshing: Boolean = false,
@@ -40,7 +47,10 @@ data class ChatUiState(
 
     // Sending while a reply is in progress queues instead of failing (server
     // decides), so only an already-queued message blocks the composer.
-    val canSend: Boolean get() = hasLoaded && !isSending && queued == null && !isRefreshing
+    val canSend: Boolean get() = hasLoaded && !isSending && queued == null && !isRefreshing && !isAttaching
+
+    /** A message is sendable with words, with photos, or with both. */
+    fun hasSomethingToSend(draft: String): Boolean = draft.isNotBlank() || attachments.isNotEmpty()
     val canRefresh: Boolean get() = hasLoaded && !isSending && !isReplying && !isRefreshing && messages.isNotEmpty()
     // A plain re-read of the conversation, so it stays available even while a
     // reply is in progress or sending — only guarded against itself (rapid taps).
@@ -1115,28 +1125,122 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
 
     internal suspend fun performSend(content: String): Boolean {
         val text = content.trim()
-        if (text.isEmpty() || !_state.value.canSend) return false
+        val attached = _state.value.attachments
+        // Words, photos, or both — but not nothing.
+        if ((text.isEmpty() && attached.isEmpty()) || !_state.value.canSend) return false
         if (text.toByteArray(Charsets.UTF_8).size > CHAT_MAX_MESSAGE_BYTES) {
             _state.update { it.copy(error = ChatError.TOO_LARGE) }
             return false
         }
-        _state.update { it.copy(isSending = true, error = null, notice = null) }
+        _state.update { it.copy(isSending = true, error = null, notice = null, attachmentError = null) }
         try {
-            when (val outcome = api.sendChatMessage(text)) {
+            when (val outcome = api.sendChatMessage(text, attached.map { it.id })) {
                 is ChatSendOutcome.Sent -> _state.update {
-                    it.copy(messages = it.messages + outcome.message, pending = it.pending ?: ChatPending())
+                    it.copy(
+                        messages = it.messages + outcome.message,
+                        pending = it.pending ?: ChatPending(),
+                        attachments = emptyList(),
+                    )
                 }
-                is ChatSendOutcome.Queued -> _state.update { it.copy(queued = outcome.queued) }
+                is ChatSendOutcome.Queued -> _state.update {
+                    it.copy(queued = outcome.queued, attachments = emptyList())
+                }
             }
             return true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            // The photos stay on the composer so the retry sends the same
+            // message. The server holds the same ids, so retrying names them
+            // again rather than uploading a second copy.
             _state.update { it.copy(error = ChatError.from(e)) }
             return false
         } finally {
             _state.update { it.copy(isSending = false) }
         }
+    }
+
+    /**
+     * Attaches one picked photo to the next message.
+     *
+     * [bytes] is null when the picker handed back something unreadable — a
+     * cancelled pick never reaches here at all. The format is decided by the
+     * server from the bytes themselves, so a HEIC named `.jpg` is refused there
+     * rather than silently converted; the size is pre-checked here only so the
+     * person is told before a 10 MiB upload rather than after it.
+     */
+    fun attach(filename: String, bytes: ByteArray?) {
+        viewModelScope.launch { performAttach(filename, bytes) }
+    }
+
+    internal suspend fun performAttach(filename: String, bytes: ByteArray?): Boolean {
+        if (bytes == null) {
+            _state.update { it.copy(attachmentError = ChatAttachmentError.UNREADABLE) }
+            return false
+        }
+        val current = _state.value.attachments
+        if (current.size >= CHAT_MAX_ATTACHMENTS_PER_MESSAGE) {
+            _state.update { it.copy(attachmentError = ChatAttachmentError.TOO_MANY) }
+            return false
+        }
+        if (bytes.size > CHAT_MAX_ATTACHMENT_BYTES) {
+            _state.update { it.copy(attachmentError = ChatAttachmentError.TOO_LARGE) }
+            return false
+        }
+        if (current.sumOf { it.bytes } + bytes.size > CHAT_MAX_MESSAGE_ATTACHMENT_BYTES) {
+            _state.update { it.copy(attachmentError = ChatAttachmentError.TOO_LARGE_TOGETHER) }
+            return false
+        }
+        _state.update { it.copy(isAttaching = true, attachmentError = null) }
+        try {
+            val saved = api.uploadChatAttachment(filename, bytes)
+            _state.update { it.copy(attachments = it.attachments + saved) }
+            return true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _state.update { it.copy(attachmentError = ChatAttachmentError.from(e)) }
+            return false
+        } finally {
+            _state.update { it.copy(isAttaching = false) }
+        }
+    }
+
+    /** Takes one photo back off the message before it is sent. */
+    fun removeAttachment(id: String) {
+        viewModelScope.launch { performRemoveAttachment(id) }
+    }
+
+    internal suspend fun performRemoveAttachment(id: String): Boolean {
+        // Dropped from the composer first: the chip goes away on the tap even if
+        // the server call is slow, and a delete that fails leaves nothing the
+        // next send would name — the copy ages out on its own within a day.
+        _state.update { it.copy(attachments = it.attachments.filterNot { a -> a.id == id }, attachmentError = null) }
+        return try {
+            api.deleteChatAttachment(id)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Says that a pick could not happen for a named reason — a refused camera
+     * permission today.
+     *
+     * Separate from [attach] so a refusal is reported as itself: telling
+     * somebody who declined the camera that their photo "could not be read"
+     * would be a different, untrue thing.
+     */
+    fun reportAttachmentRefusal(reason: ChatAttachmentError) {
+        _state.update { it.copy(attachmentError = reason) }
+    }
+
+    /** Clears the message about a photo that could not be attached. */
+    fun dismissAttachmentError() {
+        _state.update { it.copy(attachmentError = null) }
     }
 
     /** A 404 means the queued message was already dispatched just as the

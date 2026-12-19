@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -46,6 +47,13 @@ func newRoundPlatform() *roundPlatform {
 func (p *roundPlatform) sessionOf(path, suffix string) string {
 	id, _ := url.PathUnescape(strings.TrimSuffix(strings.TrimPrefix(path, "/sessions/"), suffix))
 	return id
+}
+
+// Upload is unused by these tests: they drive paths that carry no attachment.
+// It is here because chat.Platform has it, and a fake that answers 501 makes
+// an accidental upload from one of these paths visible.
+func (p *roundPlatform) Upload(context.Context, string, io.Reader) (int, []byte, error) {
+	return 501, nil, nil
 }
 
 func (p *roundPlatform) Do(_ context.Context, method, path string, body []byte) (int, []byte, error) {

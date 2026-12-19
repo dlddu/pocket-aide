@@ -1,6 +1,8 @@
 package com.dlddu.pocketaide.chat
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -264,6 +266,10 @@ fun ChatScreen(api: ApiClient) {
         onDismissNotice = viewModel::dismissNotice,
         onDismissArchiveError = viewModel::dismissArchiveError,
         onCancelQueued = viewModel::cancelQueued,
+        onAttach = viewModel::attach,
+        onAttachRefused = viewModel::reportAttachmentRefusal,
+        onRemoveAttachment = viewModel::removeAttachment,
+        onDismissAttachmentError = viewModel::dismissAttachmentError,
         listState = messageList,
         memory = viewModel.scrollMemory,
         panelOpen = panel.open,
@@ -557,6 +563,12 @@ internal fun ChatPanes(
     onOpenRequests: () -> Unit = {},
     onRetryRequests: () -> Unit = {},
     onCloseRequests: () -> Unit = {},
+    // The composer's photos (AC1): one picked file in, one id out, and the
+    // message about a pick that could not be attached.
+    onAttach: (String, ByteArray?) -> Unit = { _, _ -> },
+    onAttachRefused: (ChatAttachmentError) -> Unit = {},
+    onRemoveAttachment: (String) -> Unit = {},
+    onDismissAttachmentError: () -> Unit = {},
     filter: ChatTaskFilter,
     onFilterChange: (ChatTaskFilter) -> Unit,
     // The task whose detail the right pane is showing, or null for the list.
@@ -656,6 +668,10 @@ internal fun ChatPanes(
                         panelOpen = null,
                         onTogglePanel = onTogglePanel,
                         onOpenRequests = onOpenRequests,
+                        onAttach = onAttach,
+                        onAttachRefused = onAttachRefused,
+                        onRemoveAttachment = onRemoveAttachment,
+                        onDismissAttachmentError = onDismissAttachmentError,
                         // 목록이 이미 창 안에 서 있으면(넓은 창의 ② 칸) 이 길은
                         // 걷어 낸다 — 누를 수 있는데 아무 일도 않는 버튼이 된다.
                         onOpenList = if (panelShown) {
@@ -728,6 +744,10 @@ internal fun ChatPanes(
                 panelOpen = if (wide) panelOpen else null,
                 onTogglePanel = onTogglePanel,
                 onOpenRequests = onOpenRequests,
+                onAttach = onAttach,
+                onAttachRefused = onAttachRefused,
+                onRemoveAttachment = onRemoveAttachment,
+                onDismissAttachmentError = onDismissAttachmentError,
                 modifier = Modifier.weight(DesignTokens.Split.paneWeight),
             )
             Box(
@@ -834,6 +854,10 @@ private fun Conversation(
     panelOpen: Boolean?,
     onTogglePanel: () -> Unit,
     onOpenRequests: () -> Unit = {},
+    onAttach: (String, ByteArray?) -> Unit = { _, _ -> },
+    onAttachRefused: (ChatAttachmentError) -> Unit = {},
+    onRemoveAttachment: (String) -> Unit = {},
+    onDismissAttachmentError: () -> Unit = {},
     // 레일의 다음 칸으로 나아가는 길. 목록은 언제나 열 수 있고, 상세는 이미 고른
     // 작업이 있을 때만 — 그때는 목록을 건너뛴다.
     onOpenList: (() -> Unit)? = null,
@@ -869,7 +893,16 @@ private fun Conversation(
             )
         }
         Messages(state, Modifier.weight(1f), listState, onCancelQueued = onCancelQueued, memory = memory)
-        Composer(draft = draft, onDraftChange = onDraftChange, state = state, onSend = onSend)
+        Composer(
+            draft = draft,
+            onDraftChange = onDraftChange,
+            state = state,
+            onSend = onSend,
+            onAttach = onAttach,
+            onAttachRefused = onAttachRefused,
+            onRemoveAttachment = onRemoveAttachment,
+            onDismissAttachmentError = onDismissAttachmentError,
+        )
     }
 }
 
@@ -1471,10 +1504,66 @@ private fun composerHint(state: ChatUiState): String = when {
 }
 
 @Composable
-private fun Composer(draft: String, onDraftChange: (String) -> Unit, state: ChatUiState, onSend: () -> Unit) {
+private fun Composer(
+    draft: String,
+    onDraftChange: (String) -> Unit,
+    state: ChatUiState,
+    onSend: () -> Unit,
+    onAttach: (String, ByteArray?) -> Unit = { _, _ -> },
+    onAttachRefused: (ChatAttachmentError) -> Unit = {},
+    onRemoveAttachment: (String) -> Unit = {},
+    onDismissAttachmentError: () -> Unit = {},
+) {
     val ink = DesignTokens.Colors.ink(CHAT_AREA)
-    val canSend = state.canSend && draft.isNotBlank()
+    // Words, photos, or both — a photo on its own is a message too.
+    val canSend = state.canSend && state.hasSomethingToSend(draft)
     val fieldShape = RoundedCornerShape(DesignTokens.Radius.cardLarge)
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    // The camera writes into a file this app owns, so the URI has to exist
+    // before the intent goes out and has to survive the trip.
+    var capture by remember { mutableStateOf<android.net.Uri?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        val uri = capture
+        capture = null
+        // taken is false when the person backed out of the camera — a cancel,
+        // which is not an error and says nothing.
+        if (taken && uri != null) {
+            val picked = readPickedPhoto(context, uri, "photo.jpg")
+            onAttach(picked.filename, picked.bytes)
+        }
+    }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            val (uri, _) = newCameraCaptureUri(context)
+            capture = uri
+            camera.launch(uri)
+        } else {
+            // Refusing the camera is a choice, not a fault: it is said as
+            // itself, and the draft and any photos already attached stay.
+            onAttachRefused(ChatAttachmentError.CAMERA_DENIED)
+        }
+    }
+    // The photo picker needs no permission at all — the system picker returns a
+    // URI already granted to this app (AC1's minimum-permission rule).
+    val gallery = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            val picked = readPickedPhoto(context, uri, "photo.jpg")
+            onAttach(picked.filename, picked.bytes)
+        }
+    }
+    // The document picker, filtered to the formats this build sends. A person
+    // who switches the filter to "all files" and picks a PDF is refused by what
+    // its bytes are, with a reason, rather than silently converted.
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val picked = readPickedPhoto(context, uri, "file")
+            onAttach(picked.filename, picked.bytes)
+        }
+    }
+
     Column(
         Modifier
             .fillMaxWidth()
@@ -1483,7 +1572,53 @@ private fun Composer(draft: String, onDraftChange: (String) -> Unit, state: Chat
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
     ) {
+        // What is attached, before it is sent: each chip says the name, the
+        // format and the size, and removes that one photo on tap.
+        if (state.attachments.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().testTag("chat.composer.attachments"),
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
+            ) {
+                state.attachments.forEach { attachment ->
+                    AttachmentChip(attachment = attachment, onRemove = { onRemoveAttachment(attachment.id) })
+                }
+            }
+        }
+        state.attachmentError?.let {
+            Banner(
+                it.message,
+                DesignTokens.StatusColors.failure(),
+                tag = "chat.composer.attachment.error",
+                onDismiss = onDismissAttachmentError,
+            )
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm), verticalAlignment = Alignment.Bottom) {
+            // The three ways to attach a photo. Disabled while one is uploading
+            // so two picks cannot race into the same message.
+            AttachButton(
+                label = "카메라",
+                tag = "chat.composer.attach.camera",
+                enabled = !state.isAttaching,
+                onClick = { cameraPermission.launch(android.Manifest.permission.CAMERA) },
+            )
+            AttachButton(
+                label = "갤러리",
+                tag = "chat.composer.attach.gallery",
+                enabled = !state.isAttaching,
+                onClick = {
+                    gallery.launch(
+                        androidx.activity.result.PickVisualMediaRequest(
+                            ActivityResultContracts.PickVisualMedia.ImageOnly,
+                        ),
+                    )
+                },
+            )
+            AttachButton(
+                label = "파일",
+                tag = "chat.composer.attach.files",
+                enabled = !state.isAttaching,
+                onClick = { files.launch(CHAT_ATTACHMENT_MIME_TYPES) },
+            )
             Box(
                 Modifier
                     .weight(1f)
@@ -1538,4 +1673,59 @@ private fun Composer(draft: String, onDraftChange: (String) -> Unit, state: Chat
             modifier = Modifier.testTag("chat.composer.hint"),
         )
     }
+}
+
+
+/**
+ * One attached photo, as the composer shows it before sending: the name, what
+ * format it is and how big, and a tap to take it off the message.
+ *
+ * It shows no thumbnail. The bytes are on the server by now and reading them
+ * back to draw a preview would be a second trip for a picture the person just
+ * chose and can see in their own gallery.
+ */
+@Composable
+private fun AttachmentChip(attachment: ChatAttachment, onRemove: () -> Unit) {
+    val shape = RoundedCornerShape(DesignTokens.Radius.chip)
+    Row(
+        Modifier
+            .clip(shape)
+            .background(DesignTokens.Colors.card(CHAT_AREA))
+            .border(RULE_WIDTH, DesignTokens.Colors.rule(CHAT_AREA), shape)
+            .clickable(role = Role.Button, onClick = onRemove)
+            .padding(horizontal = DesignTokens.Spacing.sm, vertical = DesignTokens.Spacing.xs)
+            .semantics { contentDescription = "첨부 제거: " + attachment.filename }
+            .testTag("chat.composer.attachment." + attachment.id),
+        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            attachment.filename + " · " + attachment.kind.uppercase() + " · " + formatAttachmentSize(attachment.bytes),
+            style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
+            color = DesignTokens.Colors.ink(CHAT_AREA).copy(alpha = CHIP_TEXT_OPACITY),
+        )
+        Text(
+            "×",
+            style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm, FontWeight.Bold),
+            color = DesignTokens.Colors.ink(CHAT_AREA),
+        )
+    }
+}
+
+/** One of the three ways to attach a photo. */
+@Composable
+private fun AttachButton(label: String, tag: String, enabled: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(DesignTokens.Radius.chip)
+    Text(
+        label,
+        style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
+        color = DesignTokens.Colors.ink(CHAT_AREA).copy(alpha = CHIP_TEXT_OPACITY),
+        modifier = Modifier
+            .alpha(if (enabled) 1f else DISABLED_OPACITY)
+            .clip(shape)
+            .background(DesignTokens.Colors.card(CHAT_AREA))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = DesignTokens.Spacing.sm, vertical = DesignTokens.Spacing.xs)
+            .testTag(tag),
+    )
 }
