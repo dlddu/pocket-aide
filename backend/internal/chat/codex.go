@@ -119,9 +119,15 @@ type Platform interface {
 }
 
 // Pending is a reply still being written.
+//
+// quiet marks a hold that is not a reply at all — an action that needs the
+// session to itself for a moment (ArchiveSession). Pending leaves those out,
+// because an app that drew one would show a reply being written where none is.
 type Pending struct {
 	Content   string `json:"content"`
 	StartedAt int64  `json:"started_at"`
+
+	quiet bool
 }
 
 // PluginRefresh is session-platform's answer to a plugin refresh.
@@ -244,20 +250,27 @@ func turnContext(ctx context.Context) context.Context {
 func (e *Engine) Pending(userID int64) *Pending {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if p, ok := e.turns[userID]; ok {
+	if p, ok := e.turns[userID]; ok && !p.quiet {
 		copied := *p
 		return &copied
 	}
 	return nil
 }
 
-func (e *Engine) claim(userID int64) bool {
+func (e *Engine) claim(userID int64) bool { return e.hold(userID, false) }
+
+// claimQuiet takes the same one-at-a-time hold as claim for something that is
+// not a reply, so no turn can start under it and the apps are not told a reply
+// is being written.
+func (e *Engine) claimQuiet(userID int64) bool { return e.hold(userID, true) }
+
+func (e *Engine) hold(userID int64, quiet bool) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if _, busy := e.turns[userID]; busy {
 		return false
 	}
-	e.turns[userID] = &Pending{StartedAt: e.now().Unix()}
+	e.turns[userID] = &Pending{StartedAt: e.now().Unix(), quiet: quiet}
 	return true
 }
 
@@ -303,7 +316,7 @@ func (e *Engine) Send(ctx context.Context, userID int64, content string, attachm
 	if err != nil {
 		return Message{}, err
 	}
-	sessionID, offset := conv.platformSessionID, conv.transcriptOffset
+	sessionID, offset := conv.PlatformSessionID, conv.transcriptOffset
 	if sessionID != "" {
 		// A turn this server lost track of (a restart mid-reply, or a follow
 		// that gave up while the turn kept running) is finished first, so the
@@ -528,8 +541,8 @@ func (e *Engine) Queue(ctx context.Context, userID int64, content string, attach
 	// offered to it at all. The platform refuses such a steer itself (422,
 	// session-platform AC-J5), and this skips the round trip that would only be
 	// refused: the message goes to the queue with its photos still attached.
-	if conv.platformSessionID != "" && len(attachments) == 0 {
-		applied, sErr := e.steer(ctx, conv.platformSessionID, content)
+	if conv.PlatformSessionID != "" && len(attachments) == 0 {
+		applied, sErr := e.steer(ctx, conv.PlatformSessionID, content)
 		if sErr != nil {
 			e.logger.Warn("chat: mid-turn delivery failed; queueing instead", "user", userID, "err", sErr)
 		}
@@ -651,8 +664,8 @@ func (e *Engine) drainQueued(ctx context.Context, userID, convID int64) {
 	// A turn given up on mid-way may still be running. The waiting message
 	// goes after it, as it would have had the follow never stopped: follow
 	// that turn first, and its own end drains the queue.
-	if conv, err := e.store.GetSession(ctx, userID, convID); err == nil && conv.platformSessionID != "" && conv.transcriptDelivered > 0 {
-		e.finishTurn(ctx, userID, convID, conv.platformSessionID, conv.transcriptOffset, conv.transcriptDelivered)
+	if conv, err := e.store.GetSession(ctx, userID, convID); err == nil && conv.PlatformSessionID != "" && conv.transcriptDelivered > 0 {
+		e.finishTurn(ctx, userID, convID, conv.PlatformSessionID, conv.transcriptOffset, conv.transcriptDelivered)
 		return
 	}
 	queued, err := e.store.TakeQueued(ctx, userID, convID)
@@ -669,7 +682,7 @@ func (e *Engine) drainQueued(ctx context.Context, userID, convID int64) {
 		e.keepQueued(ctx, userID, convID, queued)
 		return
 	}
-	sessionID, offset := conv.platformSessionID, conv.transcriptOffset
+	sessionID, offset := conv.PlatformSessionID, conv.transcriptOffset
 	if sessionID == "" {
 		if sessionID, offset, err = e.openSession(ctx, userID, convID); err != nil {
 			e.logger.Error("chat: dequeue open session", "user", userID, "err", err)
@@ -751,18 +764,18 @@ func (e *Engine) CatchUp(ctx context.Context, userID int64) {
 	}()
 	e.markCaughtUp(userID)
 	conv, err := e.store.Conversation(ctx, userID)
-	if err != nil || conv.platformSessionID == "" {
+	if err != nil || conv.PlatformSessionID == "" {
 		return
 	}
-	if !e.readable(ctx, conv.platformSessionID) {
+	if !e.readable(ctx, conv.PlatformSessionID) {
 		return
 	}
-	_, err = e.catchUp(ctx, userID, conv.ID, conv.platformSessionID, conv.transcriptOffset, conv.transcriptDelivered)
+	_, err = e.catchUp(ctx, userID, conv.ID, conv.PlatformSessionID, conv.transcriptOffset, conv.transcriptDelivered)
 	switch {
 	case errors.Is(err, errBusyHandedOff):
 		handedOff = true // the background follower releases the claim
 	case err != nil:
-		e.logger.Warn("chat: catch up on the session's own turns", "user", userID, "session", conv.platformSessionID, "err", err)
+		e.logger.Warn("chat: catch up on the session's own turns", "user", userID, "session", conv.PlatformSessionID, "err", err)
 	}
 }
 
@@ -1156,7 +1169,7 @@ func (e *Engine) RefreshPlugins(ctx context.Context, userID int64) (PluginRefres
 	if err != nil {
 		return PluginRefresh{}, err
 	}
-	if conv.platformSessionID == "" {
+	if conv.PlatformSessionID == "" {
 		return PluginRefresh{}, ErrNoConversation
 	}
 	if !e.claim(userID) {
@@ -1164,7 +1177,7 @@ func (e *Engine) RefreshPlugins(ctx context.Context, userID int64) (PluginRefres
 	}
 	defer e.release(userID)
 	status, raw, err := e.platform.Do(ctx, http.MethodPost,
-		"/sessions/"+url.PathEscape(conv.platformSessionID)+"/plugins/refresh", nil)
+		"/sessions/"+url.PathEscape(conv.PlatformSessionID)+"/plugins/refresh", nil)
 	if err != nil {
 		return PluginRefresh{}, err
 	}

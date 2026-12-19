@@ -286,10 +286,19 @@ func TestMonitor_ThePanelsReadNeverTouchesTheConversation(t *testing.T) {
 	if len(platform.reads) != 0 {
 		t.Fatalf("the panel's read opened the monitor's conversation: %v", platform.reads)
 	}
+	// The panel reads two passive views: where the lane stands (AC-N16) and
+	// whether its regular round is on (AC-P5). Both are GETs the platform
+	// answers without touching a conversation. Anything else — a lane read, a
+	// write, a steer, a switch — is what this guard is for, because those can
+	// restore a snapshot and would wake a session on every glance.
 	for _, path := range platform.paths {
-		if !strings.HasSuffix(path, "/work/monitor") {
-			t.Errorf("the panel's read also called %q", path)
+		if strings.HasSuffix(path, "/work/monitor") || strings.HasSuffix(path, "/work/monitor/round") {
+			if !strings.HasPrefix(path, http.MethodGet+" ") {
+				t.Errorf("the panel's read called %q, which is not a read", path)
+			}
+			continue
 		}
+		t.Errorf("the panel's read also called %q", path)
 	}
 }
 
