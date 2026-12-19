@@ -47,11 +47,18 @@ class ChatAttachmentsTest {
         return head + ByteArray(size - head.size) { 'p'.code.toByte() }
     }
 
+    private fun pdf(size: Int): ByteArray {
+        val head = "%PDF-1.4\n".toByteArray()
+        return head + ByteArray(size - head.size) { 'd'.code.toByte() }
+    }
+
+    private fun txt(body: String): ByteArray = body.toByteArray()
+
     private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     /** Answers the upload with a stored photo, and everything else with a send. */
-    private fun serve(uploadStatus: Int = 201, sendStatus: Int = 202) {
+    private fun serve(uploadStatus: Int = 201, sendStatus: Int = 202, kind: String = "png") {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 requests += request
@@ -64,7 +71,7 @@ class ChatAttachmentsTest {
                             val body = request.body.readByteArray()
                             MockResponse().setResponseCode(201).setBody(
                                 """{"attachment":{"id":"a-${sha256(body).take(8)}","filename":"p.png",""" +
-                                    """"kind":"png","bytes":${body.size},"sha256":"${sha256(body)}","created_at":1}}""",
+                                    """"kind":"$kind","bytes":${body.size},"sha256":"${sha256(body)}","created_at":1}}""",
                             )
                         }
                     }
@@ -244,5 +251,76 @@ class ChatAttachmentsTest {
         assertTrue(withPhoto.hasSomethingToSend(""))
         // And never while a photo is still going up.
         assertFalse(withPhoto.copy(isAttaching = true).canSend)
+    }
+
+    @Test
+    fun `attaches a PDF and shows it as a document`() = runTest {
+        serve(kind = "pdf")
+        val vm = loadedViewModel()
+        val doc = pdf(4096)
+
+        assertTrue(vm.performAttach("계약서.pdf", doc))
+
+        val attached = vm.state.value.attachments.single()
+        // What the server was told is what was picked: same count, same hash.
+        assertEquals(doc.size.toLong(), attached.bytes)
+        assertEquals(sha256(doc), attached.sha256)
+        assertEquals("pdf", attached.kind)
+        assertNull(vm.state.value.attachmentError)
+    }
+
+    @Test
+    fun `attaches a text document`() = runTest {
+        serve(kind = "text")
+        val vm = loadedViewModel()
+        assertTrue(vm.performAttach("notes.md", txt("# 제목\n본문 한 단락입니다.\n")))
+        assertEquals("text", vm.state.value.attachments.single().kind)
+    }
+
+    @Test
+    fun `a photo and a document can ride one message`() = runTest {
+        serve()
+        val vm = loadedViewModel()
+        assertTrue(vm.performAttach("p.png", png(512)))
+        assertTrue(vm.performAttach("c.pdf", pdf(512)))
+        assertEquals(2, vm.state.value.attachments.size)
+
+        assertTrue(vm.performSend("둘 다 봐줘"))
+        val body = requests.last { it.path == "/api/chat/messages" }.body.readUtf8()
+        for (attachment in vm.state.value.attachments) {
+            assertTrue(body.contains(attachment.id))
+        }
+    }
+
+    @Test
+    fun `a document over the per-file ceiling is refused before upload`() = runTest {
+        serve()
+        val vm = loadedViewModel()
+        assertFalse(vm.performAttach("huge.pdf", pdf((CHAT_MAX_ATTACHMENT_BYTES + 1).toInt())))
+        assertEquals(ChatAttachmentError.TOO_LARGE, vm.state.value.attachmentError)
+        assertEquals(0, requests.count { it.path.orEmpty().startsWith("/api/chat/attachments") })
+    }
+
+    @Test
+    fun `an unreadable document is refused with the server's reason`() = runTest {
+        // A scanned PDF or a zip: the bytes decide and the server is what
+        // decides on them, so the app shows the reason it answered with.
+        serve(uploadStatus = 415)
+        val vm = loadedViewModel()
+        assertFalse(vm.performAttach("scan.pdf", pdf(2048)))
+        assertEquals(ChatAttachmentError.UNSUPPORTED, vm.state.value.attachmentError)
+        assertTrue(vm.state.value.attachments.isEmpty())
+        // And the reason names documents, not just photos.
+        assertTrue(ChatAttachmentError.UNSUPPORTED.message.contains("문서"))
+    }
+
+    @Test
+    fun `the file picker offers photos and documents`() {
+        // A person picking a PDF has to be able to reach it; a filter of photos
+        // only is what this used to be.
+        assertTrue(CHAT_ATTACHMENT_MIME_TYPES.contains("application/pdf"))
+        assertTrue(CHAT_ATTACHMENT_MIME_TYPES.contains("text/*"))
+        assertTrue(CHAT_ATTACHMENT_MIME_TYPES.contains("image/jpeg"))
+        assertTrue(CHAT_ATTACHMENT_MIME_TYPES.contains("image/png"))
     }
 }

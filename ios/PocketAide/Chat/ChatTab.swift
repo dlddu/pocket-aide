@@ -467,9 +467,12 @@ struct ChatTab: View {
         }
         .fileImporter(
             isPresented: $showFiles,
-            // This build sends photos, so the importer offers photos. A person
-            // who picks something else anyway is refused by what its bytes are.
-            allowedContentTypes: [.jpeg, .png],
+            // The photos and documents a chat message can carry. `.plainText`
+            // and `.text` cover .txt, .md, .csv, .json and source, because what
+            // makes a file sendable is that its bytes are text — the server
+            // reads the bytes, not the name, and refuses anything these filters
+            // let through that is not actually readable.
+            allowedContentTypes: [.jpeg, .png, .pdf, .plainText, .text, .commaSeparatedText, .json],
             allowsMultipleSelection: false
         ) { result in
             // .failure here includes the person tapping Cancel, which says
