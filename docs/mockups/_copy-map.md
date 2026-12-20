@@ -1,6 +1,6 @@
 ---
 type: mockup-copy-map
-last_updated: 2026-12-10
+last_updated: 2026-12-20
 ---
 
 # 카피 ↔ 구현 대응표
@@ -36,8 +36,6 @@ last_updated: 2026-12-10
 
 ## 집계
 
-> **2026-12-17 탭 개정 drift**: `tokens.md` §7 하단 노출이 채팅 · 승인 · 세션 · 알림 기록 · 더 보기로 바뀌면서 탭바가 있는 12장의 탭 라벨 텍스트 노드가 함께 바뀌었다(`다짐`·`PR 모니터` 가 빠지고 `채팅`·`알림 기록` 이 들어왔다). 표 A 의 `PR 모니터` 근거만 이 PR 에서 고쳤고, 표 B 의 탭 라벨 행과 행 수는 이 표를 기계로 다시 세우는 reconciler 패스의 몫으로 남겼다 — 이 단락이 지워질 때까지 표 B 탭 라벨 행은 낡은 것으로 읽는다.
-
 남은 카피 drift: 표 A `구현 대기` 5행 · `목업 대기` 22행, 표 B `구현 대기` 23행. (같은 차이가 양쪽 표에 한 행씩 나올 수 있다.)
 
 | 표 | 판정 | 행 수 |
@@ -48,10 +46,10 @@ last_updated: 2026-12-10
 | A | 기준 4 | 5 |
 | A | 구현 대기 | 5 |
 | A | 목업 대기 | 22 |
-| B | 일치 | 279 |
-| B | 외부 | 131 |
-| B | 예시 데이터 | 202 |
-| B | 목업 전용 | 172 |
+| B | 일치 | 274 |
+| B | 외부 | 132 |
+| B | 예시 데이터 | 201 |
+| B | 목업 전용 | 171 |
 | B | 미구현 영역 | 12 |
 | B | 기준 4 | 4 |
 | B | 구현 대기 | 23 |
@@ -362,7 +360,7 @@ last_updated: 2026-12-10
 | `android/app/src/main/java/com/dlddu/pocketaide/widget/PocketAideWidget.kt` | `${UpcomingEvents.startLabel(event, entry.date)} ${event.title}` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/widget/WidgetHeaderLayout.kt` | `${UpcomingEvents.startLabel(event, now)} ${event.title}` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
 
-## 표 B — 역방향 (목업 텍스트 → 구현) · 819행
+## 표 B — 역방향 (목업 텍스트 → 구현) · 817행
 
 | 목업 | 텍스트 | 판정 | 근거 |
 |---|---|---|---|
@@ -396,6 +394,7 @@ last_updated: 2026-12-10
 | `screen-affirmations` | `채팅` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-affirmations` | `승인` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-affirmations` | `세션` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
+| `screen-affirmations` | `알림 기록` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-affirmations` | `더 보기` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-affirmations` | `빈 상태` | 목업 전용 | 프레임 밖 캡션(프레임 이름) |
 | `screen-affirmations` | `첫 다짐을 추가해 보세요` | 일치 | `AffirmationsScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
@@ -413,6 +412,7 @@ last_updated: 2026-12-10
 | `screen-affirmations-priority-edit` | `채팅` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-affirmations-priority-edit` | `승인` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-affirmations-priority-edit` | `세션` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
+| `screen-affirmations-priority-edit` | `알림 기록` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-affirmations-priority-edit` | `더 보기` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-affirmations-priority-edit` | `새 다짐` | 일치 | `PriorityEditSheet.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-affirmations-priority-edit` | `다짐 문장을 입력하세요` | 일치 | `PriorityEditSheet.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
@@ -456,9 +456,9 @@ last_updated: 2026-12-10
 | `screen-approval` | `기한 없음` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/approvals/Approvals.kt` | 대응 파일이 아닌 Kotlin 파일 `Approvals.kt` 의 리터럴(공용 문구·도메인 모델의 표시 이름·위젯 문구 등) |
 | `screen-approval` | `세션 sp-7 의 git push --force 허용` | 예시 데이터 | 요청 요약 |
 | `screen-approval` | `session-platform agent · 어제 18:02` | 예시 데이터 | 요청자 · 시각 — 서식은 `ApprovalFormatting.requestTime`(오늘 `HH:mm` · 어제 「어제 HH:mm」 · 그 전 `MM/dd HH:mm`) |
-| `screen-approval` | `다짐` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-approval` | `채팅` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-approval` | `세션` | 일치 | `ApprovalDetailScreen.kt`·`RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
+| `screen-approval` | `알림 기록` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-approval` | `더 보기` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-approval` | `요청 상세` | 목업 전용 | 프레임 밖 캡션(프레임 이름) |
 | `screen-approval` | `남은 시간` | 일치 | `ApprovalDetailScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
@@ -592,10 +592,10 @@ last_updated: 2026-12-10
 | `screen-chat-text` | `메시지를 입력하거나…` | 미구현 영역 | 「…거나」 는 음성 입력을 함께 가리킨다 — 음성 모드(AC2)가 아직 없다(`_deviations.md` S11) |
 | `screen-chat-text` | `음성 모드로 전환` | 미구현 영역 | 음성 모드(AC2)가 아직 없다 — 그 자리는 보내기 버튼(`_deviations.md` S11) |
 | `screen-chat-text` | `음성 버튼을 눌러 핸즈프리 대화 모드로 전환` | 미구현 영역 | 음성 모드(AC2)가 아직 없다(`_deviations.md` S11) |
-| `screen-chat-text` | `다짐` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 대응 파일이 아닌 Kotlin 파일 `RootTab.kt` 의 리터럴(탭 라벨) |
 | `screen-chat-text` | `채팅` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 대응 파일이 아닌 Kotlin 파일 `RootTab.kt` 의 리터럴(탭 라벨) |
 | `screen-chat-text` | `승인` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 대응 파일이 아닌 Kotlin 파일 `RootTab.kt` 의 리터럴(탭 라벨) |
 | `screen-chat-text` | `세션` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 대응 파일이 아닌 Kotlin 파일 `RootTab.kt` 의 리터럴(탭 라벨) |
+| `screen-chat-text` | `알림 기록` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 대응 파일이 아닌 Kotlin 파일 `RootTab.kt` 의 리터럴(탭 라벨) |
 | `screen-chat-text` | `더 보기` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 대응 파일이 아닌 Kotlin 파일 `RootTab.kt` 의 리터럴(탭 라벨) |
 | `screen-chat-text` | `PRD-1 · AC1 텍스트 송수신, AC2 음성 모드 진입(우측 하단 버튼), AC4 세션 헤더 — 일자/메시지 수 표시` | 목업 전용 | 갤러리 크롬·프레임 캡션·상태바 |
 | `screen-chat-text` | `오류 — 로그인 슬롯 소진` | 목업 전용 | 갤러리 크롬·프레임 캡션·상태바 |
@@ -611,6 +611,7 @@ last_updated: 2026-12-10
 | `screen-device-name` | `채팅` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 대응 파일이 아닌 Kotlin 파일 `RootTab.kt` 의 리터럴 — 시트 아래 배경 화면 |
 | `screen-device-name` | `승인` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 대응 파일이 아닌 Kotlin 파일 `RootTab.kt` 의 리터럴 — 시트 아래 배경 화면 |
 | `screen-device-name` | `세션` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 대응 파일이 아닌 Kotlin 파일 `RootTab.kt` 의 리터럴 — 시트 아래 배경 화면 |
+| `screen-device-name` | `알림 기록` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 대응 파일이 아닌 Kotlin 파일 `RootTab.kt` 의 리터럴 — 시트 아래 배경 화면 |
 | `screen-device-name` | `더 보기` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 대응 파일이 아닌 Kotlin 파일 `RootTab.kt` 의 리터럴 — 시트 아래 배경 화면 |
 | `screen-device-name` | `이 기기 이름` | 일치 | `DeviceNameSheet.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-device-name` | `푸시를 받는 기기를 구분하는 이름이에요.` | 일치 | `DeviceNameSheet.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
@@ -653,8 +654,6 @@ last_updated: 2026-12-10
 | `screen-external-notifications` | `요청 주체 미상` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotifications.kt` | 대응 파일이 아닌 Kotlin 파일 `ExternalNotifications.kt` 의 리터럴(공용 문구·도메인 모델의 표시 이름·위젯 문구 등) |
 | `screen-external-notifications` | `2/2 기기` | 예시 데이터 | 도달 |
 | `screen-external-notifications` | `이전 기록 불러오는 중…` | 일치 | `ExternalNotificationsScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
-| `screen-external-notifications` | `다짐` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
-| `screen-external-notifications` | `PR 모니터` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-external-notifications` | `3` | 예시 데이터 | 승인 탭 배지(대기 수) |
 | `screen-external-notifications` | `승인` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-external-notifications` | `세션` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
@@ -674,14 +673,7 @@ last_updated: 2026-12-10
 | `screen-external-notifications` | `알림 기록을 불러오지 못했습니다` | 일치 | `ExternalNotificationsScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-external-notifications` | `HTTP 503: service unavailable` | 예시 데이터 | 오류 배너 설명 — 구현은 `Text(message)` 로 `errorMessage`(`String(describing:)`)를 그린다 |
 | `screen-external-notifications` | `다시 시도` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/approvals/ApprovalParts.kt` | 대응 파일이 아닌 Kotlin 파일 `ApprovalParts.kt` 의 리터럴(공용 문구·도메인 모델의 표시 이름·위젯 문구 등) |
-| `screen-external-notifications` | `「더 보기」 진입` | 목업 전용 | 프레임 밖 캡션(프레임 이름) |
 | `screen-external-notifications` | `채팅` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
-| `screen-external-notifications` | `임시공간` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
-| `screen-external-notifications` | `4` | 예시 데이터 | 오버플로 목록 임시공간 배지(미분류 수) |
-| `screen-external-notifications` | `개인` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
-| `screen-external-notifications` | `회사` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
-| `screen-external-notifications` | `루틴` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
-| `screen-external-notifications` | `커밋 상태` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-pr-monitor-history` | `← 모든 목업` | 목업 전용 | 갤러리 크롬(목업 목록 링크·번호 제목) |
 | `screen-pr-monitor-history` | `/` | 목업 전용 | 갤러리 크롬(목업 목록 링크·번호 제목) |
 | `screen-pr-monitor-history` | `13 · PR 모니터링 이력` | 목업 전용 | 갤러리 크롬(목업 목록 링크·번호 제목) |
@@ -772,10 +764,10 @@ last_updated: 2026-12-10
 | `screen-pr-monitor-history` | `버튼 또는 그룹의` | 목업 전용 | 프레임 안 설계 주석 박스(점선 테두리 「N.B.」·「AC11 · AC12 · AC13.」) — 앱 화면 요소가 아니다 |
 | `screen-pr-monitor-history` | `"모두 확인"` | 목업 전용 | 프레임 안 설계 주석 박스(점선 테두리 「N.B.」·「AC11 · AC12 · AC13.」) — 앱 화면 요소가 아니다 |
 | `screen-pr-monitor-history` | `으로만 처리됩니다.` | 목업 전용 | 프레임 안 설계 주석 박스(점선 테두리 「N.B.」·「AC11 · AC12 · AC13.」) — 앱 화면 요소가 아니다 |
-| `screen-pr-monitor-history` | `다짐` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-pr-monitor-history` | `채팅` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-pr-monitor-history` | `승인` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-pr-monitor-history` | `세션` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
+| `screen-pr-monitor-history` | `알림 기록` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-pr-monitor-history` | `더 보기` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-pr-monitor-history` | `빈 상태` | 목업 전용 | 프레임 밖 캡션(프레임 이름) |
 | `screen-pr-monitor-history` | `아직 도착한 알림이 없습니다` | 일치 | `PrMonitorScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
@@ -853,10 +845,10 @@ last_updated: 2026-12-10
 | `screen-routines` | `전체 이력` | 구현 대기 | history strip 이력 진입 버튼 — 구현은 카드 하단 「이력」 버튼(표 A 같은 행) |
 | `screen-routines` | `4월 7일` | 예시 데이터 | 30일 히트맵 시작일(날짜 데이터) |
 | `screen-routines` | `오늘 · 60%` | 일치 | `RoutineHistoryRange.kt`·`RoutinesScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
-| `screen-routines` | `다짐` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-routines` | `채팅` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-routines` | `승인` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-routines` | `세션` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
+| `screen-routines` | `알림 기록` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-routines` | `더 보기` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-routines` | `빈 상태` | 목업 전용 | 프레임 밖 캡션(프레임 이름) |
 | `screen-routines` | `아직 루틴이 없습니다. 새 루틴으로 반복되는 하루의 흐름을 적어 보세요.` | 일치 | `RoutinesScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
@@ -968,10 +960,10 @@ last_updated: 2026-12-10
 | `screen-sessions` | `릴리스 노트 초안` | 예시 데이터 | 세션 이름·출력·모델 값·플랫폼 카탈로그 문구(라벨·설명은 플랫폼이 준다) |
 | `screen-sessions` | `MiniMax Code · platform-default` | 예시 데이터 | 타입 줄 `$name · $model`(`Sessions.kt`)의 서식 + 예시 값 |
 | `screen-sessions` | `아카이브 2일 전 · 3.1 MB · 환경 반납됨` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/sessions/Sessions.kt` | 대응 파일이 아닌 Kotlin 파일 `Sessions.kt` 의 리터럴(공용 문구·도메인 모델의 표시 이름·위젯 문구 등) |
-| `screen-sessions` | `다짐` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-sessions` | `채팅` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-sessions` | `승인` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-sessions` | `세션` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
+| `screen-sessions` | `알림 기록` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-sessions` | `더 보기` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-sessions` | `빈 상태` | 목업 전용 | 갤러리 크롬·프레임 캡션·상태바 |
 | `screen-sessions` | `아직 세션이 없어요. 「새 세션」으로 에이전트에게 일을 맡겨 보세요.` | 일치 | `SessionsScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
@@ -1065,10 +1057,10 @@ last_updated: 2026-12-10
 | `screen-todo-personal` | `접기` | 일치 | `TodoListScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-todo-personal` | `세탁기 세제 주문` | 예시 데이터 | 할 일 제목(사용자 데이터) |
 | `screen-todo-personal` | `친구한테 책 빌려달라고 답장` | 예시 데이터 | 할 일 제목(사용자 데이터) |
-| `screen-todo-personal` | `다짐` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-todo-personal` | `채팅` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-todo-personal` | `승인` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-todo-personal` | `세션` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
+| `screen-todo-personal` | `알림 기록` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-todo-personal` | `더 보기` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-todo-personal` | `빈 상태` | 목업 전용 | 프레임 밖 캡션(프레임 이름) |
 | `screen-todo-personal` | `0개 남음 · 0개 완료` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/todos/TodoCopy.kt` | 대응 파일이 아닌 Kotlin 파일 `TodoCopy.kt` 의 리터럴(공용 문구·도메인 모델의 표시 이름·위젯 문구 등) |
@@ -1112,10 +1104,10 @@ last_updated: 2026-12-10
 | `screen-todo-work` | `채용 인터뷰 피드백 제출` | 예시 데이터 | 할 일 제목(사용자 데이터) |
 | `screen-todo-work` | `N.B.` | 목업 전용 | 프레임 안 설계 주석 박스(점선 테두리) — 앱 화면 요소가 아니다 |
 | `screen-todo-work` | `개인 영역과 분리된 별개 컬렉션입니다. 검색·필터·이력에 개인 항목이 노출되지 않습니다.` | 목업 전용 | 프레임 안 설계 주석 박스 — 위와 같음 |
-| `screen-todo-work` | `다짐` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-todo-work` | `채팅` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-todo-work` | `승인` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-todo-work` | `세션` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
+| `screen-todo-work` | `알림 기록` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-todo-work` | `더 보기` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-todo-work` | `빈 상태` | 목업 전용 | 프레임 밖 캡션(프레임 이름) |
 | `screen-todo-work` | `0 OPEN · 0 DONE` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/todos/TodoCopy.kt` | 대응 파일이 아닌 Kotlin 파일 `TodoCopy.kt` 의 리터럴(공용 문구·도메인 모델의 표시 이름·위젯 문구 등) |
