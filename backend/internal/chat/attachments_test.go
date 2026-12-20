@@ -97,9 +97,6 @@ func TestPutRefusesDisguisedAndUnsupported(t *testing.T) {
 	conv := attachConvID(t, store, 1)
 	ctx := context.Background()
 
-	// A PDF and a text file are no longer refused — both are supported
-	// documents now. What stays here is what is neither a photo nor a readable
-	// document, whatever the name claims.
 	for name, body := range map[string][]byte{
 		"heic named jpg": append([]byte{0, 0, 0, 0x18}, []byte("ftypheic")...),
 		"zip named png":  append([]byte("PK\x03\x04"), bytes.Repeat([]byte{0x00}, 64)...),
@@ -115,7 +112,6 @@ func TestPutRefusesDisguisedAndUnsupported(t *testing.T) {
 	if _, err := attachments.Put(ctx, 1, conv, "e.png", bytes.NewReader(nil)); !errors.Is(err, chat.ErrAttachmentEmpty) {
 		t.Fatalf("empty Put err = %v, want ErrAttachmentEmpty", err)
 	}
-	// Nothing was written for any refusal.
 	entries, _ := os.ReadDir(attachments.Dir())
 	if len(entries) != 0 {
 		t.Fatalf("%d files left after refusals, want 0", len(entries))
@@ -221,18 +217,15 @@ func TestResolveIsScopedToTheOwner(t *testing.T) {
 	if got, err := attachments.Resolve(ctx, 1, mineConv, []string{mine.ID}); err != nil || len(got) != 1 {
 		t.Fatalf("Resolve(own) = %v, err %v", got, err)
 	}
-	// Another user's id, and my own id read as another user: both not found.
 	if _, err := attachments.Resolve(ctx, 1, mineConv, []string{theirs.ID}); !errors.Is(err, chat.ErrAttachmentNotFound) {
 		t.Fatalf("Resolve(another user's) err = %v, want ErrAttachmentNotFound", err)
 	}
 	if _, err := attachments.Resolve(ctx, 2, theirsConv, []string{mine.ID}); !errors.Is(err, chat.ErrAttachmentNotFound) {
 		t.Fatalf("Resolve(mine as them) err = %v, want ErrAttachmentNotFound", err)
 	}
-	// The right user but the wrong conversation is equally not found.
 	if _, err := attachments.Resolve(ctx, 1, theirsConv, []string{mine.ID}); !errors.Is(err, chat.ErrAttachmentNotFound) {
 		t.Fatalf("Resolve(wrong conversation) err = %v, want ErrAttachmentNotFound", err)
 	}
-	// Nothing path-shaped resolves either.
 	for _, bad := range []string{"../" + mine.ID, "/data/chat-attachments/" + mine.ID, "https://x/y.png", ""} {
 		if _, err := attachments.Resolve(ctx, 1, mineConv, []string{bad}); !errors.Is(err, chat.ErrAttachmentNotFound) {
 			t.Fatalf("Resolve(%q) err = %v, want ErrAttachmentNotFound", bad, err)
