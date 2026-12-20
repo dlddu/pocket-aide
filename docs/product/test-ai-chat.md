@@ -106,6 +106,9 @@ stateDiagram-v2
   — 이 문서는 AC10 중 **작업 기록의 상태와 그 표시**만 다룬다. 같은 AC의 선택지(기록이 쓴 문장)·작업 이력(턴)·요청
   저장의 세부는 아직 시나리오가 없다(기존 공백 — 아래 「이 문서가 다루지 않는 것」).
 
+- AC1: 텍스트·첨부 채팅 송수신 (PRD-1: `prd-ai-chat.md`)
+  — 아래 시나리오 23·24 는 이 AC 중 **첨부**(사진 3경로 · PDF/텍스트 문서) 부분만 다룬다.
+
 ## 달성 가치
 - V9: 개발 워크플로우 인지 부하 감소 (「파악」) — 맡긴 일이 지금 어디에 서 있는지를 대화를 되짚지 않고 본다.
 - V5: 자연어 대화 기반 작업 처리 — 패널은 그 대화를 맡은 세션의 작업을 보여 주는 자리다.
@@ -784,3 +787,44 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskPanelInteractionTest.kt`
   (`aFinishedTaskOffersNoRequestBox`, `aTaskNotInReviewOffersNoAnswerBox`)
 
+### 시나리오 23: 사진은 세 길로 붙고, 붙은 것은 이름과 크기가 적힌 칩으로 남는다
+- **사전 조건**: 사용자 A로 로그인. AI 채팅 탭에 대화 하나가 있고 입력창이 비어 있다.
+- **실행 단계**:
+  1. 사용자가 입력창 곁의 「갤러리」를 눌러 사진 한 장을 고른다.
+  2. 입력창 위에 붙은 것의 칩이 보이는지 본다.
+  3. 그 칩의 「첨부 제거」를 누른다.
+  4. 「카메라」로 사진 한 장을 찍어 붙인다(카메라 권한을 허용한 상태).
+  5. 「파일」로 고른 사진 한 장을 붙인다.
+- **기대 결과**:
+  1단계: 고른 사진이 **그대로 복사되지 않고** 이름과 크기(예: 「1.2 MB」)가 적힌 칩으로 입력창 위에 붙는다.
+  3단계: 그 칩만 사라지고 대화와 입력창의 글은 그대로 남는다.
+  4·5단계: 「갤러리」로 고른 것과 같은 모양의 칩이 붙는다 — **길이 달라도 붙는 결과는 같다**.
+- **검증 AC**: AC1
+- **구현 상태**: 구현됨 (안드로이드) — 작성기의 「카메라」·「갤러리」·「파일」 세 길은 `ChatScreen.kt` 의 작성기 줄에 있고,
+  읽기와 크기 표시는 `ChatAttachmentPicker.kt` (`readPickedPhoto` · `formatAttachmentSize`) 가 맡는다.
+  카메라 권한 거절은 `ChatAttachmentError.CAMERA_DENIED` 로 말하고, 첨부 칩은 `chat.composer.attachment.<id>` 테스트 태그를 갖는다.
+- **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatAttachmentsTest.kt`
+
+### 시나리오 24: 문서는 본문으로 닿고, 한도·거절·형식은 서로 다른 말을 한다
+- **사전 조건**: 사용자 A로 로그인. AI 채팅 탭에 대화 하나가 있고 입력창이 비어 있다.
+- **실행 단계**:
+  1. 사용자가 「파일」로 PDF 한 개를 골라 붙인다.
+  2. 「파일」로 UTF-8 텍스트 한 개를 골라 붙인다.
+  3. 두 첨부가 붙은 채 메시지를 보낸다.
+  4. 21번째 첨부를 시도한다.
+  5. 합계 20 MiB 를 넘기는 첨부를 시도한다.
+  6. JPEG·PNG·PDF·UTF-8 텍스트 밖의 형식을 고른다.
+  7. 카메라 권한을 거절한 상태로 「카메라」를 누른다.
+- **기대 결과**:
+  1·2단계: 두 문서가 각각 칩으로 붙는다(문서도 사진과 같은 칩이다).
+  3단계: 플랫폼은 첨부를 **그대로 복사하지 않고 sha256 digest 로** 받고, 문서는 뽑아 낸 본문으로 턴에 닿는다.
+  4단계: 붙지 않고 「한 메시지에 넣을 수 있는 첨부 수를 넘었어요.」 가 보인다.
+  5단계: 붙지 않고 「첨부 용량 합계가 너무 커요. 20 MiB 이하로 줄여 주세요.」 가 보인다.
+  6단계: 지원하지 않는 형식은 붙지 않는다.
+  7단계: 「카메라 권한이 없어 촬영할 수 없어요. 설정에서 허용하면 촬영할 수 있어요.」 가 보인다 — 거절은 오류가 아니라 안내다.
+- **검증 AC**: AC1
+- **구현 상태**: 구현됨 (앱·백엔드) — 한도(한 메시지 20개 · 한 파일 10 MiB · 합계 20 MiB)와 형식 판정(JPEG·PNG·PDF·UTF-8 텍스트)은
+  `backend/internal/chat/attachments.go` 가 맡고, 거절 문구는 `android/app/src/main/java/com/dlddu/pocketaide/chat/Chat.kt` 의
+  `ChatAttachmentError` 가 정한다.
+- **관련 코드 테스트**: `backend/internal/chat/attachments_test.go` · `backend/internal/handlers/chat_attachments_test.go`
+  (`android/app/src/test/java/com/dlddu/pocketaide/chat/ChatAttachmentsTest.kt`)
