@@ -1,6 +1,6 @@
 ---
 type: mockup-deviations
-last_updated: 2026-12-17
+last_updated: 2026-12-18
 ---
 
 # 허용목록 (문서화된 목업 이탈)
@@ -194,3 +194,14 @@ last_updated: 2026-12-17
 - **렌더 영향**: 있음(버튼 개수·아이콘).
 - **해제 조건**: 목업이 헤더 동작 묶음을 세 개로 다시 그리면 S10 과 함께 지운다. 동작 하나가 없어지면 그 동작만 이 항목에서 지운다.
 
+### S21 — 시트 그림자는 CSS `box-shadow` 를 그대로 옮길 수 없다
+
+- **대상**: `screen-affirmations-priority-edit` 시트 그림자 — 목업 `box-shadow:0 -8px 24px -4px rgba(28,38,36,.18)`(위 가장자리에 y −8 오프셋 · blur 24 · spread −4 · rgba(28,38,36,.18))
+  ↔ 구현 `android/app/src/main/java/com/dlddu/pocketaide/designsystem/components/Sheet.kt` 의 `ModalBottomSheet` — `shadowElevation` 을 주지 않아 기본 0 · `tonalElevation = 0.dp`
+  (스크림은 `scrimColor = DesignTokens.Colors.ink(area).copy(alpha = BACKDROP_OPACITY)` 로 그린다 — 백드롭 45% 는 `일치` 판정이라 이 항목 밖이다).
+- **사유**: CSS `box-shadow` 의 spread(−4 · 그림자를 안쪽으로 줄이는 값)와 위쪽 y 오프셋(−8)은 안드로이드 Compose 로 그대로 표현할 수 없다.
+  `ModalBottomSheet` 의 `shadowElevation`·`Modifier.shadow` 는 Material elevation 알고리즘(ambient + spot, 플랫폼 고정 blur·spread 규칙)으로 그림자를 그리므로
+  blur 24·spread −4·y −8 을 1:1 로 옮길 수 없고, `Paint.setShadowLayer` 도 spread 를 받지 않는다. 즉 이 차이는 **플랫폼상 불가피**하다.
+- **렌더 영향**: 있음(작음). 다짐 우선순위 시트의 위 가장자리에 목업의 옅은 위쪽 그림자 대신 그림자가 없다 — 시트 본체·스크림·여백 수치는 그대로다.
+- **해제 조건**: 목업이 이 시트의 `box-shadow` 를 빼면, 또는 구현이 spread·오프셋을 표현할 수 있는 방식(예: `Paint.setShadowLayer` + spread 근사 규칙을 확정해 문서화)을 쓰면,
+  `_structure-map.md` 의 해당 행을 먼저 고친 뒤 이 항목을 지운다.
