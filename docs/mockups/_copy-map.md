@@ -1,6 +1,6 @@
 ---
 type: mockup-copy-map
-last_updated: 2026-12-10
+last_updated: 2026-12-20
 ---
 
 # 카피 ↔ 구현 대응표
@@ -38,16 +38,16 @@ last_updated: 2026-12-10
 
 > **2026-12-17 탭 개정 drift**: `tokens.md` §7 하단 노출이 채팅 · 승인 · 세션 · 알림 기록 · 더 보기로 바뀌면서 탭바가 있는 12장의 탭 라벨 텍스트 노드가 함께 바뀌었다(`다짐`·`PR 모니터` 가 빠지고 `채팅`·`알림 기록` 이 들어왔다). 표 A 의 `PR 모니터` 근거만 이 PR 에서 고쳤고, 표 B 의 탭 라벨 행과 행 수는 이 표를 기계로 다시 세우는 reconciler 패스의 몫으로 남겼다 — 이 단락이 지워질 때까지 표 B 탭 라벨 행은 낡은 것으로 읽는다.
 
-남은 카피 drift: 표 A `구현 대기` 5행 · `목업 대기` 22행, 표 B `구현 대기` 23행. (같은 차이가 양쪽 표에 한 행씩 나올 수 있다.)
+남은 카피 drift: 표 A `구현 대기` 5행 · `목업 대기` 28행, 표 B `구현 대기` 23행. (같은 차이가 양쪽 표에 한 행씩 나올 수 있다.)
 
 | 표 | 판정 | 행 수 |
 |---|---|---|
-| A | 일치 | 212 |
+| A | 일치 | 213 |
 | A | 데이터 | 13 |
-| A | 비표시 | 44 |
+| A | 비표시 | 45 |
 | A | 기준 4 | 5 |
 | A | 구현 대기 | 5 |
-| A | 목업 대기 | 22 |
+| A | 목업 대기 | 28 |
 | B | 일치 | 279 |
 | B | 외부 | 131 |
 | B | 예시 데이터 | 202 |
@@ -56,7 +56,7 @@ last_updated: 2026-12-10
 | B | 기준 4 | 4 |
 | B | 구현 대기 | 23 |
 
-## 표 A — 정방향 (구현 리터럴 → 목업) · 301행
+## 표 A — 정방향 (구현 리터럴 → 목업) · 309행
 
 | 구현 파일 | 리터럴 | 판정 | 근거 |
 |---|---|---|---|
@@ -171,6 +171,14 @@ last_updated: 2026-12-10
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `대기 중인 메시지가 있어요 — 답이 끝나면 보낼게요` | 목업 대기 | 대기 중인 메시지가 있을 때의 안내 줄 — 목업이 그리지 않는 상태 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `답을 쓰는 중이에요 — 보내면 끝난 뒤 바로 전달돼요` | 목업 대기 | 답을 기다리는 동안의 안내 줄 — 목업이 그리지 않는 상태 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `ChatGPT 계정의 Codex가 답해요` | 목업 대기 | 입력창 아래 안내 줄 — 목업의 음성 안내 자리(`_deviations.md` S11) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `카메라` | 목업 대기 | 붙여 넣기 버튼 「카메라」 의 글자 — 목업이 그리지 않는다(`_deviations.md` S24) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `갤러리` | 목업 대기 | 붙여 넣기 버튼 「갤러리」 의 글자 — 목업이 그리지 않는다(`_deviations.md` S24) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `파일` | 목업 대기 | 붙여 넣기 버튼 「파일」 의 글자 — 목업이 그리지 않는다(`_deviations.md` S24) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | ` · ` | 일치 | `screen-chat-text` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `첨부 제거: ` | 비표시 | 첨부 칩 제거 버튼의 접근성 설명(`semantics { contentDescription = … }`) — 글자로 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `×` | 목업 대기 | 첨부 칩의 제거 글자 — 목업이 그리지 않는다(`_deviations.md` S24) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `file` | 목업 대기 | 파일 선택기의 대체 파일명(표시 이름을 못 얻을 때) — 목업이 그리지 않는다(`_deviations.md` S24) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `photo.jpg` | 목업 대기 | 카메라·갤러리 선택의 대체 파일명(표시 이름을 못 얻을 때) — 목업이 그리지 않는다(`_deviations.md` S24) |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationDetailSheet.kt` | `닫기` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationDetailSheet.kt` | `보낸 호출자` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationDetailSheet.kt` | `caller` | 비표시 | `MetaRow`·`CallerChip` 의 태그 인자 — 테스트 식별자 접미사 |
