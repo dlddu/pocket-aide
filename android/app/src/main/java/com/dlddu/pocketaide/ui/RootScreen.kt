@@ -100,7 +100,7 @@ private fun SignedInRoot(auth: AuthViewModel, pushDenied: Boolean) {
     val pendingApprovals by approvals.pendingCount.collectAsStateWithLifecycle()
     val commitStatuses: CommitStatusViewModel = viewModel { CommitStatusViewModel(auth.api) }
     val pendingCommitStatuses by commitStatuses.pendingCount.collectAsStateWithLifecycle()
-    var selected by rememberSaveable { mutableStateOf(RootTab.Affirmations) }
+    var selected by rememberSaveable { mutableStateOf(RootTab.BOTTOM_TABS.first()) }
     var openedApprovalId by rememberSaveable { mutableStateOf<String?>(null) }
     var openedCommitStatusId by rememberSaveable { mutableStateOf<String?>(null) }
     var openedNotificationId by rememberSaveable { mutableStateOf<Long?>(null) }
