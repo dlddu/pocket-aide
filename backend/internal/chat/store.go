@@ -25,14 +25,21 @@ const titleRunes = 40
 var ErrNotFound = errors.New("chat session not found")
 
 // Session is one row of chat_sessions.
+//
+// PlatformSessionID is the codex session answering this conversation, and the
+// apps are told which one it is so an action on it can name the session it was
+// shown. Empty until the first message opens one. The transcript offset stays
+// unexported: it is this server's own cursor into the platform transcript and
+// means nothing to a screen.
 type Session struct {
 	ID        int64  `json:"id"`
 	Title     string `json:"title"`
 	CreatedAt int64  `json:"created_at"`
 	UpdatedAt int64  `json:"updated_at"`
 
-	platformSessionID string
-	transcriptOffset  int64
+	PlatformSessionID string `json:"session_id"`
+
+	transcriptOffset int64
 	// transcriptDelivered is non-zero only when transcriptOffset is the input
 	// marker of a turn this server stopped following before it ended: it is
 	// the transcript position up to which that turn's output was already
@@ -91,7 +98,7 @@ const sessionColumns = `id, title, created_at, updated_at, platform_session_id, 
 
 func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 	var out Session
-	err := row.Scan(&out.ID, &out.Title, &out.CreatedAt, &out.UpdatedAt, &out.platformSessionID, &out.transcriptOffset, &out.transcriptDelivered)
+	err := row.Scan(&out.ID, &out.Title, &out.CreatedAt, &out.UpdatedAt, &out.PlatformSessionID, &out.transcriptOffset, &out.transcriptDelivered)
 	return out, err
 }
 
@@ -341,16 +348,21 @@ type QueuedMessage struct {
 	ID       string `json:"id"`
 	Content  string `json:"content"`
 	QueuedAt int64  `json:"queued_at"`
+	// AttachmentIDs are the photos held with this message (attachments.go).
+	// Ids rather than platform digests: the upload is part of the dispatch that
+	// failed, so the retry does it again — and a digest kept here would name a
+	// file in a pod this conversation may no longer be talking to.
+	AttachmentIDs []string `json:"attachment_ids,omitempty"`
 }
 
 // GetQueued returns the message queued behind the session's turn in
 // progress, if any.
 func (s *Store) GetQueued(ctx context.Context, userID, sessionID int64) (*QueuedMessage, error) {
-	var id, content sql.NullString
+	var id, content, attachments sql.NullString
 	var queuedAt sql.NullInt64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT queued_id, queued_content, queued_at FROM chat_sessions WHERE id = ? AND user_id = ?`, sessionID, userID,
-	).Scan(&id, &content, &queuedAt)
+		`SELECT queued_id, queued_content, queued_at, queued_attachments FROM chat_sessions WHERE id = ? AND user_id = ?`, sessionID, userID,
+	).Scan(&id, &content, &queuedAt, &attachments)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -360,23 +372,24 @@ func (s *Store) GetQueued(ctx context.Context, userID, sessionID int64) (*Queued
 	if !content.Valid || content.String == "" {
 		return nil, nil
 	}
-	return &QueuedMessage{ID: id.String, Content: content.String, QueuedAt: queuedAt.Int64}, nil
+	return &QueuedMessage{ID: id.String, Content: content.String, QueuedAt: queuedAt.Int64,
+		AttachmentIDs: decodeAttachmentIDs(attachments)}, nil
 }
 
 // SetQueued holds content for after the session's turn in progress ends. It
 // also puts a taken message back when the dispatch that took it failed, in
 // which case id and queuedAt are the ones it already had.
-func (s *Store) SetQueued(ctx context.Context, userID, sessionID int64, id, content string, queuedAt int64) (QueuedMessage, error) {
+func (s *Store) SetQueued(ctx context.Context, userID, sessionID int64, id, content string, queuedAt int64, attachmentIDs ...string) (QueuedMessage, error) {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE chat_sessions SET queued_id = ?, queued_content = ?, queued_at = ? WHERE id = ? AND user_id = ?`,
-		id, content, queuedAt, sessionID, userID)
+		`UPDATE chat_sessions SET queued_id = ?, queued_content = ?, queued_at = ?, queued_attachments = ? WHERE id = ? AND user_id = ?`,
+		id, content, queuedAt, encodeAttachmentIDs(attachmentIDs), sessionID, userID)
 	if err != nil {
 		return QueuedMessage{}, fmt.Errorf("set queued message: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return QueuedMessage{}, ErrNotFound
 	}
-	return QueuedMessage{ID: id, Content: content, QueuedAt: queuedAt}, nil
+	return QueuedMessage{ID: id, Content: content, QueuedAt: queuedAt, AttachmentIDs: attachmentIDs}, nil
 }
 
 // ClearQueued cancels the queued message with id, reporting whether that
@@ -384,7 +397,7 @@ func (s *Store) SetQueued(ctx context.Context, userID, sessionID int64, id, cont
 // row alone, so a cancel never drops a message the user has not seen.
 func (s *Store) ClearQueued(ctx context.Context, userID, sessionID int64, id string) (bool, error) {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE chat_sessions SET queued_id = NULL, queued_content = NULL, queued_at = NULL
+		`UPDATE chat_sessions SET queued_id = NULL, queued_content = NULL, queued_at = NULL, queued_attachments = NULL
 		 WHERE id = ? AND user_id = ? AND queued_content IS NOT NULL AND queued_id = ?`, sessionID, userID, id)
 	if err != nil {
 		return false, fmt.Errorf("clear queued message: %w", err)
@@ -401,11 +414,11 @@ func (s *Store) TakeQueued(ctx context.Context, userID, sessionID int64) (*Queue
 		return nil, fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	var id, content sql.NullString
+	var id, content, attachments sql.NullString
 	var queuedAt sql.NullInt64
 	err = tx.QueryRowContext(ctx,
-		`SELECT queued_id, queued_content, queued_at FROM chat_sessions WHERE id = ? AND user_id = ?`, sessionID, userID,
-	).Scan(&id, &content, &queuedAt)
+		`SELECT queued_id, queued_content, queued_at, queued_attachments FROM chat_sessions WHERE id = ? AND user_id = ?`, sessionID, userID,
+	).Scan(&id, &content, &queuedAt, &attachments)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -416,14 +429,15 @@ func (s *Store) TakeQueued(ctx context.Context, userID, sessionID int64) (*Queue
 		return nil, nil
 	}
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE chat_sessions SET queued_id = NULL, queued_content = NULL, queued_at = NULL WHERE id = ? AND user_id = ?`,
+		`UPDATE chat_sessions SET queued_id = NULL, queued_content = NULL, queued_at = NULL, queued_attachments = NULL WHERE id = ? AND user_id = ?`,
 		sessionID, userID); err != nil {
 		return nil, fmt.Errorf("clear queued message: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit: %w", err)
 	}
-	return &QueuedMessage{ID: id.String, Content: content.String, QueuedAt: queuedAt.Int64}, nil
+	return &QueuedMessage{ID: id.String, Content: content.String, QueuedAt: queuedAt.Int64,
+		AttachmentIDs: decodeAttachmentIDs(attachments)}, nil
 }
 
 func deriveTitle(content string) string {
