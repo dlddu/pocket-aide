@@ -107,7 +107,8 @@ func main() {
 	if err != nil {
 		log.Fatalf("chat session platform tokens: %v", err)
 	}
-	chatEngine := chat.NewEngine(chatStore, chatPlatform, slog.Default())
+	chatAttachments := chat.NewAttachments(conn, cfg.DatabasePath)
+	chatEngine := chat.NewEngine(chatStore, chatPlatform, slog.Default()).WithAttachments(chatAttachments)
 	chatPresence := chat.NewPresence()
 	// Process memory beside presence, for the same reason: these are minutes-old
 	// notes about one gesture, read by their owner while a fault is being
@@ -213,7 +214,9 @@ func main() {
 		p.Get("/api/chat", handlers.GetChat(chatStore, chatEngine, chatPresence))
 		p.Get("/api/chat/tasks", handlers.GetChatTasks(chatEngine))
 		p.Get("/api/chat/messages", handlers.GetChatMessages(chatStore))
-		p.Post("/api/chat/messages", handlers.SendChatMessage(chatEngine))
+		p.Post("/api/chat/messages", handlers.SendChatMessage(chatStore, chatEngine))
+		p.Post("/api/chat/attachments", handlers.PostChatAttachment(chatStore, chatEngine))
+		p.Delete("/api/chat/attachments/{id}", handlers.DeleteChatAttachment(chatStore, chatEngine))
 		p.Delete("/api/chat/queue", handlers.CancelQueuedChatMessage(chatEngine))
 		p.Post("/api/chat/tasks/{taskID}/review-answers", handlers.PostChatTaskReviewAnswer(chatEngine))
 		p.Get("/api/chat/tasks/{taskID}/turns", handlers.GetChatTaskTurns(chatEngine))
@@ -223,6 +226,10 @@ func main() {
 		// own conversation and so is a person's explicit gesture, never
 		// something the panel pulls while it is on screen.
 		p.Get("/api/chat/monitor", handlers.GetChatMonitor(chatEngine))
+		// The monitor's regular round — whether it is coming back, and the
+		// switch for it (platform AC-P5). The switch changes a schedule, not a
+		// conversation: it queues the monitor nothing.
+		p.Put("/api/chat/monitor/round", handlers.PutChatMonitorRound(chatEngine))
 		p.Get("/api/chat/monitor/turns/{receipt}", handlers.GetChatMonitorTurn(chatEngine))
 		// Which of this person's own recent requests the session is running, and
 		// an intent to wind down the one of them they name (AC12). The intent is
@@ -232,6 +239,7 @@ func main() {
 		p.Get("/api/chat/requests", handlers.GetChatRequests(chatEngine))
 		p.Post("/api/chat/requests/{messageID}/stop", handlers.PostChatStopRequest(chatEngine))
 		p.Post("/api/chat/refresh-plugins", handlers.RefreshChatPlugins(chatEngine))
+		p.Post("/api/chat/archive", handlers.ArchiveChatSession(chatEngine))
 		p.Post("/api/chat/diagnostics", handlers.PostChatDiagnostics(chatDiagnostics))
 		p.Delete("/api/chat/diagnostics", handlers.DeleteChatDiagnostics(chatDiagnostics))
 		p.Get("/api/sessions/config", handlers.SessionConfig(sessionsPlatform))

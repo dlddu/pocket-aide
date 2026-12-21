@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,6 +17,10 @@ import (
 )
 
 const maxChatMessageBytes = 16 * 1024
+
+// chatArchiveBodyLimit bounds the archive request's body. It carries one
+// session id, so anything larger is not a body this route has to read.
+const chatArchiveBodyLimit = 4 << 10
 
 // catchUpBudget bounds the platform calls a chat re-read makes before it
 // answers (Engine.CatchUp): a slow platform delays the poll by at most this
@@ -56,6 +61,14 @@ func GetChat(store *chat.Store, engine *chat.Engine, presence *chat.Presence) ht
 			return
 		}
 		presence.Touch(u.ID)
+		// The 24-hour ceiling on a transfer copy (chat.AttachmentRetention) is
+		// held by sweeping on upload and here. The poll is what makes it hold
+		// for somebody who attached a photo once and never came back: an upload
+		// may not happen again for days, and this runs about once a second
+		// while the screen is open.
+		if attachments := engine.Attachments(); attachments != nil {
+			_ = attachments.Prune(r.Context())
+		}
 		after, ok := chatIDParam(r, "after")
 		if !ok {
 			http.Error(w, "after must be a non-negative message id", http.StatusBadRequest)
@@ -220,6 +233,10 @@ func etagMatches(header, etag string) bool {
 
 type chatMessagePayload struct {
 	Content string `json:"content"`
+	// AttachmentIDs are photos already uploaded to POST /api/chat/attachments
+	// that this message carries. Raw so an app that predates attachments, which
+	// sends no such field, is told apart from one that sends an empty list.
+	AttachmentIDs json.RawMessage `json:"attachment_ids"`
 }
 
 // SendChatMessage handles POST /api/chat/messages. It stores the message and
@@ -228,7 +245,7 @@ type chatMessagePayload struct {
 // answering 202 either way; the reply arrives through GET /api/chat. The
 // first message of a codex session asks for a ChatGPT sign-in, and that
 // request is the reply.
-func SendChatMessage(engine *chat.Engine) http.HandlerFunc {
+func SendChatMessage(store *chat.Store, engine *chat.Engine) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		u, ok := auth.FromContext(r.Context())
 		if !ok {
@@ -242,7 +259,15 @@ func SendChatMessage(engine *chat.Engine) http.HandlerFunc {
 			return
 		}
 		content := strings.TrimSpace(body.Content)
-		if content == "" {
+		ids, idErr := decodeAttachmentIDs(body.AttachmentIDs)
+		if idErr != nil {
+			http.Error(w, "invalid attachment ids", http.StatusBadRequest)
+			return
+		}
+		// A message may be photos with no words — the composer allows sending
+		// an attachment on its own — so empty text is only an error when there
+		// is nothing attached either.
+		if content == "" && len(ids) == 0 {
 			http.Error(w, "content is required", http.StatusBadRequest)
 			return
 		}
@@ -250,7 +275,12 @@ func SendChatMessage(engine *chat.Engine) http.HandlerFunc {
 			http.Error(w, "content too long", http.StatusRequestEntityTooLarge)
 			return
 		}
-		msg, queued, err := engine.Queue(r.Context(), u.ID, content)
+		attachments, aErr := resolveSendAttachments(r.Context(), store, engine, u.ID, ids)
+		if aErr != nil {
+			writeAttachmentError(w, aErr)
+			return
+		}
+		msg, queued, err := engine.Queue(r.Context(), u.ID, content, attachments...)
 		if err != nil {
 			writeChatError(w, err)
 			return
@@ -302,6 +332,85 @@ func RefreshChatPlugins(engine *chat.Engine) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, result)
+	}
+}
+
+// chatArchivePayload names the session the person confirmed. There is no user
+// field: the server derives whose conversation it is from the signed in user,
+// and the session from that conversation's own row.
+type chatArchivePayload struct {
+	SessionID string `json:"session_id"`
+}
+
+// ArchiveChatSession handles POST /api/chat/archive: hands back the
+// environment of the codex session answering the caller's own conversation and
+// has the platform keep its work (PRD-1 AC15).
+//
+// The chat history is not touched — it is this server's, not the session's —
+// and the conversation keeps pointing at the same session, so the next message
+// restores it and carries on. The body names the session so an archive cannot
+// land on one that took over between the confirmation and the tap; that
+// refusal is its own code, told apart from the others the app explains
+// differently: no session yet, a reply in progress, a message already waiting,
+// a session already gone, and archiving turned off on the platform — which is
+// not a failure and loses nothing.
+func ArchiveChatSession(engine *chat.Engine) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		u, ok := auth.FromContext(r.Context())
+		if !ok {
+			http.Error(w, "no user in context", http.StatusInternalServerError)
+			return
+		}
+		var body chatArchivePayload
+		if err := json.NewDecoder(io.LimitReader(r.Body, chatArchiveBodyLimit)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": "body must be {session_id}", "code": "chat_archive_session_unnamed",
+			})
+			return
+		}
+		result, err := engine.ArchiveSession(r.Context(), u.ID, body.SessionID)
+		if err != nil {
+			writeChatArchiveError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+	}
+}
+
+func writeChatArchiveError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, chat.ErrArchiveSessionUnnamed):
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"error": err.Error(), "code": "chat_archive_session_unnamed",
+		})
+	case errors.Is(err, chat.ErrNoConversation):
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"error": "send a message first", "code": "chat_archive_no_session",
+		})
+	case errors.Is(err, chat.ErrArchiveSessionChanged):
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"error": err.Error(), "code": "chat_archive_session_changed",
+		})
+	case errors.Is(err, chat.ErrArchiveQueued):
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"error": err.Error(), "code": "chat_archive_queued",
+		})
+	case errors.Is(err, chat.ErrBusy):
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"error": err.Error(), "code": "chat_archive_busy",
+		})
+	case errors.Is(err, chat.ErrArchiveSessionGone):
+		writeJSON(w, http.StatusNotFound, map[string]string{
+			"error": err.Error(), "code": "chat_archive_session_gone",
+		})
+	case errors.Is(err, chat.ErrArchiveDisabled):
+		// Its own 503 code, so the app reads it as "this environment does not
+		// archive" and not as the platform being out of login slots.
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"error": err.Error(), "code": "chat_archive_disabled",
+		})
+	default:
+		writeChatError(w, err)
 	}
 }
 

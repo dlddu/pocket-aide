@@ -92,11 +92,17 @@ class ChatTaskDetailTabReturnTest {
             onSend = {},
             onSync = {},
             onRefresh = {},
+            onArchiveRequested = {},
             onDismissNotice = {},
+            onDismissArchiveError = {},
             onCancelQueued = {},
             listState = rememberLazyListState(),
             panelOpen = panel.open,
             onTogglePanel = viewModel::togglePanel,
+            // 레일이 선 칸도 뷰모델이 들고 있다 — 화면이 들고 있으면 탭을 떠날
+            // 때 ① 로 되감겨, 상세는 열려 있는데 창은 대화에 서 있게 된다.
+            stage = panel.railStage,
+            onStage = viewModel::stepRail,
             pollTasks = {},
             taskListState = rememberLazyListState(),
             filter = ChatTaskFilter(ChatTaskStatus.normaliseFilter(panel.filter.status), panel.filter.hideFinished),
@@ -116,11 +122,22 @@ class ChatTaskDetailTabReturnTest {
             onLoadTurns = {},
             onRetryTurns = {},
             onLoadMoreTurns = {},
-            materials = ChatTaskMaterialsUiState(),
+            // 검토 자료는 **열린 작업의** 읽은 빈 상태로 둔다 — 상세는 자기
+            // 작업의 답이 왔을 때 본문을 세우므로(한 로딩 상태), 답 없는 기본
+            // 상태로 두면 이 시험이 보는 제목이 로딩 뒤에 가린다. 실제 화면에서
+            // 그 답을 채우는 것은 뷰모델이다.
+            materials = ChatTaskMaterialsUiState(taskId = panel.openTaskId.orEmpty(), hasLoaded = true),
             onLoadMaterials = {},
             onRetryMaterials = {},
             onStoreRequest = {},
         )
+    }
+
+    // 레일은 대화에서 시작하므로, 작업 기록은 사람이 하는 그대로 한 칸 나아가
+    // 연다(W6 ① → ②). 이 걸음이 없으면 목록은 아직 창 밖이다.
+    private fun stepToTheList() {
+        compose.onNodeWithTag("chat.rail.toList").performClick()
+        compose.waitForIdle()
     }
 
     private fun leaveAndComeBack() {
@@ -133,6 +150,7 @@ class ChatTaskDetailTabReturnTest {
     @Test
     fun theOpenTaskIsStillOpenAfterATripToAnotherTab() {
         start()
+        stepToTheList()
 
         compose.onNodeWithText("검토 대기").performClick()
         compose.waitForIdle()
@@ -140,15 +158,18 @@ class ChatTaskDetailTabReturnTest {
 
         leaveAndComeBack()
 
-        // 목록이 아니라 같은 작업의 상세다 — 돌아온 자리가 떠난 자리와 같다.
+        // 같은 작업의 상세다 — 돌아온 자리가 떠난 자리와 같다. 레일이 ① 로
+        // 되감겼다면 대화가 창을 차지하고 상세는 창 밖에 섰을 것이므로,
+        // 대화 칸이 없는 것이 「③ 에 그대로 서 있다」는 말과 같다.
         compose.onNodeWithTag("chat.tasks.detail").assertIsDisplayed()
         compose.onNodeWithTag("chat.tasks.detail.title").assertTextContains("검토 대기")
-        compose.onNodeWithTag("chat.tasks.list").assertDoesNotExist()
+        compose.onNodeWithTag("chat.messages.pane").assertDoesNotExist()
     }
 
     @Test
     fun backFromTheRestoredDetailGoesToTheList() {
         start()
+        stepToTheList()
 
         compose.onNodeWithText("검토 대기").performClick()
         compose.waitForIdle()
@@ -169,6 +190,7 @@ class ChatTaskDetailTabReturnTest {
     @Test
     fun theWayTheListIsNarrowedSurvivesTheSameTrip() {
         start()
+        stepToTheList()
 
         compose.onNodeWithTag("chat.tasks.hideFinished").performClick()
         compose.onNodeWithTag("chat.tasks.filter.review").performClick()
@@ -177,7 +199,8 @@ class ChatTaskDetailTabReturnTest {
         leaveAndComeBack()
 
         // 좁힌 그대로다 — 탭을 다녀오는 것이 숨긴 일을 되살리거나 고른 칩을
-        // 풀어 목록을 조용히 넓히지 않는다.
+        // 풀어 목록을 조용히 넓히지 않는다. 목록이 보인다는 것 자체가 레일이
+        // ② 에 그대로 서 있다는 말이기도 하다.
         compose.onNodeWithText("끝난 작업 표시하기").assertIsDisplayed()
         compose.onNodeWithText("검토 대기").assertIsDisplayed()
         compose.onNodeWithText("도는 작업").assertDoesNotExist()

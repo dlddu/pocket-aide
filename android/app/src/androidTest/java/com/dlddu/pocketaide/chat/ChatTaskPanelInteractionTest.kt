@@ -96,6 +96,10 @@ class ChatTaskPanelInteractionTest {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(1200.dp, 900.dp))) {
                 var chosen by remember { mutableStateOf(filter) }
                 var openId by remember { mutableStateOf<String?>(null) }
+                // 레일은 목록 칸에서 시작한다 — 이 테스트가 보는 것은 목록과
+                // 상세이지 대화가 아니다. 화면이 하는 그대로 작업을 고르면
+                // 상세 칸으로, 뒤로 가면 목록 칸으로 옮긴다.
+                var stage by remember { mutableStateOf(ChatRailStage.List) }
                 var request by remember { mutableStateOf("") }
                 // 화면이 쓰는 그 규칙을 그대로 둔다(`chatTaskPickHolds`): 고른
                 // 문장을 한 글자라도 고치면 출처가 함께 떨어진다. 출처는 이제
@@ -113,17 +117,22 @@ class ChatTaskPanelInteractionTest {
                     onSend = {},
                     onSync = {},
                     onRefresh = {},
+                    onArchiveRequested = {},
                     onDismissNotice = {},
+                    onDismissArchiveError = {},
                     onCancelQueued = {},
                     listState = rememberLazyListState(),
                     panelOpen = true,
                     onTogglePanel = {},
+                    stage = stage,
+                    onStage = { stage = it },
                     pollTasks = {},
                     taskListState = rememberLazyListState(),
                     filter = chosen,
                     onFilterChange = { chosen = it },
                     openTask = tasks.tasks.firstOrNull { it.id == openId },
                     onOpenTask = {
+                        stage = ChatRailStage.Detail
                         openId = it.id
                         // 다른 작업에 쓰던 말이 따라오지 않는다.
                         request = ""
@@ -153,9 +162,12 @@ class ChatTaskPanelInteractionTest {
                     onLoadTurns = { turnLoads++ },
                     onRetryTurns = { turnRetries++ },
                     onLoadMoreTurns = { turnMores++ },
-                    // 검토 자료는 자기 테스트가 본다. 여기서는 읽지 않은
-                    // 기본 상태로 둔다.
-                    materials = ChatTaskMaterialsUiState(),
+                    // 검토 자료는 자기 테스트가 본다. 여기서는 **열린 작업의**
+                    // 읽은 빈 상태로 둔다 — 상세는 자기 작업의 답이 왔을 때
+                    // 본문을 세우므로(한 로딩 상태), 답 없는 기본 상태로 두면
+                    // 이 테스트가 보는 것이 전부 로딩 뒤에 가린다. 실제 화면에서
+                    // 그 답을 채우는 것은 뷰모델이다.
+                    materials = ChatTaskMaterialsUiState(taskId = openId.orEmpty(), hasLoaded = true),
                     onLoadMaterials = {},
                     onRetryMaterials = {},
                     onStoreRequest = {
@@ -299,21 +311,28 @@ class ChatTaskPanelInteractionTest {
 
     // ── 한 작업으로 들어가기 ────────────────────────────────────────────────
 
-    // 고른 작업의 상세가 같은 오른쪽 칸에 열리고, 대화는 자기 절반을 지킨다.
+    // 작업을 고르면 레일이 한 칸 더 밀린다: 목록이 왼쪽으로 옮겨 가 그 자리에
+    // 남고, 상세가 오른쪽 절반으로 들어오고, 대화는 창 밖으로 빠진다.
     @Test
-    fun tappingATaskOpensItsDetailInTheSameHalf() {
+    fun tappingATaskSlidesTheRailToTheDetailBesideTheList() {
         start()
         openBlocked()
 
         compose.onNodeWithTag("chat.tasks.detail").assertIsDisplayed()
-        compose.onAllNodesWithTag("chat.tasks.list").assertCountEquals(0)
+        // 목록은 어디로 가지 않는다 — 다음 작업은 여기서 바로 고른다.
+        compose.onNodeWithTag("chat.tasks.panel").assertIsDisplayed()
+        // 대화는 두 칸 떨어져 있어 같은 화면에 서지 않는다.
+        compose.onAllNodesWithTag("chat.messages.pane").assertCountEquals(0)
         // 어느 작업인지가 화면에 있다 — 보내는 메시지가 그 id 로 부른다.
         compose.onNodeWithTag("chat.tasks.detail.id").assertTextContains("t-blocked", substring = true)
         compose.onNodeWithTag("chat.tasks.detail.question").assertTextContains("CI 가 막혔다", substring = true)
 
         val window = widthOf("chat.screen")
-        assertRatio("대화", widthOf("chat.messages.pane") / window, 0.5f)
+        assertRatio("작업 목록", widthOf("chat.tasks.panel") / window, 0.5f)
         assertRatio("상세", widthOf("chat.tasks.detail") / window, 0.5f)
+        // 상세는 오른쪽 절반에서 시작한다.
+        val detail = compose.onNodeWithTag("chat.tasks.detail").getUnclippedBoundsInRoot()
+        assertRatio("상세의 왼쪽 가장자리", detail.left.value / window, 0.5f)
     }
 
     // 뒤로는 작업 목록으로 돌아간다 — 들어온 그 걸음만 되돌린다.
