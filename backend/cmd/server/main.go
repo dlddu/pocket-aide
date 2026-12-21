@@ -213,6 +213,7 @@ func main() {
 		p.Get("/api/routines/{id}/history/{day}", handlers.RoutineHistory(routineStore))
 		p.Get("/api/chat", handlers.GetChat(chatStore, chatEngine, chatPresence))
 		p.Get("/api/chat/tasks", handlers.GetChatTasks(chatEngine))
+		p.Get("/api/chat/messages", handlers.GetChatMessages(chatStore))
 		p.Post("/api/chat/messages", handlers.SendChatMessage(chatStore, chatEngine))
 		p.Post("/api/chat/attachments", handlers.PostChatAttachment(chatStore, chatEngine))
 		p.Delete("/api/chat/attachments/{id}", handlers.DeleteChatAttachment(chatStore, chatEngine))
