@@ -102,6 +102,10 @@ class ChatTaskPanelLayoutTest {
                     materials = ChatTaskMaterialsUiState(),
                     onLoadMaterials = {},
                     onRetryMaterials = {},
+                    // 수동 승인도 같은 이유로 답 없이 둔다 — 위 자료와 함께 상세의
+                    // 한 로딩 상태를 이루지만(사용자 결정 2026-12-21), 이 테스트가
+                    // 재는 폭·자리는 그 로딩 상태에서도 같은 값이다. 본문을 보는
+                    // 판정은 여기 없다.
                     manualApproval = ChatTaskManualApprovalUiState(),
                     onLoadManualApproval = {},
                     onRetryManualApproval = {},
