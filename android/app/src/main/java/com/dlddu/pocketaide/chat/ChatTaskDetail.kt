@@ -111,32 +111,52 @@ fun ChatTaskDetailPane(
     onLoadMaterials: () -> Unit,
     onRetryMaterials: () -> Unit,
     onOpenArtifact: (ChatTaskArtifact) -> Unit,
+    manualApproval: ChatTaskManualApprovalUiState,
+    onLoadManualApproval: () -> Unit,
+    onRetryManualApproval: () -> Unit,
+    onRequestManualApproval: (ChatManualApprovalTarget, String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // The outcome belongs to the task it was sent about; another task's result
     // must not appear under this one.
     val mine = request.taskId == task.id
-    // Reading the review materials belongs to the task being open, not to the
-    // block that draws them: that block is not composed until the answer is
-    // here, so an effect inside it would be waiting for a composition that is
-    // waiting for the read. This is the one place the read starts — on opening
+    // Reading what this pane shows belongs to the task being open, not to the
+    // blocks that draw it: those blocks are not composed until the answers are
+    // here, so an effect inside one would be waiting for a composition that is
+    // waiting for the read. This is the one place the reads start — on opening
     // the task, and again when the panel's own poll says this task's exchanges
     // moved.
-    LaunchedEffect(task.id, ChatTaskHistorySignal.of(task)) { onLoadMaterials() }
-    // Whether this task's materials have been answered — read, or refused with
-    // a reason. Until then the whole pane is one loading state: the title, the
-    // ledger fields and the materials all come out of this one opening, and
-    // drawing the first two while the third is still in the air is what made
-    // the materials look like a second screen loading inside the first.
     //
-    // Only the *first* answer gates it. A re-read keeps
-    // [ChatTaskMaterialsUiState.hasLoaded] (and what is already drawn), so a
-    // turn arriving never takes a pane somebody is reading back to this state.
-    // An answer for another task is not an answer for this one: switching tasks
-    // comes back here rather than leaving the previous task's pull requests
-    // under this title.
-    val answered = materials.taskId == task.id && (materials.hasLoaded || materials.error != null)
+    // Both reads start together and neither waits for the other. They are two
+    // requests because they ask two different things — the records for what the
+    // work produced, GitHub for what those pull requests still need from a
+    // person — and the second is the slower of the two.
+    LaunchedEffect(task.id, ChatTaskHistorySignal.of(task)) { onLoadMaterials() }
+    LaunchedEffect(task.id, ChatTaskHistorySignal.of(task)) { onLoadManualApproval() }
+    // Whether this task's reads have been answered — read, or refused with a
+    // reason. Until then the whole pane is one loading state: the title, the
+    // ledger fields, the materials and what the pull requests are waiting on all
+    // come out of this one opening, and drawing some of them while the rest is
+    // still in the air is what made a section look like a second screen loading
+    // inside the first.
+    //
+    // The manual approval read is in the gate rather than beside it (user
+    // decision 2026-12-21): a section with its own spinner under one that has
+    // none is the very thing AC10's revision removed. The cost is that the pane
+    // now waits on GitHub too — that read is a handful of API calls per pull
+    // request — and that cost was accepted with the decision.
+    //
+    // Only the *first* answer gates it. A re-read keeps `hasLoaded` (and what is
+    // already drawn), so a turn arriving never takes a pane somebody is reading
+    // back to this state. An answer for another task is not an answer for this
+    // one: switching tasks comes back here rather than leaving the previous
+    // task's pull requests under this title.
+    val materialsAnswered = materials.taskId == task.id &&
+        (materials.hasLoaded || materials.error != null)
+    val approvalAnswered = manualApproval.taskId == task.id &&
+        (manualApproval.hasLoaded || manualApproval.readError != null)
+    val answered = materialsAnswered && approvalAnswered
     Column(
         modifier
             .fillMaxSize()
@@ -185,6 +205,16 @@ fun ChatTaskDetailPane(
                     state = materials,
                     onRetry = onRetryMaterials,
                     onOpenArtifact = onOpenArtifact,
+                )
+                // What those pull requests are waiting on from a person, directly
+                // under them, and arriving with the rest of this pane rather than
+                // after it. It is here rather than further down because a task in
+                // review is often in review for exactly this reason, and the one
+                // thing to do about it should not be below a closed section.
+                ManualApproval(
+                    state = manualApproval,
+                    onRetry = onRetryManualApproval,
+                    onRequest = onRequestManualApproval,
                 )
                 // The turn whose sentences are on offer, when there are any. It is
                 // read from the task row beside the choices themselves, so it is
@@ -502,6 +532,302 @@ private fun Artifacts(artifacts: List<ChatTaskArtifact>, onOpen: (ChatTaskArtifa
             }
         }
     }
+}
+
+/**
+ * What this task's pull requests are waiting on from a person, and the one
+ * thing this screen can do about it (PRD-AI채팅 AC10, 수동 승인 요청).
+ *
+ * A task in review is often in review because its pull request's base branch
+ * requires a status nothing automatic will ever write — in this repository
+ * `review/manual-approval` (docs/review-policy.md). The person reading the task
+ * is the person who can approve it, and the button here saves them leaving the
+ * app to find the commit.
+ *
+ * It **asks**. What one press files is a request in the same approval inbox an
+ * agent's `github_commit_status_request` lands in (PRD-12 AC18), decided by the
+ * same person through the same permission, written to GitHub by the same app
+ * and only on their approval. Nothing here approves, merges, or goes around a
+ * branch rule — which is what the hint under the button says, because a button
+ * next to a stuck pull request would otherwise read as one that unsticks it.
+ *
+ * Every pull request the task produced gets its own card, with its own commit
+ * on it. A task that changed the backend and the app produced two, and "which
+ * one am I approving" is not a question a screen should leave open. The head is
+ * printed in full for the same reason: a status is written to one commit, and a
+ * seven-character prefix names whatever it resolves to later.
+ *
+ * What it will not draw is a button it cannot honour. A context the rules do not
+ * require is not here at all; one the head already carries says so; one already
+ * asked for says that instead — each with the reason, because a grey button with
+ * no account of itself is a person wondering whether the app is broken.
+ *
+ * It has no loading state of its own. The read is started by
+ * [ChatTaskDetailPane] and this block is not composed until that read has
+ * answered, so there is no spinner here and no second check for the instant a
+ * task switch leaves the previous task's answer in state — the pane's gate
+ * already decided both.
+ */
+@Composable
+private fun ManualApproval(
+    state: ChatTaskManualApprovalUiState,
+    onRetry: () -> Unit,
+    onRequest: (ChatManualApprovalTarget, String) -> Unit,
+) {
+    val ink = DesignTokens.Colors.ink(DETAIL_AREA)
+    Column(
+        Modifier.fillMaxWidth().testTag("chat.tasks.detail.manualApproval"),
+        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.md),
+    ) {
+        Text(
+            "수동 승인",
+            style = DesignTokens.Typography.style(DesignTokens.Typography.caption2xs, FontWeight.Bold),
+            color = ink.copy(alpha = MUTED_OPACITY),
+            modifier = Modifier.testTag("chat.tasks.detail.manualApproval.label"),
+        )
+        when {
+            state.readError != null -> {
+                Note(
+                    state.readError.message,
+                    DesignTokens.StatusColors.failure(),
+                    "chat.tasks.detail.manualApproval.error",
+                )
+                RetryChip(onRetry, "chat.tasks.detail.manualApproval.retry")
+            }
+
+            // The server has no GitHub App credentials, so it cannot say what
+            // any pull request needs. That is not "nothing needs approving",
+            // and drawing an empty section would say the second.
+            !state.approval.readable -> Note(
+                state.approval.error.ifBlank { ChatManualApprovalError.UNAVAILABLE.message },
+                ink.copy(alpha = MUTED_OPACITY),
+                "chat.tasks.detail.manualApproval.unreadable",
+            )
+
+            state.approval.targets.isEmpty() -> Note(
+                "이 작업 기록에 적힌 PR 이 없어요.",
+                ink.copy(alpha = MUTED_OPACITY),
+                "chat.tasks.detail.manualApproval.noTargets",
+            )
+
+            else -> {
+                state.approval.targets.forEachIndexed { index, target ->
+                    ManualApprovalTarget(index, target, state, onRequest)
+                }
+                if (state.approval.truncated) {
+                    Note(
+                        "기록이 길어 일부 PR 만 확인했어요.",
+                        ink.copy(alpha = MUTED_OPACITY),
+                        "chat.tasks.detail.manualApproval.truncated",
+                    )
+                }
+                Note(
+                    chatManualApprovalHint(),
+                    ink.copy(alpha = MUTED_OPACITY),
+                    "chat.tasks.detail.manualApproval.hint",
+                )
+            }
+        }
+    }
+    Box(Modifier.fillMaxWidth().height(RULE).background(DesignTokens.Colors.rule(DETAIL_AREA)))
+}
+
+/**
+ * One pull request: which one it is, which commit is its head right now, and
+ * what that head still needs from a person.
+ *
+ * The head is the card's whole point, so it is printed in full under the
+ * identifier. A pull request whose base branch requires nothing of a person says
+ * so rather than showing an empty card — "this one needs no approval" is an
+ * answer, and silence would read as a screen that failed.
+ */
+@Composable
+private fun ManualApprovalTarget(
+    index: Int,
+    target: ChatManualApprovalTarget,
+    state: ChatTaskManualApprovalUiState,
+    onRequest: (ChatManualApprovalTarget, String) -> Unit,
+) {
+    val ink = DesignTokens.Colors.ink(DETAIL_AREA)
+    val shape = RoundedCornerShape(DesignTokens.Radius.card)
+    val tag = "chat.tasks.detail.manualApproval.target.$index"
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(DesignTokens.Colors.card(DETAIL_AREA))
+            .border(RULE, DesignTokens.Colors.rule(DETAIL_AREA), shape)
+            .padding(DesignTokens.Spacing.md)
+            .testTag(tag),
+        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
+    ) {
+        Text(
+            target.label,
+            style = DesignTokens.Typography.style(DesignTokens.Typography.body, FontWeight.Bold),
+            color = ink,
+            modifier = Modifier.testTag("$tag.label"),
+        )
+        if (target.title.isNotBlank()) {
+            Text(
+                target.title,
+                style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
+                color = ink.copy(alpha = MUTED_OPACITY),
+                modifier = Modifier.testTag("$tag.title"),
+            )
+        }
+        if (target.error.isNotBlank()) {
+            // This one pull request could not be read. The others on the task
+            // are still drawn — one unreadable repository must not blank them.
+            Note(target.error, DesignTokens.StatusColors.failure(), "$tag.error")
+            return@Column
+        }
+        // The commit the approval would be about, in full. A reader comparing
+        // this with GitHub has to be able to compare the whole thing.
+        Field("현재 head", target.headSha, "$tag.head")
+        if (target.baseRef.isNotBlank()) {
+            Field("기준 브랜치", target.baseRef, "$tag.base")
+        }
+        if (target.contexts.isEmpty()) {
+            Note(
+                "이 PR 은 사람 승인을 요구하지 않아요.",
+                ink.copy(alpha = MUTED_OPACITY),
+                "$tag.noContexts",
+            )
+            return@Column
+        }
+        target.contexts.forEachIndexed { at, context ->
+            ManualApprovalContext("$tag.context.$at", target, context, state, onRequest)
+        }
+    }
+}
+
+/**
+ * One required human approval on this head: the button, or the reason there is
+ * none, and what came of the last press.
+ *
+ * The press is disabled while one is in flight anywhere in the section, because
+ * a person pressing twice means one request and the second press is the first
+ * one again. The backend refuses a second pending request for the same commit
+ * and context whatever the screen does, which is what holds across a reconnect;
+ * this only saves the round trip and the flicker.
+ */
+@Composable
+private fun ManualApprovalContext(
+    tag: String,
+    target: ChatManualApprovalTarget,
+    context: ChatManualApprovalContext,
+    state: ChatTaskManualApprovalUiState,
+    onRequest: (ChatManualApprovalTarget, String) -> Unit,
+) {
+    val ink = DesignTokens.Colors.ink(DETAIL_AREA)
+    val key = ChatManualApprovalKey(target.repo, target.number, target.headSha, context.context)
+    val inFlight = state.requesting == key
+    val busy = state.requesting != null
+    val filed = state.outcomeOf(key)
+    val error = state.errorOf(key)
+    Column(
+        Modifier.fillMaxWidth().testTag(tag),
+        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
+    ) {
+        Text(
+            context.context,
+            style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
+            color = ink,
+            modifier = Modifier.testTag("$tag.name"),
+        )
+        if (context.requestable) {
+            val shape = RoundedCornerShape(DesignTokens.Radius.chip)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .alpha(if (busy) DISABLED_OPACITY else 1f)
+                        .clip(shape)
+                        .background(DesignTokens.Colors.accent(DETAIL_AREA))
+                        .clickable(enabled = !busy, role = Role.Button) {
+                            onRequest(target, context.context)
+                        }
+                        // The commit is in the description, so somebody
+                        // listening hears which one they are asking about
+                        // rather than only that there is a button.
+                        .semantics {
+                            contentDescription =
+                                "${target.label} ${target.shortHead} 커밋에 ${context.context} 수동 승인 요청"
+                        }
+                        .padding(horizontal = DesignTokens.Spacing.lg, vertical = DesignTokens.Spacing.sm)
+                        .testTag("$tag.request"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        // A failed press is a retry of the same request, not a
+                        // second one, and the word says which it is.
+                        if (error?.retryable == true) "다시 요청" else "수동 승인 요청",
+                        style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm, FontWeight.Bold),
+                        color = DesignTokens.Colors.card(DETAIL_AREA),
+                    )
+                }
+                if (inFlight) {
+                    CircularProgressIndicator(
+                        color = ink.copy(alpha = MUTED_OPACITY),
+                        strokeWidth = SPINNER_STROKE,
+                        modifier = Modifier.size(SPINNER_SIZE).testTag("$tag.requesting"),
+                    )
+                }
+            }
+        } else {
+            Note(
+                chatManualApprovalReasonNote(context.reason),
+                ink.copy(alpha = MUTED_OPACITY),
+                "$tag.reason",
+            )
+        }
+        // The request already waiting on this very commit, named by its commit
+        // so it is not read as a decision.
+        context.pending?.let { pending ->
+            Note(
+                "대기 중인 요청 · ${pending.shortSha} 커밋",
+                DesignTokens.StatusColors.inProgress(),
+                "$tag.pending",
+            )
+        }
+        // Requests for the same approval on an earlier commit. They are shown
+        // as that commit's: a push moved the head, and approving the commit
+        // named there would not satisfy this one.
+        context.stale.forEachIndexed { at, pending ->
+            Note(
+                "이전 커밋 ${pending.shortSha} 의 대기 중인 요청 · 이 head 에는 적용되지 않아요",
+                ink.copy(alpha = MUTED_OPACITY),
+                "$tag.stale.$at",
+            )
+        }
+        when {
+            error != null -> Note(error.message, DesignTokens.StatusColors.failure(), "$tag.requestError")
+            filed != null -> Note(
+                chatManualApprovalFiledNote(filed.duplicate),
+                ink.copy(alpha = MUTED_OPACITY),
+                "$tag.filed",
+            )
+        }
+    }
+}
+
+/** The one-tap retry this pane uses wherever a read can fail. */
+@Composable
+private fun RetryChip(onRetry: () -> Unit, tag: String) {
+    val shape = RoundedCornerShape(DesignTokens.Radius.chip)
+    Text(
+        "다시 시도",
+        style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
+        color = DesignTokens.Colors.accent(DETAIL_AREA),
+        modifier = Modifier
+            .clip(shape)
+            .border(RULE, DesignTokens.Colors.accent(DETAIL_AREA), shape)
+            .clickable(role = Role.Button, onClick = onRetry)
+            .padding(horizontal = DesignTokens.Spacing.md, vertical = DesignTokens.Spacing.xs)
+            .testTag(tag),
+    )
 }
 
 /**

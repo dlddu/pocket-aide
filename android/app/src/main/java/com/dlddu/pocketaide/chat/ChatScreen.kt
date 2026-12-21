@@ -129,6 +129,7 @@ fun ChatScreen(api: ApiClient) {
     val taskReviewAnswer by viewModel.taskReviewAnswer.collectAsStateWithLifecycle()
     val taskTurns by viewModel.taskTurns.collectAsStateWithLifecycle()
     val taskMaterials by viewModel.taskMaterials.collectAsStateWithLifecycle()
+    val taskManualApproval by viewModel.taskManualApproval.collectAsStateWithLifecycle()
     val draft by viewModel.draft.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     // Two things on this screen outlive a fold, a rotation and a trip through
@@ -227,6 +228,7 @@ fun ChatScreen(api: ApiClient) {
             viewModel.dismissTaskReviewAnswer()
             viewModel.clearTaskTurns()
             viewModel.clearTaskMaterials()
+            viewModel.clearTaskManualApproval()
         }
     }
 
@@ -373,6 +375,7 @@ fun ChatScreen(api: ApiClient) {
             viewModel.dismissTaskReviewAnswer()
             viewModel.clearTaskTurns()
             viewModel.clearTaskMaterials()
+            viewModel.clearTaskManualApproval()
         },
         onCloseTask = {
             viewModel.closeTask()
@@ -380,6 +383,7 @@ fun ChatScreen(api: ApiClient) {
             viewModel.dismissTaskReviewAnswer()
             viewModel.clearTaskTurns()
             viewModel.clearTaskMaterials()
+            viewModel.clearTaskManualApproval()
         },
         taskReviewAnswer = taskReviewAnswer,
         requestDraft = requestDraft,
@@ -417,6 +421,15 @@ fun ChatScreen(api: ApiClient) {
         // this task's answer for the same exchange signal. Retry reads anyway.
         onLoadMaterials = { openTask?.let { viewModel.loadTaskMaterials(it) } },
         onRetryMaterials = { openTask?.let { viewModel.reloadTaskMaterials(it) } },
+        manualApproval = taskManualApproval,
+        // The same one read per open task, on the same signal. Pressing the
+        // button files a request and nothing more — the approval inbox is where
+        // it is decided, and only that decision writes anything to GitHub.
+        onLoadManualApproval = { openTask?.let { viewModel.loadTaskManualApproval(it) } },
+        onRetryManualApproval = { openTask?.let { viewModel.reloadTaskManualApproval(it) } },
+        onRequestManualApproval = { target, context ->
+            openTask?.let { viewModel.requestTaskManualApproval(it, target, context) }
+        },
         // The draft is cleared only once the backend has stored the request,
         // and the next request gets a new key then; a failure leaves both as
         // they are, so the same words retry as the same request.
@@ -597,6 +610,12 @@ internal fun ChatPanes(
     materials: ChatTaskMaterialsUiState,
     onLoadMaterials: () -> Unit,
     onRetryMaterials: () -> Unit,
+    // What the open task's pull requests are waiting on from a person, and the
+    // request the pane can file for one of them.
+    manualApproval: ChatTaskManualApprovalUiState,
+    onLoadManualApproval: () -> Unit,
+    onRetryManualApproval: () -> Unit,
+    onRequestManualApproval: (ChatManualApprovalTarget, String) -> Unit,
     onStoreRequest: () -> Unit,
 ) {
     // Opening a recorded address is the platform's own browser handoff — the
@@ -719,6 +738,10 @@ internal fun ChatPanes(
                             materials = materials,
                             onLoadMaterials = onLoadMaterials,
                             onRetryMaterials = onRetryMaterials,
+                            manualApproval = manualApproval,
+                            onLoadManualApproval = onLoadManualApproval,
+                            onRetryManualApproval = onRetryManualApproval,
+                            onRequestManualApproval = onRequestManualApproval,
                             onOpenArtifact = { artifact ->
                                 if (artifact.openable) uriHandler.openUri(artifact.url)
                             },
