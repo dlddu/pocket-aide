@@ -111,8 +111,8 @@
 | Q-112 | `select chat_attachments \| - \| range(created_at) \| -` | idx_chat_attachments_created | `backend/internal/chat/attachments.go::Attachments::Prune` |
 | Q-113 | `delete chat_attachments \| eq(id) \| - \| -` | PK(chat_attachments) | `backend/internal/chat/attachments.go::Attachments::Delete`, `backend/internal/chat/attachments.go::Attachments::Prune`, `backend/internal/chat/attachments.go::Attachments::Put` |
 | Q-114 | `insert chat_message_attachments \| - \| - \| -` | — | `backend/internal/chat/store.go::Store::appendMessage` |
-| Q-115 | `select chat_message_attachments,chat_messages \| eq(chat_messages.session_id) \| range(chat_messages.id) \| order(chat_message_attachments.message_id, chat_message_attachments.position)` | chat_message_attachments: PK(chat_message_attachments); chat_messages: idx_chat_messages_session | `backend/internal/chat/store.go::loadAttachments` |
-| Q-116 | `select chat_message_attachments \| eq(message_id) \| - \| order(position)` | PK(chat_message_attachments) | `backend/internal/chat/store.go::loadMessageAttachments` |
+| Q-115 | `select chat_message_attachments,chat_messages \| eq(chat_message_attachments.message_id, chat_messages.session_id) \| range(chat_messages.id) \| order(chat_message_attachments.message_id asc, chat_message_attachments.position asc)` | chat_message_attachments: PK(chat_message_attachments); chat_messages: idx_chat_messages_session | `backend/internal/chat/store.go::loadAttachments` |
+| Q-116 | `select chat_message_attachments \| eq(message_id) \| - \| order(position asc)` | PK(chat_message_attachments) | `backend/internal/chat/store.go::loadMessageAttachments` |
 
 ## 수동 형태
 
