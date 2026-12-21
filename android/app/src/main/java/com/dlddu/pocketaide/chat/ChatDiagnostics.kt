@@ -24,7 +24,7 @@ import java.security.SecureRandom
 // with a salt that never leaves the process, so two trials can be told to be
 // about the same address without the address being recorded anywhere.
 
-/** Mirrors backend chat.DiagnosticEvent — a field added here has to be added there too. */
+/** One thing the chat screen noticed. Mirrors backend chat.DiagnosticEvent. */
 @Serializable
 data class ChatDiagnosticEvent(
     val at: Long,
@@ -219,6 +219,7 @@ fun chatDurationBucket(millis: Long): String = when {
     else -> "gt_600ms"
 }
 
+/** What the screen records into. */
 interface ChatDiagnosticsRecorder {
     fun record(event: ChatDiagnosticEvent)
 
@@ -226,7 +227,7 @@ interface ChatDiagnosticsRecorder {
     fun digest(uri: String): String
 }
 
-/** The default, so a screen without a recorder still runs. */
+/** Records nothing — the default, so a screen without a recorder still runs. */
 object NoChatDiagnostics : ChatDiagnosticsRecorder {
     override fun record(event: ChatDiagnosticEvent) = Unit
     override fun digest(uri: String): String = ""

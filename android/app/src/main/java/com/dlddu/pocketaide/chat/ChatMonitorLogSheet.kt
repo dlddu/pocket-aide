@@ -16,7 +16,8 @@ import com.dlddu.pocketaide.designsystem.Area
 import com.dlddu.pocketaide.designsystem.DesignTokens
 import com.dlddu.pocketaide.designsystem.components.Sheet
 
-// docs/design-system/tokens.md §6.2 — the chat tab's area.
+// docs/design-system/tokens.md §6.2 — the chat tab's area, like the panel that
+// opens this.
 private val LOG_AREA = Area.AiChat
 private val SPINNER_SIZE = 18.dp
 private val SPINNER_STROKE = 2.dp

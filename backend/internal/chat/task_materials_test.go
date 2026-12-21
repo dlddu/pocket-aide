@@ -81,8 +81,6 @@ func tradeoffByName(materials chat.TaskMaterials, name string) (chat.TaskTradeof
 	return chat.TaskTradeoff{}, false
 }
 
-// --- the positive case ---------------------------------------------------
-//
 // An author weighed two options and wrote them in a table, recorded what was
 // settled under 「결정 사항」, and left a question open. Two earlier turns
 // produced the pull requests under review; the newest turn is a short follow-up
@@ -257,7 +255,6 @@ func TestTaskMaterialsSurvivesAShortFollowUpAfterTheRealWork(t *testing.T) {
 	}
 }
 
-// --- the negative case ---------------------------------------------------
 
 // A task whose turns hold only ordinary prose and choice buttons records no
 // trade-offs and no decisions, and says so. This is the case that would be
@@ -307,7 +304,6 @@ func TestTaskMaterialsReadsNeitherProseNorButtonsAsRecordedMaterial(t *testing.T
 	}
 }
 
-// --- the labelled-prose shape -------------------------------------------
 
 // The other supported shape: a 「대안별 장단점」 section whose items carry
 // 장점/단점 labels. A side the author did not write stays unrecorded for that
@@ -358,7 +354,6 @@ func TestTaskMaterialsReadsTheLabelledSectionAndLeavesAMissingSideUnrecorded(t *
 	}
 }
 
-// --- a turn edited in place ---------------------------------------------
 
 // The platform lets a parent patch a turn without its id changing, so the
 // task's newest turn can gain a result, a pull request and a trade-off table
@@ -493,7 +488,6 @@ func TestTaskMaterialsPrefersTheNewestStatementOfAnAlternative(t *testing.T) {
 	}
 }
 
-// --- empty, old and isolated -------------------------------------------
 
 // A task with one recent turn and nothing recorded on it reads as empty, which
 // is the answer an old task with no marked material gives too.

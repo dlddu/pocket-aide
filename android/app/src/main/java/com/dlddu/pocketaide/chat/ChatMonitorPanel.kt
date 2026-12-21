@@ -351,6 +351,7 @@ private fun ActivityRow(turn: ChatMonitorTurn, onOpenLog: (String) -> Unit) {
     }
 }
 
+/** What one activity row says. */
 fun monitorTurnText(turn: ChatMonitorTurn): String {
     val head = "${turn.turn}번째 회차"
     return when {

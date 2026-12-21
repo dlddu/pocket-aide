@@ -257,6 +257,7 @@ enum class ChatMonitorError(val message: String) {
     }
 }
 
+/** Why one turn's log cannot be shown. */
 enum class ChatMonitorLogError(val message: String) {
     // The log went with the monitor's restart. The work it was about is still
     // in the task's turns, so this says the record is gone and never that the
@@ -280,7 +281,7 @@ enum class ChatMonitorLogError(val message: String) {
     }
 }
 
-/** A read: it starts nothing. */
+/** Where the separate monitor of this conversation stands. A read: it starts nothing. */
 suspend fun ApiClient.chatMonitor(): ChatMonitor =
     get("/api/chat/monitor", ChatMonitor.serializer())
 
