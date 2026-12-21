@@ -5,9 +5,8 @@
 > 남은 판단이 없고 정책에 따른 재시도가 도는 동안은 **‘진행’에 두고** 모니터가 근거와 다음 행동을 기록에 적는다.
 >
 > **적용 범위**: 이 문서의 상태도·상태표·범례·화면 도표·필터·fixture·시나리오와 기대값 전부. 이 문서는 그 목표
-> 모델을 기준으로 쓴다. **앱이 읽고 보이는 쪽은 이 모델이다** — 백엔드가 읽기 한 자리에서 기록의 `blocked` 를
-> `review` 로 접고 앱이 정식 여섯 값을 그린다(pocket-aide#441, **열려 있다**). 플랫폼 작업 기록이 정식이 아닌 `blocked` 를 **보낼 수 있다는
-> 호환**은 그것과 별개이고, 둘의 범위는 아래 「[현행 구현과 상위 계약 호환](#현행-구현과-상위-계약-호환)」 한 절에만
+> 모델을 기준으로 쓴다. **앱이 읽고 보이는 쪽은 이 모델이다** — 앱은 정식 여섯 값만 그린다. 플랫폼이 옛
+> `blocked` 를 퇴역시킨 뒤의 호환은 아래 「[현행 구현과 상위 계약 호환](#현행-구현과-상위-계약-호환)」 한 절에만
 > 적는다. 상위 플랫폼·writer 쪽 변경이나 머지·배포·마이그레이션이 됐다고 이 문서가 쓰지 않는다.
 
 이 문서가 검증하는 그림이다. 주어는 셋이다 — **사용자**, **부모 채팅**(사람과 말하는 레인), **모니터**(작업을 움직이는 레인).
@@ -82,24 +81,20 @@ stateDiagram-v2
 
 ## 현행 구현과 상위 계약 호환
 
-**앱이 보이는 값은 여섯이다.** 백엔드가 읽기 한 자리(`normaliseStatus`)에서 기록의 `blocked` 를 `review` 로 접어
-작업 목록·`counts`·작업 턴 라우트가 모두 `planned`·`running`·`review`·`completed`·`cancelled`·`unknown` 으로만 답하고
-(`backend/internal/chat/tasks.go`·`task_turns.go`), 안드로이드가 같은 규칙으로 서버 응답과 **기기에 저장된 필터**를
-접는다(`ChatTasks.kt`). 그래서 **별도 「차단」 칩·배지·개수가 없고** 같은 판단이 두 칩으로 갈리지 않는다. 이 구현은
-pocket-aide#441 이고 **아직 열려 있다** — 머지·배포·마이그레이션이 됐다고 이 문서가 쓰지 않는다.
+**앱이 보이는 값은 여섯이다.** 백엔드가 읽기 한 자리(`normaliseStatus`)에서 작업 목록·`counts`·작업 턴 라우트를
+모두 `planned`·`running`·`review`·`completed`·`cancelled`·`unknown` 으로만 답하고(`backend/internal/chat/tasks.go`·
+`task_turns.go`), 안드로이드가 같은 규칙으로 서버 응답과 **기기에 저장된 필터**를 읽는다(`ChatTasks.kt`). **아무 값도
+접지 않는다.**
 
-**플랫폼 작업 기록의 상태 도메인은 그대로 여섯이다.** `dlddu/session-platform` `docs/manager-work-system-contract.md` 는 도메인을
-`planned`·`running`·`blocked`·`review`·`completed`·`unknown` 으로 두고(「the ledger's own domain unchanged」) 도메인
-밖 상태는 거부하며, 상태 이름을 바꾸는 마이그레이션은 사용자가 이미 본 작업을 옮기는 일이라고 적어 둔다. 그래서
-**옛 기록과 아직 그 이름으로 쓰는 writer 의 응답은 `blocked` 를 계속 보낼 수 있다** — 접기는 그 값을 지우는 것이
-아니라 **읽어서** 하나로 보이는 것이다. 상위 플랫폼·writer 스킬 쪽 통합 변경과 그 운영 반영은 이 저장소의 PR·
-테스트로 확인되는 범위가 아니므로, 이 문서는 그 진행 상태를 적지 않는다.
+**옛 `blocked` 는 퇴역했다(2026-12-12).** 이 앱은 예전에 기록의 `blocked` 를 `review` 로 접었다(pocket-aide#441).
+플랫폼이 그 낱말을 퇴역시켜(`dlddu/session-platform#385`) 입력에서 거절하고, 그 낱말로 저장된 옛 행은 플랫폼이
+먼저 `unknown` 으로 답하므로 접기를 없앴다. 그래도 어디선가 `blocked` 가 오면 정식 여섯 값 밖이라 `unknown`(「알 수
+없음」)이고, 옛 빌드가 기기에 저장한 「차단」 필터는 누를 칩이 없으므로 전체로 돌아간다.
 
-**접는 값은 `blocked` 하나다.** 기다리는 일은 사용자에게 물을 것이 없으므로 접히지 않는다 — 아직 작업 세션에
-맡기지 않은 일(승인된 슬롯이 나기를 기다리는 것도 여기)은 `planned`, 이미 도는 일은 `running` 에 남는다. 정식 여섯 값도
-`blocked` 도 아닌 값은 `review` 가 아니라 `unknown` 이다(근거 없이 사용자의 결정이 필요하다고 말하지 않는다).
-**예전 기록의 원인·근거 설명은 그대로 읽고**(작업의 「무엇을 · 왜」·완료 기준과 그 턴의 설명·질문), 칩·「완료
-숨기기」·개수·빈 목록 세 가지 이유·잘림 문구는 전과 같다. 이 접기가 모으는 것은 **읽는 쪽의 표시**뿐이다.
+기다리는 일은 사용자에게 물을 것이 없으므로 `review` 가 아니다 — 아직 작업 세션에 맡기지 않은 일(승인된 슬롯이
+나기를 기다리는 것도 여기)은 `planned`, 이미 도는 일은 `running` 에 남는다. 정식 여섯 값이 아닌 값은 `review` 가
+아니라 `unknown` 이다(근거 없이 사용자의 결정이 필요하다고 말하지 않는다). `unknown` 기록의 원인·근거 설명도 그대로
+읽는다(작업의 「무엇을 · 왜」·완료 기준과 그 턴의 설명·질문).
 
 이 절이 **상위 계약의 도메인과 이 저장소가 보이는 값의 범위 차이**를 적는 유일한 자리다. 아래의 상태표·범례·화면
 도표·필터·fixture·시나리오와 기대값은 모두 **목표 모델**을 기준으로 쓰며, 「차단」을 이름만 바꾼 하위 상태·필터·
@@ -107,7 +102,8 @@ pocket-aide#441 이고 **아직 열려 있다** — 머지·배포·마이그레
 
 ## 검증 대상 AC
 - AC12: 진행 중인 요청 **한 건**을 골라 그만두라고 전한다 (PRD-1: `prd-ai-chat.md`) — 아래 시나리오 11.
-- AC14: 답이 끝나기 전에 끊기면 그 사실을 답에 남긴다 (PRD-1: `prd-ai-chat.md`) — 아래 시나리오 13.
+- AC10 중 **검토 작업 PR 의 수동 승인 요청** (PRD-1: `prd-ai-chat.md`) — 아래 시나리오 13. 요청의 접수·승인·기록
+  자체는 승인 게이트(PRD-12 AC18~AC21, `test-approval-gate.md`)가 소유하고, 여기서는 **그것을 재사용하는 쪽**만 고정한다.
 - AC10: 작업 패널 — 보는 방식과, 기록에 남기는 요청 (PRD-1: `prd-ai-chat.md`)
   — 이 문서는 AC10 중 **작업 기록의 상태와 그 표시**만 다룬다. 같은 AC의 선택지(기록이 쓴 문장)·작업 이력(턴)·요청
   저장의 세부는 아직 시나리오가 없다(기존 공백 — 아래 「이 문서가 다루지 않는 것」).
@@ -127,8 +123,8 @@ pocket-aide#441 이고 **아직 열려 있다** — 머지·배포·마이그레
   아래에서 파일명만 적은 안드로이드 코드(`ChatTasks.kt`·`ChatTaskPanel.kt`·`ChatTaskDetail.kt`·`ChatViewModel.kt`)는
   모두 `android/app/src/main/java/com/dlddu/pocketaide/chat/` 아래에 있다.
 - **상태 값과 라벨은 실제 값이다** — `planned`·`running`·`review`·`completed`·`unknown` 과 「예정」·「진행」·
-  「검토」·「완료」·「알 수 없음」, 그리고 「…」로 인용한 화면 문구는 코드·계약에서 그대로 옮긴 것이다. 목표 모델이
-  쓰지 않는 `blocked`·「차단」은 위 「현행 구현과 상위 계약 호환」에만 나온다.
+  「검토」·「완료」·「알 수 없음」, 그리고 「…」로 인용한 화면 문구는 코드·계약에서 그대로 옮긴 것이다. 퇴역한
+  `blocked`·「차단」은 위 「현행 구현과 상위 계약 호환」에만 나온다.
   반면 작업 제목·ID(`예시-권한` …)와 건수는 시나리오를 돌리기 위한 **fixture** 이고 제품의 값이 아니다.
   fixture 는 **실 사용자의 대화나 운영 기록에 적용하지 않는다** — 읽는 사람이 상황을 재구성하기 위한 가정이다.
 - 기록은 pocket-aide 의 DB에 없다. 이 대화를 맡은 `dlddu/session-platform` 세션의 슬롯 SQLite(`sp_work_tasks`·`sp_work_turns`)에
@@ -165,7 +161,7 @@ pocket-aide#441 이고 **아직 열려 있다** — 머지·배포·마이그레
 
 | 무엇의 상태 | 값 | 어디에 있나 |
 |---|---|---|
-| **작업 status** (이 문서의 대상) | 목표 모델: `planned`·`running`·`review`·`completed`·`cancelled`·`unknown` | 슬롯 SQLite `sp_work_tasks.status` — 모니터가 쓰고 앱이 읽는다. 앱이 답하고 보이는 정식 값은 이 여섯이고, 플랫폼 작업 기록 도메인은 `cancelled` 대신 `blocked` 를 든 여섯이다(「현행 구현과 상위 계약 호환」) |
+| **작업 status** (이 문서의 대상) | 목표 모델: `planned`·`running`·`review`·`completed`·`cancelled`·`unknown` | 슬롯 SQLite `sp_work_tasks.status` — 모니터가 쓰고 앱이 읽는다. 앱이 답하고 보이는 정식 값은 이 여섯이고, 플랫폼 작업 기록 도메인도 같은 여섯이다(옛 `blocked` 는 퇴역 — 「현행 구현과 상위 계약 호환」) |
 | **모니터 실행상태** | `desired_state`·`observed_state`·`operation`·`generation`, `schedule_lost` 등 | 작업·세션과 **분리된** monitor 레코드. 작업 status 가 아니며 패널에 나오지 않는다 |
 | **턴·세션 실행상태** | 턴: `queued`·`running`·`done`(`lane_answer`) / 세션: 실행 중·대기·아카이브됨 | 턴과 세션의 수명주기다. 패널에서는 「읽을 수 없는 기록」(시나리오 6)으로만 드러난다 |
 
@@ -182,7 +178,7 @@ pocket-aide#441 이고 **아직 열려 있다** — 머지·배포·마이그레
 
 표시 순서는 `review` → `running` → `planned` → `completed` → `cancelled` → `unknown` 이다 — 사용자가
 손대야 하는 것이 먼저, 그다음 도는 것과 기다리는 것, 끝으로 끝난 둘(해낸 것 다음에 그만둔 것)이다
-(`taskStatuses` / `ChatTaskStatus.order` 의 순서 그대로이고, 정식이 아닌 `blocked` 자리는 없다). 이것은 **칩의 순서**이고 작업 줄의 순서가 아니다. 줄은 기록이 준 순서 그대로 그려진다.
+(`taskStatuses` / `ChatTaskStatus.order` 의 순서 그대로다). 이것은 **칩의 순서**이고 작업 줄의 순서가 아니다. 줄은 기록이 준 순서 그대로 그려진다.
 
 「손댈 것」은 `review` **하나**다(`needsAttention`) — 그 칩과 배지가 영역 강조색을 쓰고, 그 작업 줄은
 「묻는 것」·「완료 기준」을 적힌 대로(없으면 「미기록」) 함께 보인다. 사용자가 손대야 하는 자리가 둘로 갈리지
@@ -206,7 +202,7 @@ pocket-aide#441 이고 **아직 열려 있다** — 머지·배포·마이그레
 
 | | 누가 정하나 | 이 레포에서 테스트할 수 있나 |
 |---|---|---|
-| 앱이 답하는 **값의 집합**(정식 여섯)과, 기록의 `blocked` 가 `review` 로·그 밖의 값이 `unknown` 이 되는 것 | 플랫폼 계약(도메인 여섯, `cancelled` 대신 `blocked`) + 백엔드 `normaliseStatus`(읽어서 정식 여섯으로) | **그렇다** — 시나리오 2 |
+| 앱이 답하는 **값의 집합**(정식 여섯)과, 그 밖의 값(퇴역한 `blocked` 포함)이 `unknown` 이 되는 것 | 플랫폼 계약(도메인 여섯) + 백엔드 `normaliseStatus`(읽어서 정식 여섯으로) | **그렇다** — 시나리오 2 |
 | 그 값이 패널에서 어떤 라벨·순서·강조로 보이는지 | 이 레포(안드로이드 `ChatTasks.kt`·`ChatTaskPanel.kt`) | **그렇다** — 시나리오 1·5 |
 | 사용자가 고른 칩·끝난 작업 숨김이 기록을 바꾸지 않는 것 | 이 레포(`ChatTaskFilter`) | **그렇다** — 시나리오 3·4 |
 | 읽을 수 없는 기록이 「작업 없음」으로 보이지 않는 것 | 백엔드 상태 코드 + 앱의 분기 | **그렇다** — 시나리오 6 |
@@ -283,10 +279,16 @@ dlddu/session-platform#343). 플랫폼은 끝난 작업에 대한 요청을 409 
 취소로 바꾸지도 않는다. 완료 판정이 틀렸거나 더 할 일이 생기면 **채팅에서 새 작업으로 맡긴다** — 같은 작업을
 고쳐 적어 되살리는 교정은 없다.
 
-앱은 이것을 두 곳에서 지킨다. 끝난 작업의 상세에는 선택지·입력 칸·「요청 등록」이 없고 그 자리에
-「끝난 작업이라 요청을 받지 않아요. 고치거나 더 할 일이 있으면 채팅에서 새 작업으로 맡겨요.」 한 줄이 있다.
-열어 둔 화면에서 작업이 끝난 뒤 저장하면 백엔드가 그 거절을 `task_request_closed` 로 따로 넘기고, 앱은 요청
-번호 충돌이 아니라 같은 문장으로 말하며 쓴 말을 지우지 않고 작업을 다시 읽는다(시나리오 12).
+앱은 이것을 두 곳에서 지킨다. 끝난 작업의 상세에는 선택지·입력 칸·「답변 보내기」가 없고 그 자리에
+「끝난 작업이라 답변을 받지 않아요. 고치거나 더 할 일이 있으면 채팅에서 새 작업으로 맡겨요.」 한 줄이 있다.
+열어 둔 화면에서 작업이 끝난 뒤 보내면 백엔드가 그 거절을 `review_answer_closed` 로
+따로 넘기고, 앱은 답변 번호 충돌이 아니라 같은 문장으로 말하며 쓴 말을 지우지 않고 작업을 다시 읽는다(시나리오 12).
+
+**검토 중이 아닌 작업도 답변을 받지 않는다**(2026-12-12 사용자 결정, 상위 계약 AC-N7 보완). 상세에서 남기는 말은
+이제 「검토 답변」이고, 플랫폼은 예정·진행 작업에 보낸 말을 409 `not_in_review` 로 거절한다 — 아무도 묻지 않은
+작업이기 때문이다. 앱은 예정·진행 작업의 상세에 입력 칸·「답변 보내기」를 두지 않고 「검토 중인 작업에만 답변할 수
+있어요. 이 작업에 더할 말은 채팅에서 매니저에게 해요.」 한 줄을 둔다. 열어 둔 화면에서 작업이 검토를 벗어난 뒤
+보내면 백엔드가 `review_answer_not_in_review` 로 넘기고 앱은 같은 문장으로 말한다.
 
 ## 계약에 적혀 있지 않은 것 (지어내지 않는다)
 
@@ -297,7 +299,7 @@ dlddu/session-platform#343). 플랫폼은 끝난 작업에 대한 요청을 409 
   `ChatTaskStatus.CANCELLED`·`finished`; pocket-aide#424 가 main 에 squash 로 들어갔다 — `36445f35`). 적혀 있지
   않은 것은 **어느 상태에서 여기로 오는지**다: 그 값을 쓰는 것은 플랫폼 작업 기록을 맡은 모니터이고 상위 계약
   (`dlddu/session-platform` AC-N12)의 소관이어서, 이 저장소의 PR·테스트로 보장되는 범위가 아니다. 그래서
-  상태도는 이 값을 **선언만 하고 들어오는 화살표를 두지 않으며**, 미제출 `review` 나 옛 `blocked` 에서 바로
+  상태도는 이 값을 **선언만 하고 들어오는 화살표를 두지 않으며**, 미제출 `review` 에서 바로
   취소로 가는 길을 이 문서가 만들지 않는다. 앱이 **읽어 표시하는 것**과 서버가 **보장하는 전이**는 다른 주장이다.
 - **단계(stage)·사유·다음 행동.** 옛 원장(`sp_ledger_tasks`)의 칸이고 **관리 세션의 기장**이다. 지금 패널이 읽는
   `sp_work_tasks` 에는 그 칸이 없어, 화면은 대신 작업의 `description`·`completion_criteria` 와 열린 턴의 `question`
@@ -363,7 +365,7 @@ stateDiagram-v2
 ## 이 문서가 다루지 않는 것
 
 AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초안 출처), 작업 **이력**(턴 펼침·조회 0건 규칙),
-**요청 저장**(`POST /api/chat/tasks/{작업}/requests`·요청 번호 재전송)·상세 칸의 세부 — 는 아직 시나리오가 없다.
+**요청 저장**(`POST /api/chat/tasks/{작업}/review-answers`·요청 번호 재전송)·상세 칸의 세부 — 는 아직 시나리오가 없다.
 사용자가 요청을 남기는 흐름의 관점은 `user-journeys/JRN-chat-task-request.md` 에 있고, 그 요청이 status 를 바꾸지
 않는다는 것만 이 문서의 시나리오 7 이 잡는다.
 
@@ -373,7 +375,7 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
 ### 시나리오 1: 패널은 모니터가 적은 상태를 칩과 개수로 요약하고, 손댈 것을 먼저 보인다
 - **사전 조건**: 사용자 A로 로그인. 넓은 창(600dp 이상). 이 대화를 맡은 세션의 기록에 **모니터가 적어 둔** 작업
   11건이 있다 — `review` 3(그중 하나가 권한이 없어 올라온 `예시-권한`), `running` 1, `planned` 3, `completed` 4.
-  기록이 주는 작업 순서는 `예시-권한` 이 맨 앞이 아니다(fixture: 완료 작업 하나를 첫 줄로 둔다).
+  서버가 주는 작업 순서는 `예시-권한` 이 맨 앞이 아니다(fixture: 완료 작업 하나가 가장 최근에 갱신돼 첫 줄에 온다).
 - **실행 단계**:
   1. 사용자가 채팅 탭을 넓은 창에서 연다.
   2. 패널 헤더의 칩 줄을 본다.
@@ -383,17 +385,27 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   - 2단계: 「전체 11」 다음에 「검토 3」·「진행 1」·「예정 3」·「완료 4」가 **그 순서로** 보인다.
     0건인 상태(`unknown`)의 칩은 없다. **「차단」 칩·「대기」 칩이 어디에도 없다** — 손댈 것을 가리키는 칩은
     「검토」 하나이고, 그것만 영역 강조색이며 나머지는 흐린 잉크색이다.
-  - 3단계: 줄 순서는 **기록이 준 순서 그대로**다 — 칩 순서로 다시 정렬되지 않아 완료 작업이 첫 줄에 남는다.
+  - 3단계: 줄 순서는 **서버가 준 순서 그대로**다 — 칩 순서로 다시 정렬되지 않아, 가장 최근에 갱신된 완료 작업이
+    첫 줄에 남는다(순서는 서버가 **최근 갱신순**으로 한 번 정한 것이고 앱이 다시 정하지 않는다).
     각 줄의 배지 글자는 칩과 같은 라벨이다.
   - 4단계: 패널이 사라지고 대화만 남는다(기기·방향이 아니라 창의 가로폭으로 결정된다).
 - **검증 AC**: AC10
-- **구현 상태**: 구현됨(안드로이드만) — 백엔드가 플랫폼 work 경로를 끝까지 걸어 작업과 `counts` 를 만들고
-  (`backend/internal/chat/tasks.go`), 안드로이드가 `ChatTaskStatus.order` 로 칩을, 기록 순서로 줄을 그린다.
-  칩은 `counts` 가 0 이 아닌 상태(또는 사용자가 고른 상태)만 나온다. iOS 에는 패널이 없다.
+- **구현 상태**: 구현됨(안드로이드만) — 백엔드가 플랫폼 work 경로를 끝까지 걸어 작업과 `counts` 를 만들고,
+  걷기를 마친 뒤 **한 번** 최근 갱신순으로 정렬한다(`backend/internal/chat/tasks.go` — `updated_at` 을 instant 로
+  읽어 동률은 id, 미기록은 뒤로. 플랫폼이 페이지를 task id 로만 주므로 페이지별 정렬은 각 페이지 안에서만 맞는다.
+  잘린 목록은 **읽은 범위 안에서의** 최신순이라고 `Truncated` 가 말한다). 안드로이드가 `ChatTaskStatus.order` 로
+  칩을, **서버가 준 순서 그대로** 줄을 그린다. 칩은 `counts` 가 0 이 아닌 상태(또는 사용자가 고른 상태)만
+  나온다. iOS 에는 패널이 없다.
 - **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTasksTest.kt` —
   `displayOrderPutsAttentionFirst`·`loadShowsTheLedgerWithStatusStageAndNote`·`wideLayoutStartsAtTheBreakpoint`,
   `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskPanelLayoutTest.kt`,
-  `backend/internal/chat/tasks_test.go` — `TestTasks_CarryTheAgreedModelAndWalkEveryPage`
+  `backend/internal/chat/tasks_test.go` — `TestTasks_CarryTheAgreedModelAndWalkEveryPage`,
+  그리고 순서의 회귀 8건 — `TestTasks_MostRecentlyUpdatedComesFirstAcrossEveryPage`(모든 페이지를 걸친 최신 우선)·
+  `TestTasks_EqualStampsAreOrderedByIDAndEveryReadAgrees`(동률은 id, 매 조회가 같은 답)·
+  `TestTasks_ARefreshRaisesWhatMovedWithoutRepeatingOrLosingATask`(새로고침이 움직인 것을 올리고 중복·누락이 없다)·
+  `TestTasks_ARepeatAcrossAPageBoundaryIsOneRowInOnePlace`(페이지 경계의 중복은 한 자리에 한 줄)·
+  `TestTasks_TasksWithNoRecordedUpdateComeLastByID`·`TestTasks_AStampThatIsNotATimeIsTreatedAsNotRecorded`·
+  `TestTasks_StampsAreComparedAsInstantsNotText`·`TestTasks_ATruncatedWalkOrdersWhatItRead`
 
 
 ### 시나리오 2: 아는 값이 아닌 상태는 「알 수 없음」으로 보이고, 추측되지 않는다
@@ -412,14 +424,14 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   - 4단계: 「알 수 없음」 두 줄은 그대로 남는다(완료가 아니다).
   - 이 결과는 세 주체의 행동이 아니라 **백엔드의 정규화**로 생긴다 — 모니터가 「알 수 없음」을 고른 것이 아니다.
 - **검증 AC**: AC10
-- **구현 상태**: 구현됨 — `normaliseStatus` 가 소문자·트림 후 기록의 `blocked` 를 `review` 로 접고 정식 여섯 값과
+- **구현 상태**: 구현됨 — `normaliseStatus` 가 소문자·트림 후 정식 여섯 값과
   맞춰 보고 어느 것도 아니면 `unknown` 을 돌려주며(`backend/internal/chat/tasks.go`), 앱의
   `ChatTaskStatus.label` 은 그 여섯 값만 번역하고 나머지를 「알 수 없음」으로 적는다. `unknown` 은
-  `needsAttention` 이 아니고 숨김 대상도 아니다 — 끝난 둘(`completed`·`cancelled`)만 숨김이 덜어낸다. 접는 값은 `blocked` 하나여서 `planned`·`running` 은 그대로 지난다.
+  `needsAttention` 이 아니고 숨김 대상도 아니다 — 끝난 둘(`completed`·`cancelled`)만 숨김이 덜어낸다. 아무 값도 접지 않으므로 퇴역한 `blocked` 도 `unknown` 이고, `planned`·`running` 은 그대로 지난다.
 - **관련 코드 테스트**: `backend/internal/chat/tasks_test.go` — `TestTasks_UnknownStatusIsNotGuessed`·
-  `TestTasks_OnlyBlockedFolds`·`TestTasks_BlockedAndReviewAreOneJudgmentStatus`,
+  `TestTasks_TheRetiredBlockedIsUnknown`,
   `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTasksTest.kt` — `anUnknownStatusIsLabelledNotGuessed`·
-  `onlyTheLedgersOtherNameForAJudgmentFolds`·`waitingWorkIsNotDrawnAsSomethingToDecide`
+  `nothingFoldsIntoAJudgment`·`aRetiredBlockedIsUnknown`·`waitingWorkIsNotDrawnAsSomethingToDecide`
 
 
 ### 시나리오 3: 사용자가 칩과 끝난 작업 숨김을 함께 걸어도 기록은 바뀌지 않는다
@@ -443,7 +455,7 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
 - **구현 상태**: 구현됨 — `ChatTaskFilter` 는 그릴 줄만 고르는 값이고 서버를 부르지 않는다. 사용자가 고른 칩을
   다시 누르면 `전체` 로 풀리며(`toggled`) 숨김은 따로 남는다. 「끝난 작업 숨기기」 토글은 완료가 1건 이상이거나
   숨김이 켜져 있을 때 보인다(보이지 않는 선택은 되돌릴 수 없으므로).
-- **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskRequestTest.kt`(칩 + 숨김 교집합),
+- **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskReviewAnswerTest.kt`(칩 + 숨김 교집합),
   `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskPanelInteractionTest.kt`
 
 
@@ -466,7 +478,7 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
 - **구현 상태**: 구현됨 — `ChatTaskFilter.emptiness` 가 「기록이 비었다」 → 「고른 상태가 없다」 →
   「숨김이 덜어냈다」 순으로 판정하고, 뒤 둘은 한 번에 되돌릴 칩을 함께 둔다.
 - **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTasksTest.kt` —
-  `anEmptyLedgerIsTheEmptyState`, `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskRequestTest.kt`,
+  `anEmptyLedgerIsTheEmptyState`, `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskReviewAnswerTest.kt`,
   `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskPanelInteractionTest.kt`,
   `backend/internal/chat/tasks_test.go` — `TestTasks_NoSessionYetIsAnEmptyList`
 
@@ -481,7 +493,7 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
      사용자가 패널을 연다.
   2. `예시-권한` 상세로 들어가 「묻는 것」과 선택지, 그 선택지를 올린 턴의 말을 본다.
   3. 선택지 하나를 누른다.
-  4. 「요청 등록」으로 제출하고, 직후의 배지·칩을 본다.
+  4. 「답변 보내기」로 제출하고, 직후의 배지·칩을 본다.
   5. 권한이 **아직 실제로 승인·적용되지 않은** 상태로 다음 조회를 본다. 사용자가 결정을 보류한 경우도 본다.
   6. 그 저장소의 읽기 권한이 **실제로 적용된** 뒤 다음 조회를 본다.
   7. 사용자가 최종 결과를 수락한 뒤 다음 조회를 본다.
@@ -514,7 +526,7 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
 - **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTasksTest.kt` —
   `loadShowsTheLedgerWithStatusStageAndNote`, `backend/internal/chat/tasks_test.go` —
   `TestTasks_WaitingComesFromTheLatestTurn`·`TestTasks_OfferedChoicesCarryTheirTurn`,
-  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskRequestTest.kt`
+  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskReviewAnswerTest.kt`
 
 
 ### 시나리오 6: 읽을 수 없는 기록은 「작업이 없다」가 아니다
@@ -551,7 +563,7 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
 - **사전 조건**: 기록에 `예시-검토`(`review`)가 있고 칩은 「검토 1」이다. 두 레인이 도는 매니저 구성이고
   부모 채팅 세션은 깨어 있다.
 - **실행 단계**:
-  1. 사용자가 `예시-검토` 로 들어가 요청을 쓰고 「요청 등록」을 누른다.
+  1. 사용자가 `예시-검토` 로 들어가 요청을 쓰고 「답변 보내기」를 누른다.
   2. 저장 직후 상세의 상태 배지와, 목록으로 돌아가 칩 개수를 본다.
   3. 대화 쪽을 본다.
   4. 모니터가 기록에서 그 **열린 턴**을 발견해 접수하고, 내용과 원래 권한을 대조해 기록에 `running` 으로 적을
@@ -574,17 +586,17 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
 - **검증 AC**: AC10
 - **구현 상태**: 부분 구현 — 요청 저장과 「요청 저장됨 · 부모 확인 대기」 문구, 상세가 상태 배지를 그리는 것
   (`ChatTaskDetail.kt`, 목록과 같은 `StatusBadge`), 상태를 읽기만 하는 패널, 그리고 **저장 성공 뒤의 재조회**는
-  구현됐다(`POST /api/chat/tasks/{작업}/requests`·`backend/internal/chat/task_requests.go`·`ChatViewModel`
+  구현됐다(`POST /api/chat/tasks/{작업}/review-answers`·`backend/internal/chat/task_review_answers.go`·`ChatViewModel`
   `runTaskRequest`). 6단계는 시나리오 12가 다룬다. `review` → `planned` 접수와 7단계의 불변은 **플랫폼의 저장 트랜잭션**이 적는 것이어서 이
   레포에서 만들 수 없고(상위 계약 AC-N7 6번), 이 레포가 보장하는 것은 **서버가 답한 값을 그대로 보이고 앱이
   상태를 스스로 옮기지 않는 것**이다. 4단계의 상태 변화도 **모니터 레인의 기록**이라 관측은 다음 조회가 가져오는
   값으로만 한다. 부모 채팅 레인이 기록을 쓰지 못한다는 것은 플랫폼이 강제하며(AC-N11 3) 상위 레포의 테스트가
   소유한다.
-- **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskRequestTest.kt` —
+- **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskReviewAnswerTest.kt` —
   `aRequestSentFromReviewShowsThePlannedStatusTheServerAnswers`·`theAppDoesNotMoveTheStatusItself`·
   `aStoreDoesNotPullAnAlreadyTakenTaskBackToPlanned`·`aFailedReReadDoesNotInventAStatusNorUnsayTheStore`·
   `aStoredRequestRunsOnlyTheStoredCallback`, `backend/internal/handlers/chat_tasks_test.go`,
-  `backend/internal/chat/task_requests_test.go`. 접수 전이 자체는 상위 레포
+  `backend/internal/chat/task_review_answers_test.go`. 접수 전이 자체는 상위 레포
   (`dlddu/session-platform` `data-plane/cmd/agent/session_work_request_receipt_test.go`)가 소유한다
 
 
@@ -668,6 +680,11 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   - 9단계: 초안과 두 목록의 읽던 자리가 **그대로다**.
   - 모든 단계에서 한 줄과 패널은 모니터의 **대화를 한 번도 읽지 않고**, 모니터에 프롬프트를 **0건** 맡긴다.
     회차 기록만 그 경로를 쓰고 **폴링되지 않는다**.
+- **📌 보완 (2026-12-13) — 맡긴 요청 목록이 없다**(PRD AC11 보완): 사전 조건의 요청 넷(⑴~⑷)과 3단계의 요청 줄, 4단계의 「⑵ 에 그 버튼이 없다」,
+  6단계의 「담당 작업 보기」, 7단계의 요청 줄 판정은 더 이상 해당하지 않는다. 1단계의 한 줄은 「**모니터 실행 중**」이고 건수를 싣지 않는다.
+  4단계는 최근 활동의 9번째 회차 줄을 눌러 기록을 연다. 나머지 단계(2·5·7·8·9)의 기대는 그대로다. 관련 테스트:
+  `ChatMonitorTest`(`the summary says whether the monitor is busy and nothing more`), `ChatMonitorPanelRenderTest`
+  (`thePanelHasNoRequestListAndATurnOpensItsLog`), `backend/internal/chat/monitor_test.go`(`TestMonitor_ThePairedAnswerCarriesTheLaneAndNoQueue`).
 - **검증 AC**: AC11
 - **구현 상태**: **구현됨 (앱·백엔드)** — 플랫폼 읽기는 세션 플랫폼 AC-N16 이고, 그 PR 이 머지·배포된 뒤에
   실세션에서 관측된다. 그 전까지 백엔드는 501 로 답하므로 화면은 「분리된 모니터를 두지 않아요」 경로를 보인다 —
@@ -685,7 +702,9 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   1. 채팅 탭 헤더의 **「진행 중인 요청 그만두기」**를 누른다. 아직 아무 요청도 고르지 않은 채로 화면을 본다.
   2. ⑴ 의 줄을 눌러 본다. 이어서 ⑵ 의 줄을 누른다.
   3. ⑵ 에 「이건 그만해 주세요」를 적어 전한다.
-  4. 피커를 닫고 다시 연다. **⑴ 을 지목해** 같은 말을 전한다.
+  4. **⑵ 를 고른 채 전할 말을 적고 보내지 않은 상태로**, 그 요청이 끝나기를 기다린다. 끝난 뒤에 **보낸다**
+     (이미 끝난 ⑴ 을 새로 고르는 것으로 대신하지 않는다 — 끝난 행은 `stoppable=false` 로 애초에 고를 수
+     없으므로 그 단계는 실행 자체가 불가능하고, 이 기능이 고치는 경합은 **고른 뒤 보내기 전에 끝나는** 쪽이다).
   5. ⑶ 을 지목해 본다.
   6. 세션 실행이 다시 시작된 뒤(또는 그 요청의 번호가 지금 실행에 없는 상태에서) ⑴~⑶ 의 줄을 본다.
   7. 3단계와 **같은 키·같은 말**로 한 번 더 전한다. 이어서 **같은 키·다른 말**로 전해 본다.
@@ -701,7 +720,7 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   - 2단계: ⑴ 은 **눌러 고를 수 없다**. ⑵ 를 고르면 그때 전할 말 자리와 보내기가 생긴다.
   - 3단계: 「**전했어요 — 실제로 멈추는지는 그 요청이 정해요**」이고 **「멈췄어요」로 읽히는 문구가 없다**. 그 말은
     **보낸 말풍선으로 이력에 남는다**(그 턴의 일부가 됐으므로). 플랫폼이 받은 것은 **⑵ 의 접수 번호** 하나다.
-  - 4단계: 거절이다 — 「**전하지 못했어요: 끝났어요**」와 플랫폼의 사유, 그리고 「**이 말은 다른 요청으로 넘어가지
+  - 4단계: 고른 시점에는 전할 말 자리가 열려 있었고, 보낸 시점에는 그 요청이 끝나 있다 — 거절이다 — 「**전하지 못했어요: 끝났어요**」와 플랫폼의 사유, 그리고 「**이 말은 다른 요청으로 넘어가지
     않아요**」. **⑵ 의 턴에는 한 글자도 가지 않았고**, 그 말은 **이력에도 큐에도 남지 않는다**. 「대기 중」 메시지는
     **그대로 있다**.
   - 5단계: 「**이 요청은 접수 번호가 없어 지목할 수 없어요. 요청 자체는 그대로예요**」이고 **「끝났어요」가 아니다**.
@@ -721,7 +740,11 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   - 13단계: 보내기·대기·취소가 **전과 같이** 동작한다 — 접수 번호를 싣지 않은 중간 전달 본문이 바이트 단위로
     같으므로, AC1 의 세 갈래가 그대로다.
 - **검증 AC**: AC12
-- **구현 상태**: **구현됨 (앱·백엔드)** — 지목된 중간 전달은 세션 플랫폼 AC-J9(dlddu/session-platform#301)이고,
+- **구현 상태**: **구현됨 (앱·백엔드) — 두 레인을 합친 피커.** 부모 레인은 한 번에 한 턴만 돌리지만(`Engine.claim`)
+  **인계된 요청은 모니터 레인에서 같은 시각에 함께 돌고 있고**, 플랫폼 `steer` 에 `lane` 이 생겨 둘 중 어느 쪽도
+  지목할 수 있다(PRD 「인계된 요청까지 지목한다」). A=내 요청·B=인계된 요청이 **둘 다 running** 인 상태와 양방향
+  선택은 `TestBothLanesRunAtOnceAndOnlyTheNamedOneIsTold` 가 구동한다.
+  지목된 중간 전달은 세션 플랫폼 AC-J9(dlddu/session-platform#301)이고,
   그 PR 이 배포된 뒤에 실세션에서 관측된다. 그 전까지 플랫폼은 접수 번호를 돌려주지 않거나 지목을 받지 않으므로
   화면은 「접수 번호가 없어 지목할 수 없어요」 또는 「이 대화의 세션은 그 길이 없어요」 경로를 보이고, **일반
   보내기는 전과 같이 동작한다**. 1~13단계는 그 배포 뒤 관측 대상이다. 실 모델 왕복은 실 ChatGPT 로그인이 필요해
@@ -733,42 +756,99 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatStopContractTest.kt`(그 기록을 앱 직렬화기로 읽는다),
   `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatStopSheetRenderTest.kt`
 
-### 시나리오 12: 끝난 작업은 요청을 받지 않고, 다음 걸음이 채팅의 새 작업이라고 말한다
-- **사전 조건**: 기록에 `예시-완료`(`completed`)와 `예시-취소`(`cancelled`), `예시-검토`(`review`)가 있다.
+### 시나리오 12: 끝난 작업과 검토 중이 아닌 작업은 답변을 받지 않고, 다음 걸음이 채팅이라고 말한다
+- **사전 조건**: 기록에 `예시-완료`(`completed`)와 `예시-취소`(`cancelled`), `예시-검토`(`review`), `예시-진행`(`running`)이 있다.
 - **실행 단계**:
   1. 사용자가 `예시-완료` 로 들어간다. 뒤로 나와 `예시-취소` 로 들어간다.
   2. `예시-검토` 의 상세를 열어 둔 채, 그 작업이 다른 경로로 끝나 `completed` 로 적힌다. 사용자는 화면을 다시 읽기
-     전에 요청을 써서 「요청 등록」을 누른다.
+     전에 답변을 써서 「답변 보내기」를 누른다.
+  3. `예시-진행` 으로 들어간다.
 - **기대 결과**:
-  - 1단계: 두 작업 모두 선택지·입력 칸·「요청 등록」이 **없고**, 그 자리에 「끝난 작업이라 요청을 받지 않아요.
+  - 1단계: 두 작업 모두 선택지·입력 칸·「답변 보내기」가 **없고**, 그 자리에 「끝난 작업이라 답변을 받지 않아요.
     고치거나 더 할 일이 있으면 채팅에서 새 작업으로 맡겨요.」 한 줄이 있다. 「세션이 올려 둔 선택지가 없어요」도
     보이지 않는다 — 쓸 수 없는 칸을 두고 없다고 말하지 않는다.
-  - 2단계: 플랫폼이 409 `task_closed` 로 거절하고, 화면은 요청 번호 충돌(「같은 요청 번호로 다른 내용이…」)이
-    아니라 1단계의 같은 문장으로 말한다. 저장되지 않았으므로 「요청 저장됨」은 보이지 않는다. 앱은 작업을 **다시
+  - 2단계: 플랫폼이 409 `task_closed` 로 거절하고, 화면은 답변 번호 충돌(「같은 답변 번호로 다른 내용이…」)이
+    아니라 1단계의 같은 문장으로 말한다. 저장되지 않았으므로 「답변 보냄」은 보이지 않는다. 앱은 작업을 **다시
     읽어** 배지를 「완료」로 바꾸고, 그 뒤 상세는 1단계와 같다.
+  - 3단계: 선택지·입력 칸·「답변 보내기」가 **없고**, 그 자리에 「검토 중인 작업에만 답변할 수 있어요. 이 작업에 더할
+    말은 채팅에서 매니저에게 해요.」 한 줄이 있다(2026-12-12). 화면을 열어 둔 사이 검토를 벗어난 작업에 보내면 플랫폼이
+    409 `not_in_review` 로 거절하고 앱은 이 문장으로 말한다.
 - **검증 AC**: AC10
 - **구현 상태**: 구현됨 (앱·백엔드) — 거절 자체는 상위 계약 AC-N7·N13 보완(dlddu/session-platform#343)이 소유한다.
-- **관련 코드 테스트**: `backend/internal/chat/task_requests_test.go`
-  (`TestCreateTaskRequest_DistinguishesRefusals`의 끝난 작업 두 줄),
-  `backend/internal/handlers/chat_tasks_test.go`(`TestPostChatTaskRequest_AFinishedTaskIsItsOwnRefusal`),
-  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskRequestTest.kt`
+- **관련 코드 테스트**: `backend/internal/chat/task_review_answers_test.go`
+  (`TestCreateTaskReviewAnswer_DistinguishesRefusals`의 끝난 작업 두 줄),
+  `backend/internal/handlers/chat_tasks_test.go`(`TestPostChatTaskReviewAnswer_AFinishedTaskIsItsOwnRefusal`,
+  `TestPostChatTaskReviewAnswer_RefusalCodes`, `TestPostChatTaskReviewAnswer_TheOldRouteIsGone`),
+  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskReviewAnswerTest.kt`
   (`aFinishedTaskIsItsOwnRefusalAndReReadsTheTask`),
+  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskReviewAnswerNoticeTest.kt`
+  (`onlyATaskInReviewTakesAReviewAnswer`),
   `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskPanelInteractionTest.kt`
-  (`aFinishedTaskOffersNoRequestBox`)
+  (`aFinishedTaskOffersNoRequestBox`, `aTaskNotInReviewOffersNoAnswerBox`)
 
 
-### 시나리오 13: 답이 끊기면 그 사실이 답에 남고, 끝난 빈 답과 다르다
-- **사전 조건**: 플랫폼이 한 턴을 `status=ok` 가 아닌 값(`timeout`·`canceled`·`error`)으로 끝내거나, 서버가 끝 표식을 받기 전에 따라가기를 포기한 턴이 하나 있다. 그 못에는 말을 한 글자도 못 주고 끝난 턴 하나와, 끝났지만 말이 없는 턴 하나가 더 있다. 첫 턴이 받은 말 자체가 「중단됨」으로 끝나도록 적힌 경우도 하나 있다.
+### 시나리오 13: 검토 작업의 PR 이 사람 승인에서 멈춰 있으면 그 커밋에 대한 승인을 **요청만** 한다
+- **사전 조건**: 기록에 `예시-검토`(`review`)가 있고, 그 작업의 예전 턴이 `dlddu/pocket-aide#411`·`#412` 를 올렸다.
+  두 PR 모두 열려 있고 기준 브랜치 `main` 의 ruleset 이 `review/manual-approval` 을 required 로 요구한다
+  (`docs/review-policy.md`). `#411` 의 head 는 `H1`, `#412` 의 head 는 `H2` 이고 둘 다 그 context 의 status 가 없다.
+  기록에 `예시-진행`(`running`)도 있고 그 작업 역시 PR 하나를 올렸다. 같은 기록에 `예시-자동`(`review`)이 있고 그
+  PR 의 기준 브랜치는 사람 승인을 요구하지 않는다.
 - **실행 단계**:
-  1. 사용자가 그 세션의 이력을 연다(첫 읽기).
-  2. 같은 이력을 다시 읽는다(자동 다시 읽기 또는 헤더의 동기화 버튼).
+  1. 사용자가 `예시-검토` 로 들어가 상세 첫 화면을 읽는다(「주고받은 내용」은 펼치지 않는다).
+  2. `#411` 칸의 「수동 승인 요청」을 누른다. 답이 보이기 전에 **한 번 더** 누른다.
+  3. 화면을 나갔다가 같은 작업으로 다시 들어온다.
+  4. `#412` 칸의 「수동 승인 요청」을 누른다. 이때 서버의 GitHub 읽기가 한 번 실패하고, 사용자가 「다시 요청」을 누른다.
+  5. `#412` 에 새 커밋이 푸시돼 head 가 `H2` 에서 `H3` 로 바뀐 뒤, 사용자가 3단계에서 열어 둔 화면의 `#412` 버튼을 누른다.
+  6. 승인함 소유자가 2단계의 요청을 승인한다. 다른 사용자가 같은 요청을 승인함에서 찾아 승인해 본다.
+  7. `예시-자동` 과 `예시-진행` 의 상세를 차례로 연다.
 - **기대 결과**:
-  - 1단계: `status=ok` 가 아닌 턴의 답은 받은 부분 뒤에 **자기 단락 하나**의 「중단됨」 이 붙어 이력에 남고, 그 메시지의 `interrupted` 는 **참**이다. 말을 한 글자도 못 받은 턴의 답은 「응답을 끝까지 받지 못했습니다. 잠시 뒤 다시 시도해 주세요.」 이고 `interrupted` 는 **참**이다. 끝났지만 말이 없는 턴의 답은 「(응답이 비어 있습니다)」 이고 `interrupted` 는 **거짓**이다. 받은 말 자체가 「중단됨」으로 끝난 답에도 「중단됨」 단락은 하나뿐이다 — 두 개 붙지 않는다.
-  - 2단계: 같은 답이 같은 모습으로 다시 온다 — 「중단됨」 단락이 두 개로 늘지 않고, 대체 문구도 바뀌지 않는다. `interrupted` 도 그대로다.
-- **검증 AC**: AC14
-- **구현 상태**: 구현됨 (백엔드) — `backend/internal/chat/codex.go` `turnReply`·`noteInterrupted` · `backend/internal/chat/store.go` `Message.Interrupted`(JSON `interrupted`) · `chat_messages.interrupted` 컬럼(마이그레이션 0025).
-- **관련 코드 테스트**: `backend/internal/chat/codex_test.go`
-  (`TestEngine_InterruptedTurnKeepsItsPartialAnswerAndSaysSo`,
-  `TestEngine_InterruptedNoteIsItsOwnLastParagraph`,
-  `TestEngine_EmptyFailedTurnIsNotPresentedAsAnAnswer`,
-  `TestEngine_EmptyFinishedTurnStaysAnEmptyAnswer`)
+  - 1단계: 「수동 승인」 칸이 **PR 마다 하나씩 둘** 있고, 각각 `dlddu/pocket-aide#411`·`#412`, 현재 head 의 **40자 전체
+    SHA**(`H1`·`H2`), 기준 브랜치 `main`, context `review/manual-approval` 을 적는다. 버튼 아래에 「승인함에 요청만
+    올려요. 승인·머지는 하지 않고, 승인하는 사람이 결정해요.」가 있다. 이력은 여전히 접혀 있다.
+  - 2단계: 첫 누름이 `H1` 에 대한 **대기 중** 요청 한 건을 접수하고 「승인 요청을 올렸어요 · 승인함에서 승인해야 이
+    커밋에 status 가 붙어요」로 말한다. **GitHub 에는 아무것도 쓰이지 않는다**(`H1` 의 statuses 는 그대로다). 두 번째
+    누름은 **아무것도 보내지 않는다** — 앞선 요청이 나가 있는 동안 버튼이 막힌다. 접수된 요청은 끝내 **한 건**이다.
+  - 3단계: `#411` 칸에 버튼 대신 「이미 요청해 두었어요. 승인함에서 결정하면 반영돼요.」와 「대기 중인 요청 · `H1`
+    커밋」이 보인다. 다시 들어온 것만으로 **요청이 늘지 않는다**.
+  - 4단계: 첫 누름은 「PR 의 현재 head 를 읽지 못했어요. 다시 시도해요.」로 거절되고 **대기 요청을 남기지 않으며**,
+    버튼은 「다시 요청」이 된다. 「다시 요청」이 `H2` 에 대한 요청 한 건을 접수한다. 이미 승인된 커밋의 거절과 달리
+    이 거절은 **재시도할 수 있다고 구분해** 말한다.
+  - 5단계: 서버가 요청 직전 head 를 다시 읽어 `H2 ≠ H3` 를 보고 **거절하며 새 head 를 알린다**. 화면은 「이 PR 의 head 가
+    바뀌었어요. 새 커밋을 확인한 뒤 다시 요청해요.」로 말하고 다시 읽어 head 를 `H3` 로 바꾼다. `H3` 에는 **대기 중인
+    요청이 없고**(4단계의 요청이 승계되지 않는다) 자기 버튼이 있으며, 4단계의 요청은 「이전 커밋 `H2` 의 대기 중인
+    요청 · 이 head 에는 적용되지 않아요」로 그 커밋의 것으로 적힌다. 그 상태로 `H3` 에 요청하면 **커밋마다 한 건**이 된다.
+  - 6단계: 소유자의 승인에서야 PocketAide GitHub App 이 **그 요청이 적은 커밋 `H1` 과 그 context** 에 `success` 를 쓴다
+    (설명은 「수동 승인 — PocketAide 앱 승인함」, target_url 은 PR 주소). 다른 사용자의 승인함에는 그 요청이 **보이지
+    않고** 승인도 404 로 거절된다. 버튼은 어느 단계에서도 머지하지 않고 ruleset 을 우회하지 않는다.
+  - 7단계: `예시-자동` 의 칸에는 버튼이 없고 「이 PR 은 사람 승인을 요구하지 않아요」가 있다. `예시-진행` 의 칸에는
+    「검토 중인 작업에서만 요청할 수 있어요」가 있고, 열어 둔 화면에서 눌려도 서버가 409 `manual_approval_not_in_review`
+    로 거절한다. 두 경우 모두 **대기 요청이 생기지 않는다**.
+- **검증 AC**: AC10
+- **구현 상태**: 구현됨 (앱·백엔드) — 요청의 접수·승인·기록은 PRD-12 AC18~AC21 이 소유하고 이 시나리오는 그것을
+  재사용하는 쪽만 고정한다. 사람의 실제 승인(6단계 앞부분)은 승인함 쪽 시나리오가 다룬다.
+- **관련 코드 테스트**: `backend/internal/handlers/chat_manual_approval_test.go`
+  (`TestManualApprovalNamesEachPullRequestsHeadAndRequiredContext`,
+  `TestManualApprovalFilesOnePendingRequestForTheCurrentHead`,
+  `TestManualApprovalDoesNotFileASecondRequestForTheSameCommit`,
+  `TestManualApprovalDoesNotFileTwiceUnderConcurrentTaps`,
+  `TestManualApprovalRefusesAStaleHeadAndDoesNotInheritTheEarlierRequest`,
+  `TestManualApprovalRefusesACommitThatIsAlreadyApproved`,
+  `TestManualApprovalOffersNothingWhenTheRulesRequireNoHumanApproval`,
+  `TestManualApprovalIsRefusedOutsideReview`,
+  `TestManualApprovalRefusesAPullRequestTheTaskNeverProduced`,
+  `TestManualApprovalCanBeRetriedAfterAFailedRead`,
+  `TestManualApprovalRereadsTheHeadWhenTheRequestIsFiled`,
+  `TestManualApprovalRequestIsDecidedInTheExistingInbox`,
+  `TestManualApprovalCanBeAskedAgainAfterARejection`,
+  `TestManualApprovalIsRefusedOnAClosedPullRequest`,
+  `TestManualApprovalIsRefusedWhenTheRulePinsTheContextToAnotherApp`,
+  `TestManualApprovalSaysItCannotTellWithoutAppCredentials`),
+  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskManualApprovalTest.kt`
+  (`eachLinkedPullRequestCarriesItsOwnHeadAndRequiredContext`,
+  `onePressFilesOneRequestForThatCommitAndTheScreenIsReadAgain`,
+  `aSecondTapWhileTheFirstIsInFlightSendsNothing`,
+  `aSecondPressReportsTheWaitingRequestRatherThanFailing`,
+  `aMovedHeadIsRefusedAndTheEarlierCommitsRequestStaysWithThatCommit`,
+  `aFailedPressCanBeRetriedAndTheRetryFilesTheRequest`,
+  `nothingIsSentForATaskThatIsNotInReview`,
+  `reopeningTheSameTaskReadsNothingAndAsksForNothing`)

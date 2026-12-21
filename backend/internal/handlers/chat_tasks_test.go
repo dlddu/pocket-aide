@@ -82,8 +82,8 @@ func TestGetChatTasks_NoSessionIsAnEmptyList(t *testing.T) {
 	if body.Counts["review"] != 0 || len(body.Counts) == 0 {
 		t.Fatalf("counts = %v", body.Counts)
 	}
-	// Work that is the person's to decide has one name on the wire. A second
-	// key for the same judgment would give the panel a chip it cannot filter to.
+	// The records' retired name for a judgment is no key: a panel that read one
+	// would draw a chip it cannot filter to.
 	if _, ok := body.Counts["blocked"]; ok {
 		t.Fatalf("counts = %v, want no blocked key", body.Counts)
 	}
@@ -98,7 +98,7 @@ func TestGetChatTasks_ServesTheWorkPage(t *testing.T) {
 	openSession(t, router, 1)
 	platform.mu.Lock()
 	platform.work = `{"tasks":[
-      {"task":{"id":"t1","title":"작업","status":"blocked",
+      {"task":{"id":"t1","title":"작업","status":"review",
         "description":"무엇을 why","completion_criteria":"머지되면 끝"},
        "turns_total":2,"migrated":true,
        "latest_turn":{"id":7,"request":"이거 해 줘","question":"어디까지 할까요?",
@@ -116,8 +116,6 @@ func TestGetChatTasks_ServesTheWorkPage(t *testing.T) {
 		t.Fatalf("tasks = %+v", body.Tasks)
 	}
 	got := body.Tasks[0]
-	// The platform page is written with the records' older name for the same
-	// judgment; the route answers the one status the panel draws a chip for.
 	if got.Status != "review" || got.Description != "무엇을 why" || got.CompletionCriteria != "머지되면 끝" {
 		t.Fatalf("the agreed task fields did not reach the panel: %+v", got)
 	}
@@ -234,7 +232,7 @@ func TestGetChatTaskTurns_ReadsTheNewestPageAndPagesBack(t *testing.T) {
 	router, platform, _ := newChatRouter(t)
 	openSession(t, router, 1)
 	platform.mu.Lock()
-	platform.work = `{"task_id":"t1","task_version":3,"task":{"id":"t1","title":"t","status":"blocked"},
+	platform.work = `{"task_id":"t1","task_version":3,"task":{"id":"t1","title":"t","status":"review"},
       "turns":[{"id":9},{"id":7}],"next_cursor":7,"order":"desc"}`
 	platform.workQueries = nil
 	platform.mu.Unlock()
@@ -293,7 +291,7 @@ func TestGetChatTaskTurns_APageFromTheWrongEndIsItsOwnAnswer(t *testing.T) {
 	router, platform, _ := newChatRouter(t)
 	openSession(t, router, 1)
 	platform.mu.Lock()
-	platform.work = `{"task_id":"t1","task_version":3,"task":{"id":"t1","title":"t","status":"blocked"},
+	platform.work = `{"task_id":"t1","task_version":3,"task":{"id":"t1","title":"t","status":"review"},
       "turns":[{"id":1},{"id":2}],"next_cursor":2}`
 	platform.mu.Unlock()
 
@@ -314,7 +312,7 @@ func TestGetChatTaskTurns_APageFromTheWrongEndIsItsOwnAnswer(t *testing.T) {
 // A finished task takes no request (session platform AC-N7 보완). The refusal
 // has its own code: the app's answer is a new task in the chat, not "store the
 // same words again", which is what a used-id conflict would have said.
-func TestPostChatTaskRequest_AFinishedTaskIsItsOwnRefusal(t *testing.T) {
+func TestPostChatTaskReviewAnswer_AFinishedTaskIsItsOwnRefusal(t *testing.T) {
 	router, platform, _ := newChatRouter(t)
 	openSession(t, router, 1)
 	platform.mu.Lock()
@@ -322,13 +320,55 @@ func TestPostChatTaskRequest_AFinishedTaskIsItsOwnRefusal(t *testing.T) {
 	platform.workError = `{"error":"session state changed concurrently: this task is completed and takes no more requests — a correction or a follow-up is new work; ask the manager in chat to start it"}`
 	platform.mu.Unlock()
 
-	rec := chatDo(t, router, http.MethodPost, "/api/chat/tasks/t1/requests",
+	rec := chatDo(t, router, http.MethodPost, "/api/chat/tasks/t1/review-answers",
 		map[string]string{"id": "req-1", "text": "결과를 고쳐 줘"}, 1)
 	var body struct {
 		Code string `json:"code"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &body)
-	if rec.Code != http.StatusConflict || body.Code != "task_request_closed" {
+	if rec.Code != http.StatusConflict || body.Code != "review_answer_closed" {
 		t.Fatalf("finished task = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// The review answer route answers with its own codes, and a task that is not in
+// review is a refusal of its own there.
+func TestPostChatTaskReviewAnswer_RefusalCodes(t *testing.T) {
+	for _, tc := range []struct {
+		name, platformError, route, wantCode string
+	}{
+		{"finished, new route", `{"error":"conflict: this task is completed and takes no more review answers"}`, "review-answers", "review_answer_closed"},
+		{"not in review, new route", `{"error":"conflict: this task is running and is not waiting on a review answer — to add to it, tell the manager in chat"}`, "review-answers", "review_answer_not_in_review"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router, platform, _ := newChatRouter(t)
+			openSession(t, router, 1)
+			platform.mu.Lock()
+			platform.workStatus = http.StatusConflict
+			platform.workError = tc.platformError
+			platform.mu.Unlock()
+
+			rec := chatDo(t, router, http.MethodPost, "/api/chat/tasks/t1/"+tc.route,
+				map[string]string{"id": "ans-1", "text": "이대로 진행해 줘"}, 1)
+			var body struct {
+				Code string `json:"code"`
+			}
+			_ = json.Unmarshal(rec.Body.Bytes(), &body)
+			if rec.Code != http.StatusConflict || body.Code != tc.wantCode {
+				t.Fatalf("%s = %d %s, want 409 %s", tc.route, rec.Code, rec.Body, tc.wantCode)
+			}
+		})
+	}
+}
+
+// The route's name from before the rename (2026-12-12) is gone: an app build
+// that still calls it gets no handler.
+func TestPostChatTaskReviewAnswer_TheOldRouteIsGone(t *testing.T) {
+	router, _, _ := newChatRouter(t)
+	openSession(t, router, 1)
+	rec := chatDo(t, router, http.MethodPost, "/api/chat/tasks/t1/requests",
+		map[string]string{"id": "old-1", "text": "이대로 진행해 줘"}, 1)
+	if rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("old route = %d %s, want 404 or 405", rec.Code, rec.Body)
 	}
 }

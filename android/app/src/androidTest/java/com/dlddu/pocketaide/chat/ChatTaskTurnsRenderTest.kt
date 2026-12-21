@@ -58,9 +58,7 @@ class ChatTaskTurnsRenderTest {
     private val task = ChatTask(
         id = "t1",
         title = "옮겨 온 작업",
-        // 옮겨 온 기록은 원장의 옛 이름으로 적혀 있고, 화면에는 사람이 판단할
-        // 상태 하나(검토)로 선다.
-        status = ChatTaskStatus.normalise("blocked"),
+        status = ChatTaskStatus.REVIEW,
     )
 
     @Test
@@ -99,7 +97,7 @@ class ChatTaskTurnsRenderTest {
         question = "어디까지 반영할까요?",
         choices = listOf(ChatTaskTurnChoice("전부", "코멘트 전부 반영해 줘")),
         requestedAt = "2026-11-19T01:00:00Z",
-        origin = ChatTaskTurn.ORIGIN_APP,
+        origin = ChatTaskTurn.ORIGIN_REVIEW_ANSWER,
     )
 
     /**
@@ -130,7 +128,7 @@ class ChatTaskTurnsRenderTest {
                         picked = it
                         draft = it.requestText
                     },
-                    request = ChatTaskRequestUiState(),
+                    request = ChatTaskReviewAnswerUiState(),
                     onStore = {},
                     turns = turns,
                     turnsOpen = turnsOpen,
@@ -139,11 +137,20 @@ class ChatTaskTurnsRenderTest {
                     onRetryTurns = { turnRetries++ },
                     onLoadMoreTurns = { turnMores++ },
                     // 이 테스트가 고정하는 것은 턴 렌더링이다. 검토 자료는
-                    // 읽은 빈 상태로 둬서 그 영역의 빈 표시가 함께 그려진다.
-                    materials = ChatTaskMaterialsUiState(hasLoaded = true),
+                    // **이 작업의** 읽은 빈 상태로 둬서 그 영역의 빈 표시가 함께
+                    // 그려진다 — 상세는 자기 작업의 답이 왔을 때만 본문을 세우므로
+                    // (한 로딩 상태) 그 답이 어느 작업의 것인지 적어야 한다.
+                    materials = ChatTaskMaterialsUiState(taskId = task.id, hasLoaded = true),
                     onLoadMaterials = {},
                     onRetryMaterials = {},
                     onOpenArtifact = {},
+                    // 이 테스트가 고정하는 것은 수동 승인이 아니지만, 상세의 한
+                    // 로딩 상태에는 이것도 든다(사용자 결정 2026-12-21) — **열린
+                    // 작업의** 읽은 빈 상태로 둬야 본문이 선다.
+                    manualApproval = ChatTaskManualApprovalUiState(taskId = task.id, hasLoaded = true),
+                    onLoadManualApproval = {},
+                    onRetryManualApproval = {},
+                    onRequestManualApproval = { _, _ -> },
                     onBack = {},
                 )
             }
@@ -168,7 +175,7 @@ class ChatTaskTurnsRenderTest {
                     draft = draft,
                     onDraftChange = { draft = it },
                     onChoicePicked = {},
-                    request = ChatTaskRequestUiState(),
+                    request = ChatTaskReviewAnswerUiState(),
                     onStore = {},
                     turns = turns,
                     turnsOpen = turnsOpen,
@@ -177,11 +184,20 @@ class ChatTaskTurnsRenderTest {
                     onRetryTurns = { turnRetries++ },
                     onLoadMoreTurns = { turnMores++ },
                     // 이 테스트가 고정하는 것은 턴 렌더링이다. 검토 자료는
-                    // 읽은 빈 상태로 둬서 그 영역의 빈 표시가 함께 그려진다.
-                    materials = ChatTaskMaterialsUiState(hasLoaded = true),
+                    // **이 작업의** 읽은 빈 상태로 둬서 그 영역의 빈 표시가 함께
+                    // 그려진다 — 상세는 자기 작업의 답이 왔을 때만 본문을 세우므로
+                    // (한 로딩 상태) 그 답이 어느 작업의 것인지 적어야 한다.
+                    materials = ChatTaskMaterialsUiState(taskId = task.id, hasLoaded = true),
                     onLoadMaterials = {},
                     onRetryMaterials = {},
                     onOpenArtifact = {},
+                    // 이 테스트가 고정하는 것은 수동 승인이 아니지만, 상세의 한
+                    // 로딩 상태에는 이것도 든다(사용자 결정 2026-12-21) — **열린
+                    // 작업의** 읽은 빈 상태로 둬야 본문이 선다.
+                    manualApproval = ChatTaskManualApprovalUiState(taskId = task.id, hasLoaded = true),
+                    onLoadManualApproval = {},
+                    onRetryManualApproval = {},
+                    onRequestManualApproval = { _, _ -> },
                     onBack = {},
                 )
             }

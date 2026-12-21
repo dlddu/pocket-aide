@@ -48,7 +48,8 @@ data class ChatTaskTurn(
     /**
      * Where the turn came from: empty for one the session wrote,
      * `user_request` for one carried over from the retired ledger, and
-     * `app_request` for one a person wrote through this app. The pane uses it
+     * `review_answer` for a person's answer to a review written through this
+     * app (`app_request` for one written before 2026-12-12). The pane uses it
      * to avoid presenting a carried-over exchange as something written here —
      * the ledger's own words were a stored request, never an exchange the
      * session had.
@@ -63,7 +64,10 @@ data class ChatTaskTurn(
 
     companion object {
         const val ORIGIN_LEDGER = "user_request"
-        const val ORIGIN_APP = "app_request"
+        const val ORIGIN_REVIEW_ANSWER = "review_answer"
+
+        /** What this app's turns were stored as before they were review answers. */
+        const val ORIGIN_LEGACY_APP = "app_request"
     }
 }
 
