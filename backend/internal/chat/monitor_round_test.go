@@ -32,7 +32,7 @@ type roundPlatform struct {
 	roundStatus map[string]int
 	roundBody   map[string]string
 	calls       []string
-	puts []string
+	puts        []string
 }
 
 func newRoundPlatform() *roundPlatform {

@@ -255,7 +255,6 @@ func TestTaskMaterialsSurvivesAShortFollowUpAfterTheRealWork(t *testing.T) {
 	}
 }
 
-
 // A task whose turns hold only ordinary prose and choice buttons records no
 // trade-offs and no decisions, and says so. This is the case that would be
 // easiest to fake: the explanation reads like a conclusion and the buttons read
@@ -303,7 +302,6 @@ func TestTaskMaterialsReadsNeitherProseNorButtonsAsRecordedMaterial(t *testing.T
 		t.Errorf("artifacts = %+v, want none", got.Artifacts)
 	}
 }
-
 
 // The other supported shape: a 「대안별 장단점」 section whose items carry
 // 장점/단점 labels. A side the author did not write stays unrecorded for that
@@ -353,7 +351,6 @@ func TestTaskMaterialsReadsTheLabelledSectionAndLeavesAMissingSideUnrecorded(t *
 		t.Errorf("decisions = %+v", got.Decisions)
 	}
 }
-
 
 // The platform lets a parent patch a turn without its id changing, so the
 // task's newest turn can gain a result, a pull request and a trade-off table
@@ -487,7 +484,6 @@ func TestTaskMaterialsPrefersTheNewestStatementOfAnAlternative(t *testing.T) {
 		t.Errorf("B = %+v, want turn 1's, untouched", b)
 	}
 }
-
 
 // A task with one recent turn and nothing recorded on it reads as empty, which
 // is the answer an old task with no marked material gives too.
