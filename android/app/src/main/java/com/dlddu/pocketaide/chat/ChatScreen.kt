@@ -268,6 +268,7 @@ fun ChatScreen(api: ApiClient) {
         onDismissNotice = viewModel::dismissNotice,
         onDismissArchiveError = viewModel::dismissArchiveError,
         onCancelQueued = viewModel::cancelQueued,
+        onLoadOlder = viewModel::loadOlder,
         onAttach = viewModel::attach,
         onAttachRefused = viewModel::reportAttachmentRefusal,
         onRemoveAttachment = viewModel::removeAttachment,
@@ -532,6 +533,9 @@ internal fun ChatPanes(
     onDismissNotice: () -> Unit,
     onDismissArchiveError: () -> Unit,
     onCancelQueued: () -> Unit,
+    // Defaulted like Messages' own callbacks, so a test about the task panel
+    // does not have to say anything about reading the conversation's past.
+    onLoadOlder: () -> Unit = {},
     listState: androidx.compose.foundation.lazy.LazyListState,
     // Defaulted so a caller that only exercises the panes' layout gets a memory
     // of its own, which reads as "nothing remembered" and lands at the end.
@@ -681,6 +685,7 @@ internal fun ChatPanes(
                         onDismissNotice = onDismissNotice,
                         onDismissArchiveError = onDismissArchiveError,
                         onCancelQueued = onCancelQueued,
+                        onLoadOlder = onLoadOlder,
                         listState = listState,
                         memory = memory,
                         // 레일에는 접는 토글이 없다 — 다음 칸으로 나아가는 길만 있다.
@@ -762,6 +767,7 @@ internal fun ChatPanes(
                 onDismissNotice = onDismissNotice,
                 onDismissArchiveError = onDismissArchiveError,
                 onCancelQueued = onCancelQueued,
+                onLoadOlder = onLoadOlder,
                 listState = listState,
                 memory = memory,
                 panelOpen = if (wide) panelOpen else null,
@@ -872,6 +878,7 @@ private fun Conversation(
     onDismissNotice: () -> Unit,
     onDismissArchiveError: () -> Unit,
     onCancelQueued: () -> Unit,
+    onLoadOlder: () -> Unit,
     listState: androidx.compose.foundation.lazy.LazyListState,
     memory: ChatScrollMemory,
     panelOpen: Boolean?,
@@ -915,7 +922,14 @@ private fun Conversation(
                 onDismiss = onDismissArchiveError,
             )
         }
-        Messages(state, Modifier.weight(1f), listState, onCancelQueued = onCancelQueued, memory = memory)
+        Messages(
+            state,
+            Modifier.weight(1f),
+            listState,
+            onCancelQueued = onCancelQueued,
+            onLoadOlder = onLoadOlder,
+            memory = memory,
+        )
         Composer(
             draft = draft,
             onDraftChange = onDraftChange,
@@ -1156,6 +1170,7 @@ internal fun Messages(
     // layout changing — folding, unfolding, or collapsing the task panel.
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
     onCancelQueued: () -> Unit = {},
+    onLoadOlder: () -> Unit = {},
     // The default is a memory of its own, which reads as "nothing remembered"
     // and lands at the end — what a caller without a conversation to return to
     // wants. The screen passes the view model's, which outlives the tab.
@@ -1164,11 +1179,25 @@ internal fun Messages(
     // The queued bubble is one more item, so following the list end (AC9)
     // reaches it too — a message held for after the reply is the newest thing
     // on screen and must not sit below the fold.
-    val count = state.messages.size + (if (state.isReplying) 1 else 0) + (if (state.queued != null) 1 else 0)
+    val bubbles = state.messages.size + (if (state.isReplying) 1 else 0) + (if (state.queued != null) 1 else 0)
+    // The row that reads the conversation's past sits at the top of the list,
+    // where the past is. It is an item like any other, so following the end has
+    // to count it — the end is the list's last index, not the last bubble.
+    //
+    // Drawn from what can actually be read rather than from hasOlder alone, so
+    // there is no handle for a page nobody can ask for; a read in flight and a
+    // read that failed keep it there, as the spinner and the retry.
+    val readsBack = state.canLoadOlder || state.isLoadingOlder || state.olderError != null
+    val leading = if (readsBack) 1 else 0
     val follows = rememberFollowsListEnd(memory)
-    FollowLatestMessage(listState, count, state.pending?.content, follows)
-    KeepReadingPosition(listState, state.messages, memory, follows)
-    if (state.hasLoaded && count == 0) {
+    FollowLatestMessage(listState, bubbles + leading, state.pending?.content, follows)
+    // The reading position is remembered as a *message*, so the memory has to
+    // be told how many items sit in front of them (AC11 · AC1 2026-11-28 개정).
+    // Without that, the row above the first bubble would make the recorded
+    // anchor and the restored index disagree by one — the conversation would
+    // come back one message off whenever the handle is on screen.
+    KeepReadingPosition(listState, state.messages, memory, follows, leading)
+    if (state.hasLoaded && bubbles == 0) {
         Box(modifier.fillMaxWidth().padding(DesignTokens.Spacing.xl), contentAlignment = Alignment.Center) {
             Text(
                 "무엇이든 물어보세요. 첫 메시지를 보내면 ChatGPT 로그인 안내가 이 대화에 나와요.",
@@ -1200,6 +1229,13 @@ internal fun Messages(
                 vertical = DesignTokens.Spacing.lg,
             ),
         ) {
+            // Keyed, like the bubbles below it, so prepending a page does not
+            // move what somebody is reading: the list finds the item it was
+            // anchored on by its key and keeps it where it was (AC1 2026-11-28
+            // 개정 · AC9 「앞선 메시지도 제자리에 있다」).
+            if (readsBack) {
+                item(key = "older") { OlderPage(state, onLoadOlder) }
+            }
             items(state.messages, key = { it.id }) { message ->
                 if (message.isMine) {
                     MyBubble(message.content, Modifier.widthIn(max = width * ME_MAX_FRACTION))
@@ -1262,6 +1298,42 @@ private fun ListEndButton(onClick: () -> Unit, modifier: Modifier) {
             tint = DesignTokens.Colors.ink(CHAT_AREA),
             modifier = Modifier.size(HEADER_ICON_SIZE),
         )
+    }
+}
+
+/**
+ * The top of the list: reading the conversation's past one page at a time.
+ *
+ * Fetching, failed (tap to try again) and «there is more» are three different
+ * things, and none of them takes the conversation off the screen — a read of
+ * the past that fails leaves exactly what was being read.
+ */
+@Composable
+private fun OlderPage(state: ChatUiState, onLoadOlder: () -> Unit) {
+    val ink = DesignTokens.Colors.ink(CHAT_AREA)
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        when {
+            state.isLoadingOlder -> CircularProgressIndicator(
+                color = ink.copy(alpha = MUTED_OPACITY),
+                strokeWidth = SPINNER_STROKE,
+                modifier = Modifier.size(SPINNER_SIZE).testTag("chat.older.loading"),
+            )
+
+            state.olderError != null -> Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
+            ) {
+                Text(
+                    state.olderError.message,
+                    style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
+                    color = DesignTokens.StatusColors.failure(),
+                    modifier = Modifier.testTag("chat.older.error"),
+                )
+                Chip("다시 시도", tag = "chat.older.retry", onClick = onLoadOlder)
+            }
+
+            else -> Chip("이전 대화 더 보기", tag = "chat.older.more", onClick = onLoadOlder)
+        }
     }
 }
 
