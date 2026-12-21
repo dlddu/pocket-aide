@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.dlddu.pocketaide.api.ApiClient
 import com.dlddu.pocketaide.api.ApiException
 import com.dlddu.pocketaide.api.Conditional
+import com.dlddu.pocketaide.sessions.AgentSessionFormatting
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,22 +21,50 @@ data class ChatUiState(
     val messages: List<ChatMessage> = emptyList(),
     val pending: ChatPending? = null,
     val queued: ChatQueued? = null,
+    /** Photos the composer is holding for the next message, in the order they
+     *  were picked. They are already on the server; a send names their ids. */
+    val attachments: List<ChatAttachment> = emptyList(),
+    /** Why the last pick could not be attached. Separate from [error] so a
+     *  refused photo does not read as a failed message. */
+    val attachmentError: ChatAttachmentError? = null,
+    val isAttaching: Boolean = false,
     val hasLoaded: Boolean = false,
     val isSending: Boolean = false,
     val isRefreshing: Boolean = false,
     val isSyncing: Boolean = false,
+    val isArchiving: Boolean = false,
     val notice: String? = null,
     val error: ChatError? = null,
+    val archiveError: ChatArchiveError? = null,
 ) {
     val isReplying: Boolean get() = pending != null
 
+    /**
+     * The session answering this conversation, which is what an archive names
+     * (PRD-1 AC15). Empty until the first message opens one.
+     */
+    val sessionId: String get() = conversation?.sessionId ?: ""
+
     // Sending while a reply is in progress queues instead of failing (server
     // decides), so only an already-queued message blocks the composer.
-    val canSend: Boolean get() = hasLoaded && !isSending && queued == null && !isRefreshing
+    val canSend: Boolean get() = hasLoaded && !isSending && queued == null && !isRefreshing && !isAttaching
+
+    /** A message is sendable with words, with photos, or with both. */
+    fun hasSomethingToSend(draft: String): Boolean = draft.isNotBlank() || attachments.isNotEmpty()
     val canRefresh: Boolean get() = hasLoaded && !isSending && !isReplying && !isRefreshing && messages.isNotEmpty()
     // A plain re-read of the conversation, so it stays available even while a
     // reply is in progress or sending — only guarded against itself (rapid taps).
     val canSync: Boolean get() = hasLoaded && !isSyncing
+
+    /**
+     * Whether there is a session to hand back. Off before the first message
+     * opens one, and off for the states the server refuses anyway — a reply in
+     * progress or a message waiting, either of which would restore the session
+     * right after it was archived (PRD-1 AC15).
+     */
+    val canArchive: Boolean
+        get() = hasLoaded && sessionId.isNotEmpty() && !isArchiving &&
+            !isSending && !isReplying && queued == null
 }
 
 /**
@@ -72,9 +101,18 @@ data class ChatMonitorUiState(
     val view: ChatMonitor? = null,
     val hasLoaded: Boolean = false,
     val error: ChatMonitorError? = null,
+    // A switch of the regular round is in flight. It disables the buttons so
+    // one press cannot become two requests, and it is separate from [isLoading]
+    // because the panel is fully readable while it is true.
+    val roundBusy: Boolean = false,
+    // Why the last switch was refused. Cleared when the next one is sent, so a
+    // sentence from an attempt a person has moved on from is never left under
+    // the button.
+    val roundError: ChatMonitorRoundError? = null,
 ) {
     val isLoading: Boolean get() = !hasLoaded && error == null
     val summary: ChatMonitorSummary? get() = view?.summary()
+    val roundState: ChatMonitorRoundState? get() = view?.roundState()
 }
 
 /**
@@ -390,6 +428,45 @@ class ChatViewModel(
     }
 
     /**
+     * Turns the monitor's regular round on or off (platform AC-P5).
+     *
+     * [enabled] is the state asked for, never a flip of what is on screen: a
+     * panel drawn before the round changed under it would otherwise switch it
+     * the wrong way. The platform answers with the whole panel re-read, and that
+     * answer replaces the view — so what is shown after a press is what the
+     * platform holds, including a press that changed nothing.
+     *
+     * A switch in flight blocks a second one. It queues the monitor nothing:
+     * the round's first pass is started by the platform's own timer in the
+     * monitor's conversation.
+     */
+    fun setMonitorRound(enabled: Boolean) {
+        if (_monitor.value.roundBusy) return
+        _monitor.update { it.copy(roundBusy = true, roundError = null) }
+        viewModelScope.launch {
+            val mine = ++monitorReadSeq
+            try {
+                val view = api.setChatMonitorRound(enabled)
+                // A read that started before this switch must not land on top
+                // of its answer, which is why the switch takes a sequence too.
+                if (mine != monitorReadSeq) return@launch
+                _monitor.update {
+                    it.copy(view = view, hasLoaded = true, error = null, roundBusy = false, roundError = null)
+                }
+            } catch (e: CancellationException) {
+                _monitor.update { it.copy(roundBusy = false) }
+                throw e
+            } catch (e: Exception) {
+                if (mine != monitorReadSeq) return@launch
+                // The view is kept: the round did not stop existing because
+                // this switch was refused, and blanking the panel would hide
+                // the state the person is deciding about.
+                _monitor.update { it.copy(roundBusy = false, roundError = ChatMonitorRoundError.from(e)) }
+            }
+        }
+    }
+
+    /**
      * Opens one turn's log. This is the one gesture in the panel that reaches
      * the monitor's conversation, so it happens on a person's tap and nowhere
      * else.
@@ -556,8 +633,25 @@ class ChatViewModel(
         viewModelScope.launch { performSync() }
     }
 
+    /**
+     * Hands back the environment of [sessionId] — the session the confirmation
+     * named (PRD-1 AC15).
+     *
+     * The id comes from the confirmation rather than from the state as it is
+     * now: drawing the confirmation and tapping it are two steps, and if
+     * another session took over the conversation in between, the server
+     * refuses rather than archiving the one that took over.
+     */
+    fun archive(sessionId: String) {
+        viewModelScope.launch { performArchive(sessionId) }
+    }
+
     fun dismissNotice() {
         _state.update { it.copy(notice = null) }
+    }
+
+    fun dismissArchiveError() {
+        _state.update { it.copy(archiveError = null) }
     }
 
     fun togglePanel() {
@@ -860,9 +954,14 @@ class ChatViewModel(
             throw e
         } catch (e: Exception) {
             if (mine != materialsReadSeq) return false
+            // [ChatTaskMaterialsUiState.hasLoaded] stays what it was: it means
+            // an answer was read, and a refusal is not one. The pane needs the
+            // difference — it keeps its one loading state while a retry runs
+            // instead of drawing four "없음" headings that would read as "this
+            // task produced nothing", which is the one thing a failure must
+            // never look like.
             _taskMaterials.value = _taskMaterials.value.copy(
                 isLoading = false,
-                hasLoaded = true,
                 error = ChatTaskMaterialsError.from(e),
             )
             false
@@ -1061,28 +1160,122 @@ class ChatViewModel(
 
     internal suspend fun performSend(content: String): Boolean {
         val text = content.trim()
-        if (text.isEmpty() || !_state.value.canSend) return false
+        val attached = _state.value.attachments
+        // Words, photos, or both — but not nothing.
+        if ((text.isEmpty() && attached.isEmpty()) || !_state.value.canSend) return false
         if (text.toByteArray(Charsets.UTF_8).size > CHAT_MAX_MESSAGE_BYTES) {
             _state.update { it.copy(error = ChatError.TOO_LARGE) }
             return false
         }
-        _state.update { it.copy(isSending = true, error = null, notice = null) }
+        _state.update { it.copy(isSending = true, error = null, notice = null, attachmentError = null) }
         try {
-            when (val outcome = api.sendChatMessage(text)) {
+            when (val outcome = api.sendChatMessage(text, attached.map { it.id })) {
                 is ChatSendOutcome.Sent -> _state.update {
-                    it.copy(messages = it.messages + outcome.message, pending = it.pending ?: ChatPending())
+                    it.copy(
+                        messages = it.messages + outcome.message,
+                        pending = it.pending ?: ChatPending(),
+                        attachments = emptyList(),
+                    )
                 }
-                is ChatSendOutcome.Queued -> _state.update { it.copy(queued = outcome.queued) }
+                is ChatSendOutcome.Queued -> _state.update {
+                    it.copy(queued = outcome.queued, attachments = emptyList())
+                }
             }
             return true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            // The photos stay on the composer so the retry sends the same
+            // message. The server holds the same ids, so retrying names them
+            // again rather than uploading a second copy.
             _state.update { it.copy(error = ChatError.from(e)) }
             return false
         } finally {
             _state.update { it.copy(isSending = false) }
         }
+    }
+
+    /**
+     * Attaches one picked photo to the next message.
+     *
+     * [bytes] is null when the picker handed back something unreadable — a
+     * cancelled pick never reaches here at all. The format is decided by the
+     * server from the bytes themselves, so a HEIC named `.jpg` is refused there
+     * rather than silently converted; the size is pre-checked here only so the
+     * person is told before a 10 MiB upload rather than after it.
+     */
+    fun attach(filename: String, bytes: ByteArray?) {
+        viewModelScope.launch { performAttach(filename, bytes) }
+    }
+
+    internal suspend fun performAttach(filename: String, bytes: ByteArray?): Boolean {
+        if (bytes == null) {
+            _state.update { it.copy(attachmentError = ChatAttachmentError.UNREADABLE) }
+            return false
+        }
+        val current = _state.value.attachments
+        if (current.size >= CHAT_MAX_ATTACHMENTS_PER_MESSAGE) {
+            _state.update { it.copy(attachmentError = ChatAttachmentError.TOO_MANY) }
+            return false
+        }
+        if (bytes.size > CHAT_MAX_ATTACHMENT_BYTES) {
+            _state.update { it.copy(attachmentError = ChatAttachmentError.TOO_LARGE) }
+            return false
+        }
+        if (current.sumOf { it.bytes } + bytes.size > CHAT_MAX_MESSAGE_ATTACHMENT_BYTES) {
+            _state.update { it.copy(attachmentError = ChatAttachmentError.TOO_LARGE_TOGETHER) }
+            return false
+        }
+        _state.update { it.copy(isAttaching = true, attachmentError = null) }
+        try {
+            val saved = api.uploadChatAttachment(filename, bytes)
+            _state.update { it.copy(attachments = it.attachments + saved) }
+            return true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _state.update { it.copy(attachmentError = ChatAttachmentError.from(e)) }
+            return false
+        } finally {
+            _state.update { it.copy(isAttaching = false) }
+        }
+    }
+
+    /** Takes one photo back off the message before it is sent. */
+    fun removeAttachment(id: String) {
+        viewModelScope.launch { performRemoveAttachment(id) }
+    }
+
+    internal suspend fun performRemoveAttachment(id: String): Boolean {
+        // Dropped from the composer first: the chip goes away on the tap even if
+        // the server call is slow, and a delete that fails leaves nothing the
+        // next send would name — the copy ages out on its own within a day.
+        _state.update { it.copy(attachments = it.attachments.filterNot { a -> a.id == id }, attachmentError = null) }
+        return try {
+            api.deleteChatAttachment(id)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Says that a pick could not happen for a named reason — a refused camera
+     * permission today.
+     *
+     * Separate from [attach] so a refusal is reported as itself: telling
+     * somebody who declined the camera that their photo "could not be read"
+     * would be a different, untrue thing.
+     */
+    fun reportAttachmentRefusal(reason: ChatAttachmentError) {
+        _state.update { it.copy(attachmentError = reason) }
+    }
+
+    /** Clears the message about a photo that could not be attached. */
+    fun dismissAttachmentError() {
+        _state.update { it.copy(attachmentError = null) }
     }
 
     /** A 404 means the queued message was already dispatched just as the
@@ -1121,6 +1314,36 @@ class ChatViewModel(
         }
     }
 
+    /**
+     * The archive itself, as one suspending step so it can be driven without a
+     * main looper. True only when the platform took the request.
+     *
+     * The conversation is re-read afterwards either way: on success because the
+     * history and the session it points at are untouched and the screen should
+     * show that (PRD-1 AC4), and on the two refusals that mean the screen's
+     * idea of the session is stale. Nothing here touches the draft — a refusal
+     * must not cost the words somebody is in the middle of writing.
+     */
+    internal suspend fun performArchive(sessionId: String): Boolean {
+        if (sessionId.isEmpty() || !_state.value.canArchive) return false
+        _state.update { it.copy(isArchiving = true, archiveError = null, notice = null, error = null) }
+        try {
+            val result = api.archiveChatSession(sessionId)
+            _state.update { it.copy(notice = archiveNotice(result)) }
+            load()
+            return true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val failure = ChatArchiveError.from(e)
+            _state.update { it.copy(archiveError = failure) }
+            if (failure.rereadsConversation) load()
+            return false
+        } finally {
+            _state.update { it.copy(isArchiving = false) }
+        }
+    }
+
     companion object {
         // What one stored request may carry. The backend and the ledger bound
         // it too; this is the app saying so before the hop.
@@ -1138,6 +1361,23 @@ class ChatViewModel(
         // own poll because a task list changes in steps, not words.
         const val TASKS_REPLY_POLL_MILLIS = 3_000L
         const val TASKS_IDLE_POLL_MILLIS = 20_000L
+
+        /**
+         * What became of the session, said from what the server read back —
+         * never from what the tap hoped for. A platform that took the request
+         * without the record reading archived yet gets the weaker sentence:
+         * the request is in, and the environment is not claimed to be back.
+         */
+        fun archiveNotice(result: ChatArchiveResult): String {
+            if (!result.archived) {
+                return "아카이브를 요청했어요. 환경 반납은 잠시 뒤 상태로 확인해 주세요. 대화는 그대로예요."
+            }
+            val size = AgentSessionFormatting.size(result.checkpoint?.sizeBytes)
+            val taken = AgentSessionFormatting.relative(result.checkpoint?.createdAt)
+            val detail = listOfNotNull(taken.takeIf { it != "—" }, size).joinToString(" · ")
+            val suffix = if (detail.isEmpty()) "" else " ($detail)"
+            return "아카이브됐어요 — 환경을 반납했어요$suffix. 대화는 그대로이고, 다음 메시지가 이 세션을 복원해요."
+        }
 
         fun refreshNotice(result: ChatPluginRefresh): String = when {
             result.state == "unconfigured" -> "이 대화에는 새로 받을 스킬이 없어요."

@@ -7,6 +7,14 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!-- Taking a photo in the chat composer. The gallery and the file picker
+         need no permission at all (PickVisualMedia and OpenDocument hand back a
+         granted URI), so this is the only one attachments add. maxSdkVersion is
+         deliberately absent: the camera permission is still required today. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- The camera is a convenience, not a requirement: a device without one
+         still runs everything else in the app. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <application
         android:name=".PocketAideApplication"
@@ -90,6 +98,19 @@
         <meta-data
             android:name="firebase_analytics_collection_enabled"
             android:value="false" />
+        <!-- Exposes only the chat composer's own capture file to the camera
+             app, for the time it takes to write the picture (AC1). Not
+             exported: the grant rides on the intent, so nothing else can read
+             it. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 
 </manifest>
