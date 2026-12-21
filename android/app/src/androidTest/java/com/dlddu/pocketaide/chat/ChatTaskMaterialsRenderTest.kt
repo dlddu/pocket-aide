@@ -141,7 +141,7 @@ class ChatTaskMaterialsRenderTest {
                     draft = draft,
                     onDraftChange = { draft = it },
                     onChoicePicked = {},
-                    request = ChatTaskRequestUiState(),
+                    request = ChatTaskReviewAnswerUiState(),
                     onStore = {},
                     turns = ChatTaskTurnsUiState(),
                     turnsOpen = turnsOpen,
@@ -157,6 +157,13 @@ class ChatTaskMaterialsRenderTest {
                     onLoadMaterials = { materialLoads++ },
                     onRetryMaterials = {},
                     onOpenArtifact = { opened = it },
+                    // 이 테스트가 고정하는 것은 수동 승인이 아니지만, 상세의 한
+                    // 로딩 상태에는 이것도 든다(사용자 결정 2026-12-21) — **열린
+                    // 작업의** 읽은 빈 상태로 둬야 본문이 선다.
+                    manualApproval = ChatTaskManualApprovalUiState(taskId = task.id, hasLoaded = true),
+                    onLoadManualApproval = {},
+                    onRetryManualApproval = {},
+                    onRequestManualApproval = { _, _ -> },
                     onBack = {},
                 )
             }

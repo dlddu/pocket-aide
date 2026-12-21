@@ -203,17 +203,17 @@ func (e *Engine) TaskMaterials(ctx context.Context, userID int64, taskID string)
 		Decisions: []TaskDecision{}, Open: []TaskOpenPoint{},
 	}
 	if !workRecordID.MatchString(taskID) {
-		return out, fmt.Errorf("%w: task id must be 1..128 letters, digits, _ or -", ErrTaskRequestInvalid)
+		return out, fmt.Errorf("%w: task id must be 1..128 letters, digits, _ or -", ErrTaskReviewAnswerInvalid)
 	}
 	conv, err := e.store.Conversation(ctx, userID)
 	if err != nil {
 		return out, err
 	}
-	if conv.platformSessionID == "" {
+	if conv.PlatformSessionID == "" {
 		return out, ErrNoConversation
 	}
-	out.SessionID = conv.platformSessionID
-	fold, err := e.foldTaskTurns(ctx, conv.platformSessionID, taskID)
+	out.SessionID = conv.PlatformSessionID
+	fold, err := e.foldTaskTurns(ctx, conv.PlatformSessionID, taskID)
 	if err != nil {
 		return out, err
 	}
@@ -370,9 +370,9 @@ func (e *Engine) taskTurnPage(
 	case http.StatusNotFound:
 		return nil, 0, ErrTaskNotFound
 	case http.StatusConflict:
-		return nil, 0, ErrTaskRequestUnavailable
+		return nil, 0, ErrTaskReviewAnswerUnavailable
 	case http.StatusNotImplemented, http.StatusMethodNotAllowed:
-		return nil, 0, ErrTaskRequestUnsupported
+		return nil, 0, ErrTaskReviewAnswerUnsupported
 	default:
 		return nil, 0, platformError("work turns", status, raw)
 	}
