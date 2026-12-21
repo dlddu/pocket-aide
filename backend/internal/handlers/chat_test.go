@@ -1,8 +1,11 @@
 package handlers_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -23,6 +26,12 @@ import (
 // chatPlatform is a session-platform stand-in with one codex session per
 // create, answering each prompt as soon as it is written.
 type chatPlatform struct {
+	// uploaded is every attachment this platform stored, by digest, and
+	// writeAttachments is the digests each write named — the two halves of
+	// AC-J5's contract a test checks together.
+	uploaded         map[string][]byte
+	writeAttachments [][]string
+
 	mu         sync.Mutex
 	transcript map[string]string
 	status     int    // forced status for every call when non-zero
@@ -110,6 +119,26 @@ func (p *chatPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1")
+	// The attachment upload carries raw bytes, so it is served before the JSON
+	// decode below: it stores what it was given and answers with that content's
+	// digest, exactly as the session pod does (session-platform AC-J5).
+	if r.Method == http.MethodPost && strings.HasSuffix(path, "/attachments") {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		sum := sha256.Sum256(raw)
+		digest := hex.EncodeToString(sum[:])
+		if p.uploaded == nil {
+			p.uploaded = map[string][]byte{}
+		}
+		p.uploaded[digest] = raw
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"attachment": map[string]any{"digest": digest, "bytes": len(raw), "kind": "png", "stored": true},
+		})
+		return
+	}
 	var body map[string]any
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	switch {
@@ -135,6 +164,19 @@ func (p *chatPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(out)
 	case strings.HasSuffix(path, "/write"):
 		id := strings.Split(path, "/")[2]
+		// The digests this write named, so a test can check the message was
+		// bound to the photos it uploaded (AC-J5's second half).
+		if named, ok := body["attachments"].([]any); ok {
+			digests := make([]string, 0, len(named))
+			for _, d := range named {
+				if text, ok := d.(string); ok {
+					digests = append(digests, text)
+				}
+			}
+			p.writeAttachments = append(p.writeAttachments, digests)
+		} else {
+			p.writeAttachments = append(p.writeAttachments, nil)
+		}
 		seq := strings.Count(p.transcript[id], "input seq=") + 1
 		p.transcript[id] += fmt.Sprintf("\x1esession-platform input seq=%d\n%s\n\x1esession-platform output seq=%d\nre: %s\n\x1esession-platform end seq=%d status=ok\n",
 			seq, body["payload"], seq, body["payload"], seq)
@@ -235,7 +277,7 @@ func newChatRouter(t *testing.T) (http.Handler, *chatPlatform, *chat.Engine) {
 	r.Get("/api/chat/tasks", handlers.GetChatTasks(engine))
 	r.Get("/api/chat/tasks/{taskID}/turns", handlers.GetChatTaskTurns(engine))
 	r.Post("/api/chat/tasks/{taskID}/review-answers", handlers.PostChatTaskReviewAnswer(engine))
-	r.Post("/api/chat/messages", handlers.SendChatMessage(engine))
+	r.Post("/api/chat/messages", handlers.SendChatMessage(store, engine))
 	r.Delete("/api/chat/queue", handlers.CancelQueuedChatMessage(engine))
 	r.Post("/api/chat/refresh-plugins", handlers.RefreshChatPlugins(engine))
 	r.Post("/api/chat/archive", handlers.ArchiveChatSession(engine))

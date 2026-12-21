@@ -2,9 +2,12 @@ package chat_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -31,6 +34,14 @@ type fakePlatform struct {
 	// onCreate runs once a create has made its session and before it answers.
 	onCreate    func()
 	writeStatus int // forced status for writes; 0 = normal
+	// uploaded is every attachment this platform stored, by digest, so a test
+	// can compare byte counts and hashes with what it sent.
+	uploaded     map[string][]byte
+	uploadPaths  []string
+	uploadStatus int // forced status for uploads; 0 = 200
+	// writeAttachments is the attachments list of each write, in order, so a
+	// test can check the digests a message named.
+	writeAttachments [][]string
 	// steerApplies makes /sessions/{id}/steer take the message into the
 	// running turn. Off by default: a platform that refuses is the case the
 	// queue tests exercise.
@@ -111,6 +122,30 @@ func (f *fakePlatform) endMarker(seq int) string {
 
 func marker(kind string, seq int, extra string) string {
 	return fmt.Sprintf("\x1esession-platform %s seq=%d%s\n", kind, seq, extra)
+}
+
+// Upload is the platform's attachment endpoint (session-platform AC-J5): it
+// stores what it is given and answers with the digest of those bytes, so a test
+// can check the backend uploaded the photo it meant to and nothing else.
+func (f *fakePlatform) Upload(ctx context.Context, path string, body io.Reader) (int, []byte, error) {
+	raw, err := io.ReadAll(body)
+	if err != nil {
+		return 0, nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.uploadStatus != 0 {
+		return f.uploadStatus, []byte(`{"error":"refused"}`), nil
+	}
+	sum := sha256.Sum256(raw)
+	digest := hex.EncodeToString(sum[:])
+	if f.uploaded == nil {
+		f.uploaded = map[string][]byte{}
+	}
+	// Content-addressed, as the real pod is: the same bytes twice is one file.
+	f.uploaded[digest] = raw
+	f.uploadPaths = append(f.uploadPaths, path)
+	return 200, []byte(fmt.Sprintf(`{"attachment":{"digest":%q,"bytes":%d,"kind":"png","stored":true}}`, digest, len(raw))), nil
 }
 
 func (f *fakePlatform) Do(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
@@ -204,9 +239,16 @@ func (f *fakePlatform) Do(ctx context.Context, method, path string, body []byte)
 		}
 		var req map[string]string
 		_ = json.Unmarshal(body, &req)
+		// The attachments key is a list, so it is read separately from the
+		// string map the payload comes out of.
+		var withAttachments struct {
+			Attachments []string `json:"attachments"`
+		}
+		_ = json.Unmarshal(body, &withAttachments)
 		s.turns++
 		seq := s.turns
 		s.prompts = append(s.prompts, req["payload"])
+		f.writeAttachments = append(f.writeAttachments, withAttachments.Attachments)
 		s.transcript = append(s.transcript, marker("input", seq, " at=x")+req["payload"]+"\n"+marker("output", seq, "")...)
 		reply := func() {
 			f.mu.Lock()
@@ -1621,4 +1663,49 @@ func TestEngine_FollowingAResumedQueuedTurnHasNoOverallLimit(t *testing.T) {
 	if n := countReplies(msgs, "re: left over"); n != 1 {
 		t.Fatalf("the answer was stored %d times: %v", n, transcriptOf(msgs))
 	}
+}
+
+// uploadedBytes is what the platform stored for one digest, or nil.
+func (f *fakePlatform) uploadedBytes(digest string) []byte {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.uploaded[digest]
+}
+
+func (f *fakePlatform) uploadCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.uploadPaths)
+}
+
+// lastWriteAttachments is the digests the most recent write named, or nil when
+// it named none — which is what a text-only message must look like.
+func (f *fakePlatform) lastWriteAttachments() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.writeAttachments) == 0 {
+		return nil
+	}
+	return f.writeAttachments[len(f.writeAttachments)-1]
+}
+
+// lastWritePayload is the text of the most recent write, so an attachment-only
+// message can be checked to carry no words.
+func (f *fakePlatform) lastWritePayload() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, s := range f.sessions {
+		if len(s.prompts) > 0 {
+			return s.prompts[len(s.prompts)-1]
+		}
+	}
+	return ""
+}
+
+// refuseUploads makes the attachment endpoint answer status, or go back to
+// storing when status is 0.
+func (f *fakePlatform) refuseUploads(status int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.uploadStatus = status
 }
