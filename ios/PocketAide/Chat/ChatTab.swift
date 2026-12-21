@@ -202,7 +202,7 @@ struct ChatTab: View {
                     LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.md) {
                         ForEach(viewModel.messages) { message in
                             if message.isMine {
-                                myBubble(message.content)
+                                myMessage(message)
                             } else {
                                 aiBubble(message.content, pending: false)
                             }
@@ -324,6 +324,54 @@ struct ChatTab: View {
             .padding(.trailing, Self.bubbleInset)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("chat.message.mine")
+    }
+
+    /// One of the user's own messages: the words, the files it carried, or both.
+    ///
+    /// A message that carried nothing renders exactly as it did before files
+    /// could be sent — the same single bubble, not a VStack holding one — so
+    /// the common case keeps its layout.
+    ///
+    /// With files, the chips go *under* the bubble: they are what the message
+    /// carried, and above the words they would read as something being
+    /// composed. A message of files with no words has no bubble at all rather
+    /// than an empty one, because an empty bubble is what this whole change
+    /// exists to stop showing.
+    @ViewBuilder
+    private func myMessage(_ message: ChatMessage) -> some View {
+        if message.attachments.isEmpty {
+            myBubble(message.content)
+        } else {
+            VStack(alignment: .trailing, spacing: DesignTokens.Spacing.xs) {
+                if !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    myBubble(message.content)
+                }
+                ForEach(Array(message.attachments.enumerated()), id: \.offset) { _, attachment in
+                    sentAttachmentChip(attachment)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .accessibilityIdentifier("chat.message.mine.sent")
+        }
+    }
+
+    /// What one sent file was, under the message that carried it.
+    ///
+    /// It looks like the composer's chip and does none of its things: no
+    /// remove, no tap. The photo itself is not here to show — the transfer
+    /// copy is deleted a day after the send — so the chip says the name, the
+    /// format and the size, which is what tells the sender which file this was.
+    private func sentAttachmentChip(_ attachment: SentAttachment) -> some View {
+        let label = "\(attachment.filename) · \(attachment.kind.uppercased()) · \(formatAttachmentSize(attachment.bytes))"
+        return Text(label)
+            .font(DesignTokens.Typography.font(size: DesignTokens.Typography.captionSm))
+            .foregroundStyle(DesignTokens.Color.ink(area).opacity(0.75))
+            .padding(.horizontal, DesignTokens.Spacing.md)
+            .padding(.vertical, DesignTokens.Spacing.xs)
+            .background(Capsule().fill(DesignTokens.Color.card(area)))
+            .overlay(Capsule().stroke(DesignTokens.Color.rule(area), lineWidth: 1))
+            .accessibilityLabel("보낸 첨부: \(label)")
+            .accessibilityIdentifier("chat.message.attachment")
     }
 
     /// A message held for after the reply in progress (PRD-1 AC1, 2026-11-09

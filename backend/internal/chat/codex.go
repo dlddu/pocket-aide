@@ -361,7 +361,7 @@ func (e *Engine) Send(ctx context.Context, userID int64, content string, attachm
 	// the turn it names is still running.
 	receipt := decodeWriteReceipt(body)
 	msg, err := e.store.AppendRequest(
-		context.WithoutCancel(ctx), userID, conv.ID, content, receipt.Ticket, receipt.Seq)
+		context.WithoutCancel(ctx), userID, conv.ID, content, receipt.Ticket, receipt.Seq, attachments...)
 	if err != nil {
 		e.logger.Error("chat: save sent message", "user", userID, "err", err)
 	}
@@ -722,8 +722,11 @@ func (e *Engine) drainQueued(ctx context.Context, userID, convID int64) {
 	// A dequeued message is its own turn, so it gets its own receipt and can
 	// be named as its own request — the same as one sent straight away.
 	receipt := decodeWriteReceipt(body)
+	// The photos resolved for this dispatch are recorded with it: a message
+	// that waited behind a turn is no less the sender's for having waited, and
+	// a re-open has to name what it carried the same way.
 	if _, saveErr := e.store.AppendRequest(
-		ctx, userID, convID, queued.Content, receipt.Ticket, receipt.Seq); saveErr != nil {
+		ctx, userID, convID, queued.Content, receipt.Ticket, receipt.Seq, attachments...); saveErr != nil {
 		e.logger.Error("chat: save dequeued message", "user", userID, "err", saveErr)
 	}
 	e.finishTurn(ctx, userID, convID, sessionID, offset, 0)

@@ -1179,7 +1179,7 @@ internal fun Messages(
         ) {
             items(state.messages, key = { it.id }) { message ->
                 if (message.isMine) {
-                    MyBubble(message.content, Modifier.widthIn(max = width * ME_MAX_FRACTION))
+                    MyMessage(message, Modifier.widthIn(max = width * ME_MAX_FRACTION))
                 } else {
                     AiBubble(message.content, pending = false, Modifier.widthIn(max = width * AI_MAX_FRACTION))
                 }
@@ -1278,6 +1278,64 @@ private fun MyBubble(text: String, modifier: Modifier) {
                 .testTag("chat.message.mine"),
         )
     }
+}
+
+/**
+ * One of the user's own messages: the words, the files it carried, or both.
+ *
+ * A message that carried nothing renders exactly as it did before files could
+ * be sent — the same single bubble, not a Column holding one — so the common
+ * case keeps its layout and its diagnostic zones unchanged.
+ *
+ * With files, the chips go *under* the bubble: they are what the message
+ * carried, and above the words they would read as something being composed. A
+ * message of files with no words has no bubble at all rather than an empty
+ * one, because an empty bubble is what this whole change exists to stop
+ * showing.
+ */
+@Composable
+private fun MyMessage(message: ChatMessage, modifier: Modifier) {
+    if (message.attachments.isEmpty()) {
+        MyBubble(message.content, modifier)
+        return
+    }
+    Column(
+        Modifier.fillMaxWidth().testTag("chat.message.mine.sent"),
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
+    ) {
+        if (message.content.isNotBlank()) {
+            MyBubble(message.content, modifier)
+        }
+        message.attachments.forEach { SentAttachmentChip(it) }
+    }
+}
+
+/**
+ * What one sent file was, under the message that carried it.
+ *
+ * It looks like the composer's chip and does none of its things: no remove, no
+ * tap. The photo itself is not here to show — the transfer copy is deleted a
+ * day after the send — so the chip says the name, the format and the size,
+ * which is what tells the sender which file this was.
+ */
+@Composable
+private fun SentAttachmentChip(attachment: SentAttachment) {
+    val shape = RoundedCornerShape(DesignTokens.Radius.chip)
+    val label = attachment.filename + " · " + attachment.kind.uppercase() +
+        " · " + formatAttachmentSize(attachment.bytes)
+    Text(
+        label,
+        style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
+        color = DesignTokens.Colors.ink(CHAT_AREA).copy(alpha = CHIP_TEXT_OPACITY),
+        modifier = Modifier
+            .clip(shape)
+            .background(DesignTokens.Colors.card(CHAT_AREA))
+            .border(RULE_WIDTH, DesignTokens.Colors.rule(CHAT_AREA), shape)
+            .padding(horizontal = DesignTokens.Spacing.sm, vertical = DesignTokens.Spacing.xs)
+            .semantics { contentDescription = "보낸 첨부: " + label }
+            .testTag("chat.message.attachment"),
+    )
 }
 
 /** This bubble's entry in the screen's zone registry, dropped when it leaves. */
