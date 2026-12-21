@@ -9,6 +9,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -82,12 +83,17 @@ class ChatScrollBehaviorTest {
         // 두 프레임씩만 주면, 자리 이동이 애니메이션이던 때처럼 매번 다시
         // 시작돼 끝에 닿지 못하는 회귀가 그대로 드러난다.
         compose.mainClock.autoAdvance = false
-        repeat(CHUNKS) { chunk ->
-            grow("조각 $chunk")
-            compose.mainClock.advanceTimeByFrame()
-            compose.mainClock.advanceTimeByFrame()
+        try {
+            repeat(CHUNKS) { chunk ->
+                grow("조각 $chunk")
+                compose.mainClock.advanceTimeByFrame()
+                compose.mainClock.advanceTimeByFrame()
+            }
+        } finally {
+            // 시계를 뺏은 채로 빠져나가면 뒤따르는 정리·질의가 영영 쉬지 못해,
+            // 실패 하나가 이 클래스의 남은 판정까지 함께 쓰러뜨린다.
+            compose.mainClock.autoAdvance = true
         }
-        compose.mainClock.autoAdvance = true
         compose.waitForIdle()
         assertEndAtTheFold()
 
@@ -160,6 +166,22 @@ class ChatScrollBehaviorTest {
             }
         }
         compose.waitForIdle()
+        awaitHierarchy()
+    }
+
+    // `setContent` 가 돌아오고 한 번 쉬었다고 해서 컴포즈 트리가 반드시 등록된
+    // 것은 아니다 — 호스트 액티비티가 아직 올라오는 중이면 **첫 질의**가
+    // 「No compose hierarchies found in the app」 으로 그 자리에서 터진다
+    // (2026-12-03 계측 실패, `aBurstOfChunksAndThenTheFinishedReplyBothLandAtTheEnd`).
+    // 그 상태를 기다리면 되는 일로 바꾼다: 트리가 설 때까지 보고, 설 때까지도
+    // 질의가 터지므로 그 예외를 「아직」으로 읽는다. 끝내 서지 않으면
+    // `waitUntil` 의 시간 초과가 그렇게 말한다 — 잠잠히 지나가지 않는다.
+    private fun awaitHierarchy() {
+        compose.waitUntil(HIERARCHY_TIMEOUT_MS) {
+            runCatching {
+                compose.onAllNodesWithTag(LIST_TAG).fetchSemanticsNodes().isNotEmpty()
+            }.getOrDefault(false)
+        }
     }
 
     private fun startHistory() {
@@ -245,6 +267,10 @@ class ChatScrollBehaviorTest {
         const val CHUNKS = 12
         const val STEPS = 6
         const val SETTLE_MILLIS = 300L
+
+        // 트리가 서기를 기다리는 상한. 에뮬레이터가 느린 날의 첫 액티비티
+        // 기동까지는 덮고, 영영 서지 않는 경우는 시간 초과로 드러낼 만큼 짧다.
+        const val HIERARCHY_TIMEOUT_MS = 10_000L
         val VIEWPORT_WIDTH = 360.dp
         val VIEWPORT_HEIGHT = 320.dp
         val STEP = 40.dp
