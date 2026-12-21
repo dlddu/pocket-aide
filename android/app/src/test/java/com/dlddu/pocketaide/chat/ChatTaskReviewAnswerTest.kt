@@ -45,8 +45,7 @@ class ChatTaskReviewAnswerTest {
         choiceTurnId: Long = 0,
     ) = ChatTask(id = id, title = title, status = status, choiceTurnId = choiceTurnId)
 
-    // 구버전 파드가 옛 이름으로 세는 개수와, 접수된 뒤 서버가 세는 개수.
-    private val blockedOneCount = """{"blocked":1}"""
+    // 접수된 뒤 서버가 세는 개수.
     private val plannedOneCount = """{"planned":1}"""
 
     /** One work task as the backend serialises it, for the read-side tests. */
@@ -173,6 +172,130 @@ class ChatTaskReviewAnswerTest {
             ChatTaskEmptiness.FILTERED,
             ChatTaskFilter(ChatTaskStatus.UNKNOWN, hideFinished = true).emptiness(ledger),
         )
+    }
+
+    // ── 패널이 선 자리 ─────────────────────────────────────────────────────
+
+    // 선 자리는 뷰모델이 들고 있다 — 탭을 옮기면 채팅 화면이 조립에서 빠지므로
+    // 화면이 들고 있던 자리는 사라진다. 여기서는 그 자리가 어떻게 움직이는지와,
+    // 움직이는 데 서버가 필요하지 않다는 것을 본다.
+    @Test
+    fun thePanelStandsOnTheListWithTheWholeLedgerUntilSomebodyMovesIt() = runTest {
+        val vm = ChatViewModel(api())
+
+        val start = vm.panel.value
+        assertTrue("패널은 열린 채로 시작한다", start.open)
+        assertEquals("작업 기록 전체가 보인다", ChatTaskFilter(), start.filter)
+        assertNull("목록에 서 있다", start.openTaskId)
+
+        vm.openTask("t2")
+        assertEquals("t2", vm.panel.value.openTaskId)
+        vm.narrowTasks(ChatTaskFilter(ChatTaskStatus.REVIEW, hideFinished = true))
+        vm.togglePanel()
+
+        assertEquals("t2", vm.panel.value.openTaskId)
+        assertEquals(ChatTaskFilter(ChatTaskStatus.REVIEW, hideFinished = true), vm.panel.value.filter)
+        assertFalse(vm.panel.value.open)
+        // 자리를 옮기는 것은 읽는 것이 아니다 — 상세를 열어도 아무 요청이 나가지
+        // 않고, 어느 읽기를 할지는 화면이 정한다.
+        assertEquals(0, server.requestCount)
+    }
+
+    // 뒤로는 목록으로 돌아간다 — 좁혀 둔 것은 그대로이므로 돌아온 목록이 떠날 때
+    // 보던 그 목록이다.
+    @Test
+    fun closingATaskGoesBackToTheListAndLeavesTheNarrowingAlone() = runTest {
+        val vm = ChatViewModel(api())
+        vm.narrowTasks(ChatTaskFilter(hideFinished = true))
+        vm.openTask("t4")
+
+        vm.closeTask()
+
+        assertNull(vm.panel.value.openTaskId)
+        assertTrue("끝난 작업 숨김은 상세를 닫는 것과 다른 선택이다", vm.panel.value.filter.hideFinished)
+        assertEquals(0, server.requestCount)
+    }
+
+    // 레일이 선 칸도 같은 자리에 함께 있다. 화면이 들고 있으면 탭을 떠날 때
+    // ① 로 되감겨, 상세는 열려 있는데 창은 대화에 서 있는 어긋난 자리가 된다.
+    @Test
+    fun theRailStandsOnTheConversationUntilSomebodyStepsForward() = runTest {
+        val vm = ChatViewModel(api())
+
+        assertEquals("레일은 대화에서 시작한다", ChatRailStage.Chat, vm.panel.value.railStage)
+
+        vm.stepRail(ChatRailStage.List)
+        assertEquals(ChatRailStage.List, vm.panel.value.railStage)
+        vm.stepRail(ChatRailStage.Chat)
+        assertEquals("뒤로도 같은 길이다", ChatRailStage.Chat, vm.panel.value.railStage)
+        // 칸을 옮기는 것은 읽는 것이 아니다.
+        assertEquals(0, server.requestCount)
+    }
+
+    // 상세로 들어가는 것은 레일에서 ③ 으로 가는 것이기도 하다 — 둘이 따로 움직이면
+    // 탭을 다녀왔을 때 열어 둔 상세가 창 밖에 서 있다(AC10).
+    @Test
+    fun steppingIntoATaskStandsTheRailOnItsDetail() = runTest {
+        val vm = ChatViewModel(api())
+        vm.stepRail(ChatRailStage.List)
+
+        vm.openTask("t2")
+
+        assertEquals("t2", vm.panel.value.openTaskId)
+        assertEquals(ChatRailStage.Detail, vm.panel.value.railStage)
+        assertEquals(0, server.requestCount)
+    }
+
+    // 상세가 닫히면 레일도 목록으로 물러난다 — 작업이 기록에서 사라져 닫히는
+    // 경우가 있어, 그대로 두면 빈 상세 칸이 창에 서 있게 된다.
+    @Test
+    fun closingATaskStepsTheRailBackToTheList() = runTest {
+        val vm = ChatViewModel(api())
+        vm.openTask("t4")
+
+        vm.closeTask()
+
+        assertNull(vm.panel.value.openTaskId)
+        assertEquals(ChatRailStage.List, vm.panel.value.railStage)
+    }
+
+    // 다만 대화 칸에 서 있는 사람을 끌어오지는 않는다 — 열어 둔 작업이 조용히
+    // 닫히는 일이 창을 움직이는 일이 되어서는 안 된다.
+    @Test
+    fun closingATaskFromTheConversationLeavesTheRailAlone() = runTest {
+        val vm = ChatViewModel(api())
+        vm.openTask("t4")
+        vm.stepRail(ChatRailStage.Chat)
+
+        vm.closeTask()
+
+        assertNull(vm.panel.value.openTaskId)
+        assertEquals(ChatRailStage.Chat, vm.panel.value.railStage)
+    }
+
+    // 작업 기록을 다시 읽는 것은 자리를 움직이지 않는다 — 폴링이 한 바퀴 돌 때마다
+    // 열어 둔 상세가 닫히거나 좁힌 목록이 넓어지면 안 된다.
+    @Test
+    fun readingTheLedgerAgainDoesNotMoveWhereThePanelStands() = runTest {
+        val vm = ChatViewModel(api())
+        vm.openTask("t2")
+        vm.narrowTasks(ChatTaskFilter(status = ChatTaskStatus.REVIEW))
+
+        server.enqueue(
+            MockResponse().setBody(
+                tasksJson(
+                    listOf(
+                        taskJson("t2", ChatTaskStatus.REVIEW),
+                        taskJson("t3", ChatTaskStatus.RUNNING),
+                    ).joinToString(","),
+                ),
+            ),
+        )
+        vm.loadTasks()
+
+        assertEquals(listOf("t2", "t3"), vm.tasks.value.tasks.map { it.id })
+        assertEquals("t2", vm.panel.value.openTaskId)
+        assertEquals(ChatTaskStatus.REVIEW, vm.panel.value.filter.status)
     }
 
     // ── 저장하는 것: 사용자가 쓴 그 문장, 그 작업 ──────────────────────────
@@ -342,11 +465,11 @@ class ChatTaskReviewAnswerTest {
             MockResponse().setBody(
                 tasksJson(
                     tasks = taskJson(
-                        "t1", "blocked",
+                        "t1", "review",
                         extra = ""","waiting":{"turn_id":7,"request":"이거 해 줘","question":"어디까지?"},""" +
                             """"turns_total":3""",
                     ),
-                    counts = """{"blocked":1}""",
+                    counts = """{"review":1}""",
                 ),
             ),
         )
@@ -480,7 +603,7 @@ class ChatTaskReviewAnswerTest {
         server.enqueue(
             MockResponse().setBody(
                 tasksJson(
-                    tasks = """{"id":"t-42","title":"작업","status":"blocked",""" +
+                    tasks = """{"id":"t-42","title":"작업","status":"review",""" +
                         """"choices":[{"label":"지금 유효한 선택","request_text":"지금 기준의 문장"}],""" +
                         """"choice_turn_id":9}""",
                 ),
@@ -565,43 +688,6 @@ class ChatTaskReviewAnswerTest {
         assertFalse(ChatTaskStatus.needsAttention(received.status))
     }
 
-    /**
-     * 구버전 데이터와 접수 기능이 함께 걸리는 자리. 옛 이름(`blocked`)으로 적힌
-     * 작업도 화면에는 「검토」 하나로 서므로 그 자리에서 요청을 제출할 수 있고,
-     * 제출 뒤에 보이는 상태는 **서버가 답한 그 값**이다.
-     *
-     * 접수는 플랫폼이 자기가 들고 있는 값을 보고 같은 트랜잭션에서 적는 것이므로
-     * 읽는 쪽의 접기가 그것을 대신하지 않는다 — 서버가 옮기지 않았으면 화면도
-     * 「검토」에 남고, 앱이 「예정」을 꾸며 내지 않는다. 두 갈래를 한 테스트에서 본다.
-     */
-    @Test
-    fun aLegacyBlockedTaskSubmitsAsReviewAndShowsOnlyWhatTheServerAnswers() = runTest {
-        val vm = ChatViewModel(api())
-        // 구버전 파드가 옛 이름으로 답한다 — 화면에는 검토 하나로 선다.
-        server.enqueue(MockResponse().setBody(tasksJson(tasks = taskJson("t-old", "blocked"), counts = blockedOneCount)))
-        vm.loadTasks()
-        assertEquals(ChatTaskStatus.REVIEW, vm.tasks.value.tasks.single().status)
-        assertEquals(1, vm.tasks.value.counts[ChatTaskStatus.REVIEW])
-        assertFalse(vm.tasks.value.counts.containsKey("blocked"))
-
-        // ① 서버가 접수해 「예정」을 답하면 그대로 보인다.
-        server.enqueue(MockResponse().setResponseCode(201).setBody(storedJson("이거 해 줘")))
-        server.enqueue(MockResponse().setBody(tasksJson(tasks = taskJson("t-old", "planned"), counts = plannedOneCount)))
-        vm.runTaskReviewAnswer(task(id = "t-old"), "app-1", "이거 해 줘", 0L, {})
-        assertEquals(ChatTaskStatus.PLANNED, vm.tasks.value.tasks.single().status)
-
-        // ② 서버가 옛 값을 그대로 들고 있으면 접기만 걸려 「검토」에 남는다 —
-        //    제출했다는 사실이 상태를 옮기지 않는다.
-        server.enqueue(MockResponse().setResponseCode(201).setBody(storedJson("한 번 더", turnId = 2)))
-        server.enqueue(MockResponse().setBody(tasksJson(tasks = taskJson("t-old", "blocked"), counts = blockedOneCount)))
-        vm.runTaskReviewAnswer(task(id = "t-old"), "app-2", "한 번 더", 0L, {})
-        assertEquals(ChatTaskStatus.REVIEW, vm.tasks.value.tasks.single().status)
-        assertEquals(1, vm.tasks.value.counts[ChatTaskStatus.REVIEW])
-        assertEquals(0, vm.tasks.value.counts[ChatTaskStatus.PLANNED])
-        // 어느 갈래에서도 「차단」 칩·개수가 돌아오지 않는다.
-        assertEquals(ChatTaskStatus.order.toSet(), vm.tasks.value.counts.keys)
-    }
-
     // 앱은 상태를 스스로 옮기지 않는다. 저장은 성공했지만 서버가 여전히
     // 「검토」를 답하면 화면도 「검토」다 — 플랫폼이 접수하지 않은 전이를 앱이
     // 지어내지 않는다.
@@ -676,10 +762,10 @@ class ChatTaskReviewAnswerTest {
         server.enqueue(
             MockResponse().setBody(
                 tasksJson(
-                    tasks = """{"id":"t1","title":"작업","status":"blocked",""" +
+                    tasks = """{"id":"t1","title":"작업","status":"review",""" +
                         """"choices":[{"label":"CI 로그 확인","request_text":"CI 로그를 확인해 줘."}],""" +
                         """"choice_turn_id":4}""",
-                    counts = """{"blocked":1}""",
+                    counts = """{"review":1}""",
                 ),
             ),
         )

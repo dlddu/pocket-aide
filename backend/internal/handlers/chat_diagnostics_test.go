@@ -54,6 +54,8 @@ func newDiagEnv(t *testing.T) *diagEnv {
 type diagReadBody struct {
 	Events           []chat.DiagnosticEvent `json:"events"`
 	Count            int                    `json:"count"`
+	Dropped          int                    `json:"dropped"`
+	Capacity         int                    `json:"capacity"`
 	RetentionSeconds int                    `json:"retention_seconds"`
 }
 
@@ -119,6 +121,9 @@ func TestChatDiagnosticsFollowCallerOwnersRecords(t *testing.T) {
 	}
 	if got.RetentionSeconds != int(chat.DiagnosticsRetention.Seconds()) {
 		t.Fatalf("retention = %d", got.RetentionSeconds)
+	}
+	if got.Capacity != chat.DiagnosticsPerUserCap || got.Dropped != 0 {
+		t.Fatalf("capacity/dropped = %d/%d, want %d/0", got.Capacity, got.Dropped, chat.DiagnosticsPerUserCap)
 	}
 
 	if other := env.read(bobKey.Key); other.Count != 0 {
@@ -244,4 +249,85 @@ func TestChatDiagnosticsBoundsTheBatch(t *testing.T) {
 	}
 
 	expectCode(t, env.do(http.MethodPost, "/api/chat/diagnostics", "oidc-alice", "not json"), http.StatusBadRequest, "invalid body")
+}
+
+// A press that landed a few pixels under the bubble, on the rule, or on the
+// button floating over the list's corner reaches the reader as the zone and
+// the surface it happened on — the four cases the first round of this could
+// not tell apart, because it recorded the layer and not the place.
+func TestChatDiagnosticsCarryTheZoneAndTheNewSurfaces(t *testing.T) {
+	env := newDiagEnv(t)
+	key := env.issue("alice", "homelab-k3s-mcp")
+	at := env.now.UnixMilli()
+
+	if got := env.record("alice", []chat.DiagnosticEvent{
+		{At: at, Kind: "pointer_down", Surface: "list", Zone: "below_8dp", BubbleHeight: "gt_2vp"},
+		{At: at + 1, Kind: "pointer_down", Surface: "bubble", Zone: "rule", BubbleHeight: "gt_2vp"},
+		{At: at + 2, Kind: "pointer_down", Surface: "list_end_button", Zone: "chip"},
+		{At: at + 3, Kind: "pointer_down", Surface: "my_bubble", Zone: "text"},
+		{At: at + 4, Kind: "pointer_down", Surface: "queued_bubble", Zone: "inside"},
+		{At: at + 5, Kind: "pointer_down", Surface: "avatar", Zone: "outside"},
+		{At: at + 6, Kind: "pointer_down", Surface: "link", Zone: "text", Target: "9f2c41ab"},
+	}); got.Kept != 7 {
+		t.Fatalf("record = %+v, want all 7 kept", got)
+	}
+
+	read := env.read(key.Key)
+	if read.Count != 7 {
+		t.Fatalf("stored = %d, want 7", read.Count)
+	}
+	for i, want := range []struct{ surface, zone string }{
+		{"list", "below_8dp"},
+		{"bubble", "rule"},
+		{"list_end_button", "chip"},
+		{"my_bubble", "text"},
+		{"queued_bubble", "inside"},
+		{"avatar", "outside"},
+		{"link", "text"},
+	} {
+		if read.Events[i].Surface != want.surface || read.Events[i].Zone != want.zone {
+			t.Fatalf("event %d = %s/%s, want %s/%s", i, read.Events[i].Surface, read.Events[i].Zone, want.surface, want.zone)
+		}
+	}
+
+	// A zone outside the vocabulary is still refused — a coordinate must not
+	// reach the buffer through the new field.
+	if got := env.record("alice", []chat.DiagnosticEvent{
+		{At: at + 7, Kind: "pointer_down", Surface: "bubble", Zone: "x=412,y=908"},
+	}); got.Kept != 0 || got.Dropped != 1 {
+		t.Fatalf("coordinate zone = %+v, want refused", got)
+	}
+}
+
+// Filling the window past the cap says so rather than looking like a trial
+// that simply began later. Not knowing that is why the first trial could not
+// be read: its beginning had been pushed out in silence.
+func TestChatDiagnosticsReportSaturation(t *testing.T) {
+	env := newDiagEnv(t)
+	key := env.issue("alice", "homelab-k3s-mcp")
+	at := env.now.UnixMilli()
+
+	over := 20
+	for sent := 0; sent < chat.DiagnosticsPerUserCap+over; sent += chat.DiagnosticsMaxBatch {
+		batch := make([]chat.DiagnosticEvent, chat.DiagnosticsMaxBatch)
+		for i := range batch {
+			batch[i] = chat.DiagnosticEvent{At: at + int64(sent+i), Kind: "pointer_down", Surface: "text", Zone: "text"}
+		}
+		env.record("alice", batch)
+	}
+
+	read := env.read(key.Key)
+	if read.Count != chat.DiagnosticsPerUserCap {
+		t.Fatalf("count = %d, want the cap %d", read.Count, chat.DiagnosticsPerUserCap)
+	}
+	if read.Dropped <= 0 {
+		t.Fatalf("dropped = %d, want the saturation to be reported", read.Dropped)
+	}
+
+	// Clearing is how a trial starts from nothing — the events and the count of
+	// what was pushed out go together.
+	expectCode(t, env.do(http.MethodDelete, "/api/chat/diagnostics", "oidc-alice", nil), http.StatusNoContent, "alice clears")
+	if cleared := env.read(key.Key); cleared.Count != 0 || cleared.Dropped != 0 {
+		t.Fatalf("after clearing = %+v, want an empty buffer and no drops", cleared)
+	}
 }

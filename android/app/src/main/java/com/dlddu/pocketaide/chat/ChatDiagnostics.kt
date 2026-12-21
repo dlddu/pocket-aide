@@ -1,7 +1,10 @@
 package com.dlddu.pocketaide.chat
 
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.dlddu.pocketaide.api.ApiClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -31,6 +34,7 @@ data class ChatDiagnosticEvent(
     val travel: String? = null,
     val duration: String? = null,
     val reason: String? = null,
+    val zone: String? = null,
     val streaming: Boolean? = null,
     val scrolling: Boolean? = null,
     val ok: Boolean? = null,
@@ -60,6 +64,128 @@ object ChatDiagnosticSurface {
     const val TEXT = "text"
     const val LINK = "link"
     const val CHIP = "chip"
+    const val MY_BUBBLE = "my_bubble"
+    const val QUEUED_BUBBLE = "queued_bubble"
+    const val AVATAR = "avatar"
+    const val LIST_END_BUTTON = "list_end_button"
+}
+
+/**
+ * Where the pointer landed, measured against the bubble it landed on or near.
+ *
+ * The first round of this instrumentation recorded which layer saw the pointer
+ * but not where, so it could not tell a tap that hit the copy chip from one
+ * that hit the rule a few pixels above it or the gap a few pixels below the
+ * bubble — three different faults that all read as "the copy button did
+ * nothing". Only the bucket is recorded, never the coordinate.
+ */
+object ChatDiagnosticZone {
+    const val TEXT = "text"
+    const val RULE = "rule"
+    const val CHIP = "chip"
+
+    /** Inside the bubble but on none of its parts — its padding. */
+    const val INSIDE = "inside"
+
+    /** Below the bubble's bottom edge, within the touch slop. */
+    const val BELOW_8DP = "below_8dp"
+    const val BELOW_24DP = "below_24dp"
+
+    /** On no bubble and not just under one. */
+    const val OUTSIDE = "outside"
+}
+
+/** The two distances [chatZoneAt] sorts a miss below a bubble into. */
+val ChatZoneNear: Dp = 8.dp
+val ChatZoneFar: Dp = 24.dp
+
+/**
+ * Where one bubble's parts are, in the window's coordinates.
+ *
+ * A message bubble of the user's own has no rule and no chip, so those stay
+ * null and no gesture can be sorted into a part the bubble does not have.
+ */
+data class ChatBubbleZones(
+    val bubble: Rect,
+    val text: Rect? = null,
+    val rule: Rect? = null,
+    val chip: Rect? = null,
+)
+
+/**
+ * Sorts [point] into a zone against whichever bubble it is on, or under.
+ *
+ * Containment wins over proximity: a point inside a bubble is that bubble's,
+ * and only a point on no bubble at all is measured against the nearest bubble
+ * edge above it. The two thresholds are the distances that decide a near miss —
+ * the touch slop, and the distance past which the gesture was never aimed here.
+ */
+fun chatZoneAt(zones: List<ChatBubbleZones>, point: Offset, nearPx: Float, farPx: Float): String {
+    for (z in zones) {
+        if (z.text?.contains(point) == true) return ChatDiagnosticZone.TEXT
+        if (z.rule?.contains(point) == true) return ChatDiagnosticZone.RULE
+        if (z.chip?.contains(point) == true) return ChatDiagnosticZone.CHIP
+        if (z.bubble.contains(point)) return ChatDiagnosticZone.INSIDE
+    }
+    var nearest = Float.MAX_VALUE
+    for (z in zones) {
+        if (point.x < z.bubble.left || point.x > z.bubble.right) continue
+        val below = point.y - z.bubble.bottom
+        if (below >= 0f && below < nearest) nearest = below
+    }
+    return when {
+        nearest <= nearPx -> ChatDiagnosticZone.BELOW_8DP
+        nearest <= farPx -> ChatDiagnosticZone.BELOW_24DP
+        else -> ChatDiagnosticZone.OUTSIDE
+    }
+}
+
+/**
+ * The bubbles on screen and where their parts are.
+ *
+ * Every probe reads this at pointer time rather than at composition time, so a
+ * list that scrolled between the two is not answered from a stale frame. The
+ * keys are the bubbles' own handles and nothing about the message: this holds
+ * geometry, never content.
+ */
+class ChatBubbleZoneRegistry {
+    private val entries = LinkedHashMap<Any, ChatBubbleZones>()
+
+    fun put(key: Any, zones: ChatBubbleZones) {
+        synchronized(entries) { entries[key] = zones }
+    }
+
+    fun remove(key: Any) {
+        synchronized(entries) { entries.remove(key) }
+    }
+
+    fun zoneAt(point: Offset, nearPx: Float, farPx: Float): String {
+        val snapshot = synchronized(entries) { entries.values.toList() }
+        return chatZoneAt(snapshot, point, nearPx, farPx)
+    }
+}
+
+/**
+ * One bubble's entry in the registry, filled part by part as the layout
+ * reports each one, so a bubble is never half-registered under a stale rect.
+ */
+class ChatBubbleZoneHandle(private val registry: ChatBubbleZoneRegistry) {
+    private var zones = ChatBubbleZones(Rect.Zero)
+
+    fun bubble(rect: Rect) = push(zones.copy(bubble = rect))
+
+    fun text(rect: Rect) = push(zones.copy(text = rect))
+
+    fun rule(rect: Rect) = push(zones.copy(rule = rect))
+
+    fun chip(rect: Rect) = push(zones.copy(chip = rect))
+
+    fun forget() = registry.remove(this)
+
+    private fun push(next: ChatBubbleZones) {
+        zones = next
+        registry.put(this, next)
+    }
 }
 
 /**
@@ -166,10 +292,11 @@ class ApiChatDiagnostics(
     }
 
     companion object {
-        // One gesture is three or four events, so a handful of gestures go in
-        // one request; holding more than this would keep notes the trial has
-        // moved past.
-        const val FLUSH_AT = 8
+        // One gesture now crosses six probed surfaces and can be a dozen
+        // events, so a batch is a gesture or two rather than a handful.
+        // HOLD_AT stays under the server's per-batch cap: a flush that sent
+        // more than that would have its tail dropped without saying so.
+        const val FLUSH_AT = 16
         const val HOLD_AT = 64
     }
 }
@@ -180,6 +307,9 @@ val LocalChatDiagnostics = staticCompositionLocalOf<ChatDiagnosticsRecorder> { N
 /** The message list's viewport height, for the bubble-height bucket. */
 val LocalChatViewportHeight = staticCompositionLocalOf { Dp.Unspecified }
 
+/** Where the bubbles are, for the zone bucket. */
+val LocalChatBubbleZones = staticCompositionLocalOf { ChatBubbleZoneRegistry() }
+
 suspend fun ApiClient.postChatDiagnostics(events: List<ChatDiagnosticEvent>) {
     post(
         "/api/chat/diagnostics",
@@ -189,5 +319,12 @@ suspend fun ApiClient.postChatDiagnostics(events: List<ChatDiagnosticEvent>) {
     )
 }
 
-/** Forgets what this user's screen recorded, so a trial starts from nothing. */
+/**
+ * Forgets what this user's screen recorded, so a trial starts from nothing.
+ *
+ * The chat screen calls this as it opens. The first round of this
+ * instrumentation did not, and a buffer that had been filling since the last
+ * trial pushed the beginning of the new one out of the cap before anybody
+ * read it — the part that says where the gesture started is the first to go.
+ */
 suspend fun ApiClient.clearChatDiagnostics() = delete("/api/chat/diagnostics")
