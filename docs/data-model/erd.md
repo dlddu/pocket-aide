@@ -7,6 +7,7 @@ erDiagram
     approval_caller_keys ||--o{ approval_requests : caller_key_id
     approval_caller_keys ||--o{ commit_status_requests : caller_key_id
     approval_caller_keys ||--o{ external_notifications : caller_key_id
+    chat_messages ||--o{ chat_message_attachments : message_id
     chat_sessions ||--o{ chat_attachments : session_id
     chat_sessions ||--o{ chat_messages : session_id
     routine_steps ||--o{ routine_step_checks : step_id
@@ -119,6 +120,19 @@ erDiagram
 | 인덱스 | 컬럼 | UNIQUE | 조건 |
 | --- | --- | --- | --- |
 | `idx_chat_messages_session` | `session_id`, `id` | NO | - |
+
+### `chat_message_attachments`
+
+의미: [`chat.MessageAttachment`](../../backend/internal/chat/store.go)
+
+| 컬럼 | 타입 | NULL | 키 |
+| --- | --- | --- | --- |
+| `message_id` | INTEGER | NO | PK, FK → chat_messages.id |
+| `position` | INTEGER | NO | PK |
+| `filename` | TEXT | NO |  |
+| `kind` | TEXT | NO |  |
+| `bytes` | INTEGER | NO |  |
+| `sha256` | TEXT | NO |  |
 
 ### `chat_attachments`
 

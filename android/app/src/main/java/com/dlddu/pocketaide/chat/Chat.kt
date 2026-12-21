@@ -26,12 +26,35 @@ data class ChatConversation(
     @SerialName("session_id") val sessionId: String = "",
 )
 
+/**
+ * One file a sent message carried, as the history remembers it.
+ *
+ * Not the same thing as [ChatAttachment], which is a file on the composer
+ * waiting to be sent and can still be removed. This one is a record: the send
+ * already happened, the transfer copy is gone or going, and what is left says
+ * *which* file it was. There is no id because there is nothing left to name —
+ * the bytes are deleted twenty-four hours after the upload.
+ */
+@Serializable
+data class SentAttachment(
+    val filename: String = "",
+    val kind: String = "",
+    val bytes: Long = 0,
+    val sha256: String = "",
+)
+
 @Serializable
 data class ChatMessage(
     val id: Long,
     val role: String,
     val content: String,
     @SerialName("created_at") val createdAt: Long = 0,
+    /**
+     * What this message carried, empty for the messages that carried nothing —
+     * which is every message an older backend returns, since the field is
+     * absent there rather than empty.
+     */
+    val attachments: List<SentAttachment> = emptyList(),
 ) {
     val isMine: Boolean get() = role == ROLE_USER
 
