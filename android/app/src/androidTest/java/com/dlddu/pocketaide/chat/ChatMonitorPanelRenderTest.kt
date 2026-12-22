@@ -77,7 +77,9 @@ class ChatMonitorPanelRenderTest {
                     onSend = {},
                     onSync = {},
                     onRefresh = {},
+                    onArchiveRequested = {},
                     onDismissNotice = {},
+                    onDismissArchiveError = {},
                     onCancelQueued = {},
                     listState = rememberLazyListState(),
                     panelOpen = true,
@@ -113,6 +115,10 @@ class ChatMonitorPanelRenderTest {
                     materials = ChatTaskMaterialsUiState(),
                     onLoadMaterials = {},
                     onRetryMaterials = {},
+                    manualApproval = ChatTaskManualApprovalUiState(),
+                    onLoadManualApproval = {},
+                    onRetryManualApproval = {},
+                    onRequestManualApproval = { _, _ -> },
                     onStoreRequest = {},
                 )
             }
