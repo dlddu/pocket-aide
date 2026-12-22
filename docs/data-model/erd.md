@@ -7,12 +7,14 @@ erDiagram
     approval_caller_keys ||--o{ approval_requests : caller_key_id
     approval_caller_keys ||--o{ commit_status_requests : caller_key_id
     approval_caller_keys ||--o{ external_notifications : caller_key_id
+    chat_sessions ||--o{ chat_attachments : session_id
     chat_sessions ||--o{ chat_messages : session_id
     routine_steps ||--o{ routine_step_checks : step_id
     routines ||--o{ routine_steps : routine_id
     users ||--o{ affirmations : user_id
     users ||--o{ approval_caller_keys : user_id
     users ||--o{ approval_requests : user_id
+    users ||--o{ chat_attachments : user_id
     users ||--o{ chat_sessions : user_id
     users ||--o{ commit_status_requests : user_id
     users ||--o{ device_tokens : user_id
@@ -118,6 +120,25 @@ erDiagram
 | --- | --- | --- | --- |
 | `idx_chat_messages_session` | `session_id`, `id` | NO | - |
 
+### `chat_attachments`
+
+의미: [`chat.Attachment`](../../backend/internal/chat/attachments.go)
+
+| 컬럼 | 타입 | NULL | 키 |
+| --- | --- | --- | --- |
+| `id` | TEXT | YES | PK |
+| `user_id` | INTEGER | NO | FK → users.id |
+| `session_id` | INTEGER | NO | FK → chat_sessions.id |
+| `filename` | TEXT | NO |  |
+| `kind` | TEXT | NO |  |
+| `bytes` | INTEGER | NO |  |
+| `sha256` | TEXT | NO |  |
+| `created_at` | INTEGER | NO |  |
+
+| 인덱스 | 컬럼 | UNIQUE | 조건 |
+| --- | --- | --- | --- |
+| `idx_chat_attachments_created` | `created_at` | NO | - |
+
 ### `chat_sessions`
 
 의미: [`chat.Session`](../../backend/internal/chat/store.go)
@@ -135,6 +156,7 @@ erDiagram
 | `queued_content` | TEXT | YES |  |
 | `queued_at` | INTEGER | YES |  |
 | `queued_id` | TEXT | YES |  |
+| `queued_attachments` | TEXT | YES |  |
 
 | 인덱스 | 컬럼 | UNIQUE | 조건 |
 | --- | --- | --- | --- |

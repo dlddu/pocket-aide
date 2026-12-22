@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -26,12 +27,14 @@ import (
 // whose turns are framed by `\x1esession-platform input|output|end seq=N` lines.
 
 const (
-	// workloadCodex is session-platform's chat Codex type. It was "codex"
-	// until the platform split Codex into codex-chat and codex-task
-	// (session-platform AC-J1, 2026-11-07); a session made before the rename
-	// can still be listed under the old name, so adoption accepts both.
-	workloadCodex       = "codex-chat"
-	legacyWorkloadCodex = "codex"
+	// workloadCodex is the name a create request gives session-platform's chat
+	// Codex type. The platform takes it but has listed the session as
+	// codex-manager since its 2026-11-17 rename (session-platform AC-J1), and
+	// called the type "codex" before 2026-11-07. Adoption reads the list, so
+	// it accepts all three.
+	workloadCodex        = "codex-chat"
+	workloadCodexManager = "codex-manager"
+	legacyWorkloadCodex  = "codex"
 	// chatPlugin is the marketplace bundle whose skills the chat session runs
 	// with. The platform installs only what the create request names — it has
 	// no default for codex-chat since session-platform AC-A5 (2026-11-14).
@@ -109,12 +112,22 @@ func (e *PlatformError) Error() string {
 // Platform is the slice of *sessions.Client the engine uses.
 type Platform interface {
 	Do(ctx context.Context, method, path string, body []byte) (int, []byte, error)
+	// Upload streams a binary body — one photo — to the platform. It is
+	// separate from Do because Do takes the body as bytes, and a 10 MiB photo
+	// held whole in memory per send is exactly what streaming avoids.
+	Upload(ctx context.Context, path string, body io.Reader) (int, []byte, error)
 }
 
 // Pending is a reply still being written.
+//
+// quiet marks a hold that is not a reply at all — an action that needs the
+// session to itself for a moment (ArchiveSession). Pending leaves those out,
+// because an app that drew one would show a reply being written where none is.
 type Pending struct {
 	Content   string `json:"content"`
 	StartedAt int64  `json:"started_at"`
+
+	quiet bool
 }
 
 // PluginRefresh is session-platform's answer to a plugin refresh.
@@ -129,9 +142,14 @@ type PluginRefresh struct {
 type Engine struct {
 	store    *Store
 	platform Platform
-	logger   *slog.Logger
-	poll     time.Duration
-	now      func() time.Time
+	// attachments holds this server's transfer copies of a message's photos
+	// until the write that names them goes out (attachments.go). Nil in a
+	// deployment without them: a message that names one is then refused rather
+	// than sent with its photos missing.
+	attachments *Attachments
+	logger      *slog.Logger
+	poll        time.Duration
+	now         func() time.Time
 	// followOutage is how long a follow keeps retrying a platform that stays
 	// unreadable before it gives the turn up (defaultFollowOutage).
 	followOutage time.Duration
@@ -181,6 +199,17 @@ func (e *Engine) WithCatchUpEvery(d time.Duration) *Engine {
 	return e
 }
 
+// WithAttachments gives the engine the store its sends upload photos from
+// (attachments.go). Without it a message naming an attachment is refused.
+func (e *Engine) WithAttachments(a *Attachments) *Engine {
+	e.attachments = a
+	return e
+}
+
+// Attachments is the store sends upload from, for the handlers that put photos
+// into it and take them out again.
+func (e *Engine) Attachments() *Attachments { return e.attachments }
+
 // WithPoll shortens the transcript poll for tests.
 func (e *Engine) WithPoll(d time.Duration) *Engine {
 	e.poll = d
@@ -221,20 +250,27 @@ func turnContext(ctx context.Context) context.Context {
 func (e *Engine) Pending(userID int64) *Pending {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if p, ok := e.turns[userID]; ok {
+	if p, ok := e.turns[userID]; ok && !p.quiet {
 		copied := *p
 		return &copied
 	}
 	return nil
 }
 
-func (e *Engine) claim(userID int64) bool {
+func (e *Engine) claim(userID int64) bool { return e.hold(userID, false) }
+
+// claimQuiet takes the same one-at-a-time hold as claim for something that is
+// not a reply, so no turn can start under it and the apps are not told a reply
+// is being written.
+func (e *Engine) claimQuiet(userID int64) bool { return e.hold(userID, true) }
+
+func (e *Engine) hold(userID int64, quiet bool) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if _, busy := e.turns[userID]; busy {
 		return false
 	}
-	e.turns[userID] = &Pending{StartedAt: e.now().Unix()}
+	e.turns[userID] = &Pending{StartedAt: e.now().Unix(), quiet: quiet}
 	return true
 }
 
@@ -266,7 +302,7 @@ func (e *Engine) resetPending(userID int64) {
 // Send stores the user's message, hands it to the codex session and follows
 // the reply in the background; the reply lands in chat_messages when the
 // turn ends. One turn per user at a time.
-func (e *Engine) Send(ctx context.Context, userID int64, content string) (Message, error) {
+func (e *Engine) Send(ctx context.Context, userID int64, content string, attachments ...Attachment) (Message, error) {
 	if !e.claim(userID) {
 		return Message{}, ErrBusy
 	}
@@ -280,7 +316,7 @@ func (e *Engine) Send(ctx context.Context, userID int64, content string) (Messag
 	if err != nil {
 		return Message{}, err
 	}
-	sessionID, offset := conv.platformSessionID, conv.transcriptOffset
+	sessionID, offset := conv.PlatformSessionID, conv.transcriptOffset
 	if sessionID != "" {
 		// A turn this server lost track of (a restart mid-reply, or a follow
 		// that gave up while the turn kept running) is finished first, so the
@@ -301,13 +337,16 @@ func (e *Engine) Send(ctx context.Context, userID int64, content string) (Messag
 			return Message{}, err
 		}
 	}
-	status, body, err := e.write(ctx, sessionID, content)
+	status, body, err := e.writeWithAttachments(ctx, sessionID, content, attachments)
 	if err == nil && status == http.StatusNotFound {
 		// The platform session is gone (deleted or reclaimed): start a new one.
+		// The photos went to the old pod, so they are uploaded again to the new
+		// one before the write that names them — content addressing on the
+		// platform side makes a repeat upload the same file (AC-J5).
 		if sessionID, offset, err = e.openSession(ctx, userID, conv.ID); err != nil {
 			return Message{}, err
 		}
-		status, body, err = e.write(ctx, sessionID, content)
+		status, body, err = e.writeWithAttachments(ctx, sessionID, content, attachments)
 	}
 	if err != nil {
 		return Message{}, err
@@ -388,7 +427,7 @@ func (e *Engine) finishTurn(ctx context.Context, userID, convID int64, sessionID
 // first, a platform that does not take mid-turn messages — leaves the
 // message for the caller to queue instead, so it is never lost.
 func (e *Engine) steer(ctx context.Context, sessionID, content string) (bool, error) {
-	answer, status, err := e.steerPlatform(ctx, sessionID, content, "", 0)
+	answer, status, err := e.steerPlatform(ctx, sessionID, content, "", 0, "")
 	if err != nil {
 		return false, err
 	}
@@ -437,11 +476,18 @@ type steerTarget struct {
 // makes the platform resolve that receipt before writing anything and refuse,
 // with the receipt's own state, rather than reaching another request's turn.
 func (e *Engine) steerPlatform(
-	ctx context.Context, sessionID, content, ticket string, seq int,
+	ctx context.Context, sessionID, content, ticket string, seq int, lane string,
 ) (steerAnswer, int, error) {
 	payload := map[string]any{"text": content}
 	if ticket != "" {
 		payload["ticket"] = ticket
+		// The lane the receipt belongs to (platform AC-J9 2026-12-07). Only the
+		// monitor's is named: the parent is the platform's default, so a parent
+		// intent keeps the body it has always sent and a platform that predates
+		// lanes still takes it.
+		if lane == RequestLaneMonitor {
+			payload["lane"] = lane
+		}
 		// Only when the write told us one. A turn number this server never
 		// kept must not be invented: the platform holds a caller to a number
 		// it supplies, and a wrong one is a refusal rather than a guess.
@@ -478,8 +524,8 @@ func (e *Engine) steerPlatform(
 //
 // At most one message waits at a time; a second arrival while one is already
 // queued is ErrQueueFull.
-func (e *Engine) Queue(ctx context.Context, userID int64, content string) (Message, *QueuedMessage, error) {
-	msg, err := e.Send(ctx, userID, content)
+func (e *Engine) Queue(ctx context.Context, userID int64, content string, attachments ...Attachment) (Message, *QueuedMessage, error) {
+	msg, err := e.Send(ctx, userID, content, attachments...)
 	if err == nil {
 		return msg, nil, nil
 	}
@@ -490,9 +536,13 @@ func (e *Engine) Queue(ctx context.Context, userID int64, content string) (Messa
 	if cErr != nil {
 		return Message{}, nil, cErr
 	}
-	// The reply in progress may take the message and change course with it.
-	if conv.platformSessionID != "" {
-		applied, sErr := e.steer(ctx, conv.platformSessionID, content)
+	// The reply in progress may take the message and change course with it —
+	// but mid-turn delivery carries text only, so a message with photos is not
+	// offered to it at all. The platform refuses such a steer itself (422,
+	// session-platform AC-J5), and this skips the round trip that would only be
+	// refused: the message goes to the queue with its photos still attached.
+	if conv.PlatformSessionID != "" && len(attachments) == 0 {
+		applied, sErr := e.steer(ctx, conv.PlatformSessionID, content)
 		if sErr != nil {
 			e.logger.Warn("chat: mid-turn delivery failed; queueing instead", "user", userID, "err", sErr)
 		}
@@ -517,7 +567,7 @@ func (e *Engine) Queue(ctx context.Context, userID int64, content string) (Messa
 	if idErr != nil {
 		return Message{}, nil, idErr
 	}
-	q, sErr := e.store.SetQueued(ctx, userID, conv.ID, id, content, e.now().Unix())
+	q, sErr := e.store.SetQueued(ctx, userID, conv.ID, id, content, e.now().Unix(), attachmentIDs(attachments)...)
 	if sErr != nil {
 		return Message{}, nil, sErr
 	}
@@ -602,7 +652,7 @@ func (e *Engine) forgetRetry(userID int64) {
 // the floor: the next turn end or poll tries it again.
 func (e *Engine) keepQueued(ctx context.Context, userID, convID int64, queued *QueuedMessage) {
 	e.holdRetry(userID)
-	if _, err := e.store.SetQueued(context.WithoutCancel(ctx), userID, convID, queued.ID, queued.Content, queued.QueuedAt); err != nil {
+	if _, err := e.store.SetQueued(context.WithoutCancel(ctx), userID, convID, queued.ID, queued.Content, queued.QueuedAt, queued.AttachmentIDs...); err != nil {
 		e.logger.Error("chat: keep queued message after a failed dispatch", "user", userID, "err", err)
 	}
 }
@@ -614,8 +664,8 @@ func (e *Engine) drainQueued(ctx context.Context, userID, convID int64) {
 	// A turn given up on mid-way may still be running. The waiting message
 	// goes after it, as it would have had the follow never stopped: follow
 	// that turn first, and its own end drains the queue.
-	if conv, err := e.store.GetSession(ctx, userID, convID); err == nil && conv.platformSessionID != "" && conv.transcriptDelivered > 0 {
-		e.finishTurn(ctx, userID, convID, conv.platformSessionID, conv.transcriptOffset, conv.transcriptDelivered)
+	if conv, err := e.store.GetSession(ctx, userID, convID); err == nil && conv.PlatformSessionID != "" && conv.transcriptDelivered > 0 {
+		e.finishTurn(ctx, userID, convID, conv.PlatformSessionID, conv.transcriptOffset, conv.transcriptDelivered)
 		return
 	}
 	queued, err := e.store.TakeQueued(ctx, userID, convID)
@@ -632,7 +682,7 @@ func (e *Engine) drainQueued(ctx context.Context, userID, convID int64) {
 		e.keepQueued(ctx, userID, convID, queued)
 		return
 	}
-	sessionID, offset := conv.platformSessionID, conv.transcriptOffset
+	sessionID, offset := conv.PlatformSessionID, conv.transcriptOffset
 	if sessionID == "" {
 		if sessionID, offset, err = e.openSession(ctx, userID, convID); err != nil {
 			e.logger.Error("chat: dequeue open session", "user", userID, "err", err)
@@ -640,14 +690,23 @@ func (e *Engine) drainQueued(ctx context.Context, userID, convID int64) {
 			return
 		}
 	}
-	status, body, err := e.write(ctx, sessionID, queued.Content)
+	// The photos this message was queued with are resolved again here rather
+	// than carried in memory: the turn that queued them may have died with the
+	// process, and the ids in the row are what survived (attachments.go).
+	attachments, aErr := e.queuedAttachments(ctx, userID, convID, queued)
+	if aErr != nil {
+		e.logger.Error("chat: dequeued message attachments", "user", userID, "err", aErr)
+		e.keepQueued(ctx, userID, convID, queued)
+		return
+	}
+	status, body, err := e.writeWithAttachments(ctx, sessionID, queued.Content, attachments)
 	if err == nil && status == http.StatusNotFound {
 		if sessionID, offset, err = e.openSession(ctx, userID, convID); err != nil {
 			e.logger.Error("chat: dequeue reopen session", "user", userID, "err", err)
 			e.keepQueued(ctx, userID, convID, queued)
 			return
 		}
-		status, body, err = e.write(ctx, sessionID, queued.Content)
+		status, body, err = e.writeWithAttachments(ctx, sessionID, queued.Content, attachments)
 	}
 	if err != nil {
 		e.logger.Error("chat: dequeued message write failed", "user", userID, "err", err)
@@ -705,18 +764,18 @@ func (e *Engine) CatchUp(ctx context.Context, userID int64) {
 	}()
 	e.markCaughtUp(userID)
 	conv, err := e.store.Conversation(ctx, userID)
-	if err != nil || conv.platformSessionID == "" {
+	if err != nil || conv.PlatformSessionID == "" {
 		return
 	}
-	if !e.readable(ctx, conv.platformSessionID) {
+	if !e.readable(ctx, conv.PlatformSessionID) {
 		return
 	}
-	_, err = e.catchUp(ctx, userID, conv.ID, conv.platformSessionID, conv.transcriptOffset, conv.transcriptDelivered)
+	_, err = e.catchUp(ctx, userID, conv.ID, conv.PlatformSessionID, conv.transcriptOffset, conv.transcriptDelivered)
 	switch {
 	case errors.Is(err, errBusyHandedOff):
 		handedOff = true // the background follower releases the claim
 	case err != nil:
-		e.logger.Warn("chat: catch up on the session's own turns", "user", userID, "session", conv.platformSessionID, "err", err)
+		e.logger.Warn("chat: catch up on the session's own turns", "user", userID, "session", conv.PlatformSessionID, "err", err)
 	}
 }
 
@@ -894,6 +953,100 @@ func (e *Engine) read(ctx context.Context, sessionID string, offset int64) (stri
 	return out.Payload, out.NextOffset, status, nil
 }
 
+// queuedAttachments resolves the photos a waiting message was queued with.
+//
+// A copy the 24-hour sweep has already dropped is the one case where a queued
+// message cannot go out as it was. Rather than send the words without the
+// picture — the thing this whole path exists to prevent — the dispatch fails
+// and the message stays queued, which is what the apps already show as waiting.
+func (e *Engine) queuedAttachments(ctx context.Context, userID, convID int64, queued *QueuedMessage) ([]Attachment, error) {
+	if len(queued.AttachmentIDs) == 0 {
+		return nil, nil
+	}
+	if e.attachments == nil {
+		return nil, errors.New("chat attachments are not configured")
+	}
+	return e.attachments.Resolve(ctx, userID, convID, queued.AttachmentIDs)
+}
+
+// writeWithAttachments is the whole of a message's delivery when it carries
+// photos: upload each one to the session's own pod, then write the message
+// naming the digests the pod answered with (session-platform AC-J5).
+//
+// The order matters and is not an implementation detail — the write is what
+// binds a photo to a turn, so a photo has to be in the pod before the write
+// that names it. An upload that fails fails the whole send, which is what puts
+// the message back in the queue with its photos still attached rather than
+// delivering the words without the picture.
+func (e *Engine) writeWithAttachments(ctx context.Context, sessionID, content string, attachments []Attachment) (int, []byte, error) {
+	if len(attachments) == 0 {
+		return e.write(ctx, sessionID, content)
+	}
+	if e.attachments == nil {
+		return 0, nil, errors.New("chat attachments are not configured")
+	}
+	digests := make([]string, 0, len(attachments))
+	for _, att := range attachments {
+		digest, status, body, err := e.uploadAttachment(ctx, sessionID, att)
+		if err != nil {
+			return 0, nil, err
+		}
+		if status != http.StatusOK {
+			// 404 is answered by the caller, which opens a new session and tries
+			// the whole upload-then-write again; everything else is the sender's
+			// or the platform's and is relayed as it stands.
+			return status, body, nil
+		}
+		digests = append(digests, digest)
+	}
+	return e.writeNamingAttachments(ctx, sessionID, content, digests)
+}
+
+// uploadAttachment streams one stored photo to the session's pod and returns
+// the digest the pod computed. The bytes go straight from the file to the
+// request body — they are never held whole in memory here, and never logged.
+func (e *Engine) uploadAttachment(ctx context.Context, sessionID string, att Attachment) (string, int, []byte, error) {
+	file, err := e.attachments.Open(att)
+	if err != nil {
+		return "", 0, nil, err
+	}
+	defer func() { _ = file.Close() }()
+	// The name rides along as a label: the platform introduces a document's
+	// extracted text to the model under it ("[첨부 문서: 계약서.pdf]"), and a
+	// turn carrying two contracts is only answerable if they can be told apart.
+	// It is sanitised on both sides and reaches no path (AC-J5).
+	path := "/sessions/" + url.PathEscape(sessionID) + "/attachments?filename=" + url.QueryEscape(att.Filename)
+	status, raw, err := e.platform.Upload(ctx, path, file)
+	if err != nil {
+		return "", 0, nil, err
+	}
+	if status != http.StatusOK {
+		return "", status, raw, nil
+	}
+	var out struct {
+		Attachment struct {
+			Digest string `json:"digest"`
+			Bytes  int64  `json:"bytes"`
+		} `json:"attachment"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil || out.Attachment.Digest == "" {
+		return "", 0, nil, fmt.Errorf("decode attachment upload: %w", err)
+	}
+	// The pod reports what it stored. A different count than this server sent
+	// means the photo did not arrive whole, and showing the model a truncated
+	// picture is worse than refusing.
+	if out.Attachment.Bytes != att.Bytes {
+		return "", 0, nil, fmt.Errorf("attachment %s arrived as %d bytes, sent %d", att.ID, out.Attachment.Bytes, att.Bytes)
+	}
+	return out.Attachment.Digest, status, raw, nil
+}
+
+// writeNamingAttachments is the write that shows the turn its photos.
+func (e *Engine) writeNamingAttachments(ctx context.Context, sessionID, content string, digests []string) (int, []byte, error) {
+	body, _ := json.Marshal(map[string]any{"payload": content, "attachments": digests})
+	return e.platform.Do(ctx, http.MethodPost, "/sessions/"+url.PathEscape(sessionID)+"/write", body)
+}
+
 func (e *Engine) write(ctx context.Context, sessionID, content string) (int, []byte, error) {
 	body, _ := json.Marshal(map[string]string{"payload": content})
 	return e.platform.Do(ctx, http.MethodPost, "/sessions/"+url.PathEscape(sessionID)+"/write", body)
@@ -937,7 +1090,12 @@ func randomID() (string, error) {
 // carrying this user's name is adopted — before creating, and again when a
 // create fails — instead of leaving it orphaned. An adopted session is read
 // from its current end.
+//
+// It does not stop when the caller goes away: the platform finishes the create
+// regardless, and a session nobody recorded keeps the one login slot the next
+// send needs.
 func (e *Engine) openSession(ctx context.Context, userID, convID int64) (string, int64, error) {
+	ctx = context.WithoutCancel(ctx)
 	if id, end, ok := e.adoptSession(ctx, userID); ok {
 		return id, end, e.store.SetPlatform(ctx, userID, convID, id, end)
 	}
@@ -947,7 +1105,7 @@ func (e *Engine) openSession(ctx context.Context, userID, convID int64) (string,
 		err = platformError("create", status, raw)
 	}
 	if err != nil {
-		if id, end, ok := e.adoptSession(context.WithoutCancel(ctx), userID); ok {
+		if id, end, ok := e.adoptSession(ctx, userID); ok {
 			e.logger.Warn("chat: adopted a codex session whose create failed", "user", userID, "session", id, "err", err)
 			return id, end, e.store.SetPlatform(ctx, userID, convID, id, end)
 		}
@@ -983,7 +1141,7 @@ func (e *Engine) adoptSession(ctx context.Context, userID int64) (string, int64,
 	id, newest := "", time.Time{}
 	for _, s := range list.Sessions {
 		created, _ := time.Parse(time.RFC3339Nano, s.CreatedAt)
-		if s.Name == sessionName(userID) && (s.WorkloadType == workloadCodex || s.WorkloadType == legacyWorkloadCodex) && (id == "" || created.After(newest)) {
+		if s.Name == sessionName(userID) && chatWorkload(s.WorkloadType) && (id == "" || created.After(newest)) {
 			id, newest = s.ID, created
 		}
 	}
@@ -997,6 +1155,12 @@ func (e *Engine) adoptSession(ctx context.Context, userID int64) (string, int64,
 	return id, end, true
 }
 
+// chatWorkload reports whether the platform's name for a listed session's type
+// is one of the chat Codex type's.
+func chatWorkload(name string) bool {
+	return name == workloadCodexManager || name == workloadCodex || name == legacyWorkloadCodex
+}
+
 // RefreshPlugins asks the codex session to fetch its plugin skills again,
 // keeping the conversation (session-platform AC-J7). Between turns only.
 func (e *Engine) RefreshPlugins(ctx context.Context, userID int64) (PluginRefresh, error) {
@@ -1004,7 +1168,7 @@ func (e *Engine) RefreshPlugins(ctx context.Context, userID int64) (PluginRefres
 	if err != nil {
 		return PluginRefresh{}, err
 	}
-	if conv.platformSessionID == "" {
+	if conv.PlatformSessionID == "" {
 		return PluginRefresh{}, ErrNoConversation
 	}
 	if !e.claim(userID) {
@@ -1012,7 +1176,7 @@ func (e *Engine) RefreshPlugins(ctx context.Context, userID int64) (PluginRefres
 	}
 	defer e.release(userID)
 	status, raw, err := e.platform.Do(ctx, http.MethodPost,
-		"/sessions/"+url.PathEscape(conv.platformSessionID)+"/plugins/refresh", nil)
+		"/sessions/"+url.PathEscape(conv.PlatformSessionID)+"/plugins/refresh", nil)
 	if err != nil {
 		return PluginRefresh{}, err
 	}
