@@ -47,9 +47,6 @@ data class ChatInFlightRequest(
     val key: String = "",
     /** Which conversation runs it — one of [ChatRequestLane]. */
     val lane: String = ChatRequestLane.PARENT,
-    /** The work record a handed-over request belongs to. A handed-over turn is
-     * not a message of this chat, so this is what names it on screen. */
-    @SerialName("task_id") val taskId: String = "",
     @SerialName("message_id") val messageId: Long = 0,
     val content: String = "",
     @SerialName("created_at") val createdAt: Long = 0,
@@ -139,12 +136,10 @@ object ChatStopDelivery {
 
 /**
  * What a row is called. A parent row is the person's own words; a handed-over
- * one has none in this conversation, so it is named by its work record — making
- * one up would put words in their mouth.
+ * one has none in this conversation, so it is named only as handed over —
+ * making words up would put them in the person's mouth.
  */
 fun chatRequestLabel(request: ChatInFlightRequest): String = when {
-    request.lane == ChatRequestLane.MONITOR && request.taskId.isNotBlank() ->
-        "인계된 요청 · 작업 ${request.taskId}"
     request.lane == ChatRequestLane.MONITOR -> "인계된 요청"
     request.content.isNotBlank() -> request.content
     else -> "내가 보낸 요청"
