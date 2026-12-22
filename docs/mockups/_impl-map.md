@@ -1,6 +1,6 @@
 ---
 type: mockup-impl-map
-last_updated: 2026-12-10
+last_updated: 2026-12-20
 ---
 
 # 구현 ↔ 목업 매핑
@@ -66,6 +66,7 @@ last_updated: 2026-12-10
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/Chat.kt` | 비렌더링 | — | AI 채팅 도메인 — 대화·메시지·대기 중인 답·스킬 새로고침 결과 모델, `/api/chat` 호출, 오류 분류 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | 화면 | `screen-chat-text` | AI 채팅 화면 — 헤더(영역 라벨·대화 제목·메시지 수·스킬 새로고침 버튼)·말풍선(내 말 ink · AI 카드+PA 아바타·「복사」 칩·「입력 중」)·목록 우하단에 떠 있는 「맨 아래로」(끝에서 떨어졌을 때만)·입력창과 보내기 버튼·안내 줄. 목업과 다른 점은 `_deviations.md` S10~S12(헤더 동작·보내기 버튼·생략한 요소) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScroll.kt` | 비렌더링 | — | AI 채팅 메시지 목록의 자리 — 답이 길어지는 동안 목록 끝을 화면 아래에 붙이고, 사용자가 올려 읽는 중에는 자리를 지키며, 탭을 떠났다 돌아오면 읽던 메시지로 되돌리고, 「맨 아래로」를 띄울지 판정한다. 뷰를 그리지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTaskTurns.kt` | 비렌더링 | — | AI 채팅 작업 상세의 턴 기록 도메인·상태 모델(보낸 요청·세션에 전달한 지시·세션의 답(원문)·설명·질문·선택지·산출물과 시각) — `/api/chat/tasks/{taskId}/turns` 호출, 오류 분류. 화면을 그리지 않는다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatViewModel.kt` | 비렌더링 | — | AI 채팅 상태 — 대화 조회·답 대기 중 폴링·보내기·스킬 새로고침 |
 | `android/app/src/main/java/com/dlddu/pocketaide/commitstatus/CommitStatus.kt` | 비렌더링 | — | 커밋 상태 요청 도메인 — 요청 항목·상태(`CommitStatusRequestStatus`)·결정 결과(`CommitStatusDecisionOutcome`)·표시 형식(`CommitStatusFormatting`)·알림 액션(`CommitStatusNotificationAction`) 모델. 화면을 그리지 않는다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/commitstatus/CommitStatusActionReceiver.kt` | 비렌더링 | — | 시스템 알림 액션 수신기(`BroadcastReceiver`) — 커밋 상태 요청 알림의 승인·거절 인텐트를 처리한다. 화면을 그리지 않는다 |
