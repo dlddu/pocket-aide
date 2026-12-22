@@ -1,6 +1,6 @@
 ---
 type: mockup-impl-map
-last_updated: 2026-12-10
+last_updated: 2026-12-19
 ---
 
 # 구현 ↔ 목업 매핑
@@ -86,7 +86,7 @@ last_updated: 2026-12-10
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationActionReceiver.kt` | 비렌더링 | — | 시스템 알림 액션 수신기 — 「읽음」 액션(외부 알림 읽음 처리·알림 취소·위젯 새로고침)을 건다. Compose 화면을 그리지 않는다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationDetailSheet.kt` | 부분 | `screen-external-notifications` | 알림 상세 시트 — `ExternalNotificationDetailSheet`·`Rule`·`MetaRow`(발신자·요청자·배달 상태·시각) |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotifications.kt` | 비렌더링 | — | 알림 도메인 — 읽음 처리·호출자·요청자·배달 상태·시각 표기 |
-| `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationsScreen.kt` | 화면 | `screen-external-notifications` | 알림 기록 화면 전체 — `ExternalNotificationsScreen`·`Header`·`EmptyState`·`NotificationRowCard`(목록 헤더·미확인 배지·행·빈 상태·오류). 상세는 `notifications/ExternalNotificationDetailSheet.kt` 행 |
+| `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationsScreen.kt` | 화면 | `screen-external-notifications` | 알림 기록 화면 전체 — `ExternalNotificationsScreen`·`Header`·`MarkAllReadButton`(헤더 「전체 읽음」 버튼)·`EmptyState`·`NotificationRowCard`(목록 헤더·미확인 배지·행·빈 상태·오류). 상세는 `notifications/ExternalNotificationDetailSheet.kt` 행 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationsViewModel.kt` | 비렌더링 | — | 알림 목록 조회·페이지 추가 로드·상세 선택·API 호출 |
 | `android/app/src/main/java/com/dlddu/pocketaide/prmonitor/GitHubCredentialStore.kt` | 비렌더링 | — | GitHub 자격증명 저장·조회·지우기 |
 | `android/app/src/main/java/com/dlddu/pocketaide/prmonitor/OpenPullRequests.kt` | 비렌더링 | — | 열린 PR 판독 — 롤업 파싱·상태 분류·메시지 조립 |
