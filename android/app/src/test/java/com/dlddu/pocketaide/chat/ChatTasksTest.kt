@@ -97,14 +97,12 @@ class ChatTasksTest {
     }
 
     /**
-     * A backend pod that has not rolled yet still answers with the ledger's
-     * older name for the same judgment. The app reads it as the one status it
-     * draws, so the task appears under the 검토 chip and is counted there —
-     * instead of being filed under a chip this build does not have and so drawn
-     * nowhere.
+     * The ledger's retired `blocked` is a status this build has no chip for:
+     * the task is drawn under 알 수 없음 and its count is added there, and
+     * what it was waiting on is still readable.
      */
     @Test
-    fun anOlderBackendsBlockedIsTheOneReviewStatus() = runTest {
+    fun aRetiredBlockedIsUnknown() = runTest {
         val vm = ChatViewModel(api())
         server.enqueue(
             MockResponse().setBody(
@@ -121,18 +119,13 @@ class ChatTasksTest {
 
         val state = vm.tasks.value
         assertEquals(
-            listOf(ChatTaskStatus.REVIEW, ChatTaskStatus.REVIEW, ChatTaskStatus.RUNNING),
+            listOf(ChatTaskStatus.UNKNOWN, ChatTaskStatus.REVIEW, ChatTaskStatus.RUNNING),
             state.tasks.map { it.status },
         )
-        // What the old record was waiting on is still readable — folding the
-        // name must not cost the evidence a person acts on.
         assertEquals("권한을 열어 줄까요?", state.tasks.first().waiting?.question)
-        // The two counts add up under the one name, and the retired one is gone
-        // so no chip can be drawn for it.
-        assertEquals(5, state.counts[ChatTaskStatus.REVIEW])
+        assertEquals(3, state.counts[ChatTaskStatus.REVIEW])
+        assertEquals(2, state.counts[ChatTaskStatus.UNKNOWN])
         assertFalse(state.counts.containsKey("blocked"))
-        // Every drawn status still has a key, which is what tells "none of this
-        // status" from "no such status" apart.
         assertEquals(ChatTaskStatus.order.toSet(), state.counts.keys)
     }
 
@@ -311,8 +304,7 @@ class ChatTasksTest {
     }
 
     // Display order puts what needs a person first — there is one such status
-    // now — and the two endings last, delivered before called off. blocked is
-    // absent because it is read as review.
+    // now — and the two endings last, delivered before called off.
     @Test
     fun displayOrderPutsAttentionFirst() {
         assertEquals(
@@ -323,15 +315,17 @@ class ChatTasksTest {
     }
 
     /**
-     * The fold is exactly one value wide, and it is case- and padding-proof
-     * because that is the platform's own column rather than a different status.
-     * A status this build does not know stays 알 수 없음: telling somebody a
-     * decision is theirs on no evidence is worse than saying so.
+     * Nothing folds, and reading is case- and padding-proof because that is the
+     * platform's own column rather than a different status. A status this build
+     * does not know — the ledger's retired `blocked` included — stays 알 수
+     * 없음: telling somebody a decision is theirs on no evidence is worse than
+     * saying so.
      */
     @Test
-    fun onlyTheLedgersOtherNameForAJudgmentFolds() {
-        assertEquals(ChatTaskStatus.REVIEW, ChatTaskStatus.normalise("blocked"))
-        assertEquals(ChatTaskStatus.REVIEW, ChatTaskStatus.normalise("  BLOCKED  "))
+    fun nothingFoldsIntoAJudgment() {
+        assertEquals(ChatTaskStatus.UNKNOWN, ChatTaskStatus.normalise("blocked"))
+        assertEquals(ChatTaskStatus.UNKNOWN, ChatTaskStatus.normalise("  BLOCKED  "))
+        assertEquals(ChatTaskStatus.REVIEW, ChatTaskStatus.normalise("  REVIEW  "))
         assertEquals(ChatTaskStatus.REVIEW, ChatTaskStatus.normalise("review"))
         assertEquals(ChatTaskStatus.RUNNING, ChatTaskStatus.normalise("running"))
         assertEquals(ChatTaskStatus.UNKNOWN, ChatTaskStatus.normalise("deploying"))
@@ -360,7 +354,7 @@ class ChatTasksTest {
         val ledger = listOf(
             ChatTask(id = "t-slot", status = ChatTaskStatus.normalise("planned")),
             ChatTask(id = "t-run", status = ChatTaskStatus.normalise("running")),
-            ChatTask(id = "t-ask", status = ChatTaskStatus.normalise("blocked")),
+            ChatTask(id = "t-ask", status = ChatTaskStatus.normalise("review")),
         )
         assertEquals(
             listOf("t-ask"),
@@ -375,13 +369,13 @@ class ChatTasksTest {
     /**
      * A phone keeps the chip it was filtering by across a rotation, a fold and
      * a process death, and that value was written by whichever build last ran.
-     * A saved 차단 comes back as 검토 — the same work, the chip that is on
-     * screen — and a saved status this build has no chip for falls back to 전체
-     * rather than narrowing the list with no way to widen it again.
+     * A saved status this build has no chip for — an older build's 차단
+     * included — falls back to 전체 rather than narrowing the list with no way
+     * to widen it again.
      */
     @Test
     fun aSavedFilterFromAnotherBuildComesBackAsAChipThatIsOnScreen() {
-        assertEquals(ChatTaskStatus.REVIEW, ChatTaskStatus.normaliseFilter("blocked"))
+        assertNull("an older build's blocked has no chip here", ChatTaskStatus.normaliseFilter("blocked"))
         assertEquals(ChatTaskStatus.REVIEW, ChatTaskStatus.normaliseFilter("review"))
         assertEquals(ChatTaskStatus.UNKNOWN, ChatTaskStatus.normaliseFilter("unknown"))
         assertNull(ChatTaskStatus.normaliseFilter(null))
@@ -389,23 +383,19 @@ class ChatTasksTest {
     }
 
     /**
-     * The saved filter and the folded list agree, so a phone restored with 차단
-     * saved shows that work under 검토 instead of an empty list with the rows
-     * still there.
+     * A phone restored with an older build's 차단 saved shows every task under
+     * 전체 instead of an empty list with the rows still there.
      */
     @Test
-    fun aRestoredBlockedFilterSelectsTheSameWorkUnderReview() {
+    fun aRestoredBlockedFilterFallsBackToEverything() {
         val tasks = listOf(
             ChatTask(id = "t-old", status = ChatTaskStatus.normalise("blocked")),
             ChatTask(id = "t-run", status = ChatTaskStatus.RUNNING),
         )
         val restored = ChatTaskFilter(ChatTaskStatus.normaliseFilter("blocked"))
 
-        assertEquals(ChatTaskStatus.REVIEW, restored.status)
-        assertEquals(listOf("t-old"), restored.select(tasks).map { it.id })
+        assertNull(restored.status)
+        assertEquals(listOf("t-old", "t-run"), restored.select(tasks).map { it.id })
         assertNull(restored.emptiness(tasks))
-        // Pressing the chip it came back as still goes to 전체, so the restored
-        // narrowing has a way out.
-        assertNull(restored.toggled(ChatTaskStatus.REVIEW).status)
     }
 }
