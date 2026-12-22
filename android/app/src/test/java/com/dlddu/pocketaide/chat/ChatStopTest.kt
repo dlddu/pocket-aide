@@ -303,7 +303,8 @@ class ChatStopTest {
         assertEquals(ChatRequestLane.MONITOR, row.lane)
         assertEquals(key, row.key)
         assertTrue(row.stoppable)
-        assertEquals("인계된 요청 · 작업 T-7", chatRequestLabel(row))
+        // An older backend may still send the work record; the label does not use it.
+        assertEquals("인계된 요청", chatRequestLabel(row))
 
         server.enqueue(
             MockResponse().setBody(

@@ -111,118 +111,187 @@ fun ChatTaskDetailPane(
     onLoadMaterials: () -> Unit,
     onRetryMaterials: () -> Unit,
     onOpenArtifact: (ChatTaskArtifact) -> Unit,
+    manualApproval: ChatTaskManualApprovalUiState,
+    onLoadManualApproval: () -> Unit,
+    onRetryManualApproval: () -> Unit,
+    onRequestManualApproval: (ChatManualApprovalTarget, String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // The outcome belongs to the task it was sent about; another task's result
     // must not appear under this one.
     val mine = request.taskId == task.id
+    // Reading what this pane shows belongs to the task being open, not to the
+    // blocks that draw it: those blocks are not composed until the answers are
+    // here, so an effect inside one would be waiting for a composition that is
+    // waiting for the read. This is the one place the reads start — on opening
+    // the task, and again when the panel's own poll says this task's exchanges
+    // moved.
+    //
+    // Both reads start together and neither waits for the other. They are two
+    // requests because they ask two different things — the records for what the
+    // work produced, GitHub for what those pull requests still need from a
+    // person — and the second is the slower of the two.
+    LaunchedEffect(task.id, ChatTaskHistorySignal.of(task)) { onLoadMaterials() }
+    LaunchedEffect(task.id, ChatTaskHistorySignal.of(task)) { onLoadManualApproval() }
+    // Whether this task's reads have been answered — read, or refused with a
+    // reason. Until then the whole pane is one loading state: the title, the
+    // ledger fields, the materials and what the pull requests are waiting on all
+    // come out of this one opening, and drawing some of them while the rest is
+    // still in the air is what made a section look like a second screen loading
+    // inside the first.
+    //
+    // The manual approval read is in the gate rather than beside it (user
+    // decision 2026-12-21): a section with its own spinner under one that has
+    // none is the very thing AC10's revision removed. The cost is that the pane
+    // now waits on GitHub too — that read is a handful of API calls per pull
+    // request — and that cost was accepted with the decision.
+    //
+    // Only the *first* answer gates it. A re-read keeps `hasLoaded` (and what is
+    // already drawn), so a turn arriving never takes a pane somebody is reading
+    // back to this state. An answer for another task is not an answer for this
+    // one: switching tasks comes back here rather than leaving the previous
+    // task's pull requests under this title.
+    val materialsAnswered = materials.taskId == task.id &&
+        (materials.hasLoaded || materials.error != null)
+    val approvalAnswered = manualApproval.taskId == task.id &&
+        (manualApproval.hasLoaded || manualApproval.readError != null)
+    val answered = materialsAnswered && approvalAnswered
     Column(
         modifier
             .fillMaxSize()
             .background(DesignTokens.Colors.surface(DETAIL_AREA))
             .testTag("chat.tasks.detail"),
     ) {
-        DetailHeader(task, onBack)
-        Column(
-            Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = DesignTokens.Spacing.xl, vertical = DesignTokens.Spacing.lg),
-            verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.md),
-        ) {
-            // What the task is for and how it will be known to be done. Both
-            // come from the task row the panel polls rather than from the
-            // exchanges, so they are on screen before anybody opens those —
-            // and they stay as fresh as the panel's own reads. The older
-            // ledger shape had no column for either, so a carried-over task
-            // says "not recorded" rather than showing a blank.
-            Field("무엇을 · 왜", task.description, "chat.tasks.detail.description")
-            Field("완료 기준", task.completionCriteria, "chat.tasks.detail.criteria")
-            task.observation?.let { observation ->
-                observation.requestedAt?.let { Field("요청 접수", it, "chat.tasks.detail.round.requested") }
-                Field("관측 시각", observation.observedAt, "chat.tasks.detail.round.observed")
-                Field("관측 당시 담당", observation.owner, "chat.tasks.detail.round.owner")
-                Field("처리 결과 · 대기 이유", observation.evidence, "chat.tasks.detail.round.evidence")
-                Field("다음 확인 조건", observation.next, "chat.tasks.detail.round.next")
-            }
-            // The materials for reviewing this task, read once for this task
-            // when the pane opens. They are up here because a task in review is
-            // opened to decide something, and the exchanges that hold the same
-            // facts at length stay closed at the bottom.
-            ReviewMaterials(
-                task = task,
-                state = materials,
-                onLoad = onLoadMaterials,
-                onRetry = onRetryMaterials,
-                onOpenArtifact = onOpenArtifact,
-            )
-            // The turn whose sentences are on offer, when there are any. It is
-            // read from the task row beside the choices themselves, so it is
-            // that turn's words and not whichever turn happens to be open or
-            // last.
-            val offering = task.choiceTurn?.takeIf { task.choices.isNotEmpty() && it.hasAny }
-            // What the session is asking, which is the nearest thing the
-            // agreed records have to the ledger's free-text reason and next
-            // action — those were the parent's own bookkeeping and never part
-            // of what a person reads.
-            //
-            // It moves next to the choices when the offering turn asked one,
-            // because that is the question those sentences answer and one
-            // question read twice in two places is a person wondering which of
-            // them is being asked. When the offering turn asked none — and on
-            // a task with no choices at all — this stays exactly where it was.
-            if (offering?.question.isNullOrBlank()) {
-                Field("묻는 것", task.waiting?.question.orEmpty(), "chat.tasks.detail.question")
-            }
-            task.waiting?.let { Waiting(it) }
-            Box(Modifier.fillMaxWidth().height(RULE).background(DesignTokens.Colors.rule(DETAIL_AREA)))
-            if (ChatTaskStatus.isFinished(task.status)) {
-                // Finished work takes no answer, so there is nothing to pick
-                // and no box to type in — only where the next step lives.
-                Note(
-                    CHAT_TASK_CLOSED_NOTE,
-                    DesignTokens.Colors.ink(DETAIL_AREA).copy(alpha = MUTED_OPACITY),
-                    "chat.tasks.detail.closed",
-                )
-            } else if (!chatTaskTakesReviewAnswer(task.status)) {
-                // Live work nobody asked anything of: there is no question to
-                // answer here, and what the person wants to add belongs in the
-                // chat, where the manager can act on it.
-                Note(
-                    CHAT_TASK_NOT_IN_REVIEW_NOTE,
-                    DesignTokens.Colors.ink(DETAIL_AREA).copy(alpha = MUTED_OPACITY),
-                    "chat.tasks.detail.notInReview",
-                )
-            } else {
-                offering?.let { ChoiceTurn(it) }
-                Choices(task.choices, onChoicePicked)
-                RequestField(
-                    draft = draft,
-                    onDraftChange = onDraftChange,
-                    request = if (mine) request else ChatTaskReviewAnswerUiState(),
-                    onStore = onStore,
+        DetailHeader(task, onBack, identityShown = answered)
+        if (!answered) {
+            // The way back is the one thing that does not wait: a pane that is
+            // still reading must not be a pane nobody can leave.
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(
+                    color = DesignTokens.Colors.ink(DETAIL_AREA).copy(alpha = MUTED_OPACITY),
+                    strokeWidth = SPINNER_STROKE,
+                    modifier = Modifier.size(SPINNER_SIZE).testTag("chat.tasks.detail.loading"),
                 )
             }
-            Box(Modifier.fillMaxWidth().height(RULE).background(DesignTokens.Colors.rule(DETAIL_AREA)))
-            // Last, and closed until asked for: a long exchange must not push
-            // what is being asked off the screen, and a closed one is read
-            // from nowhere.
-            Turns(
-                task = task,
-                open = turnsOpen,
-                onToggle = onToggleTurns,
-                turns = turns,
-                onLoad = onLoadTurns,
-                onRetry = onRetryTurns,
-                onLoadMore = onLoadMoreTurns,
-            )
+        } else {
+            Column(
+                Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = DesignTokens.Spacing.xl, vertical = DesignTokens.Spacing.lg),
+                verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.md),
+            ) {
+                // What the task is for and how it will be known to be done. Both
+                // come from the task row the panel polls rather than from the
+                // exchanges — no exchange is read to draw them, and they stay as
+                // fresh as the panel's own reads. The older ledger shape had no
+                // column for either, so a carried-over task says "not recorded"
+                // rather than showing a blank.
+                Field("무엇을 · 왜", task.description, "chat.tasks.detail.description")
+                Field("완료 기준", task.completionCriteria, "chat.tasks.detail.criteria")
+                task.observation?.let { observation ->
+                    observation.requestedAt?.let { Field("요청 접수", it, "chat.tasks.detail.round.requested") }
+                    Field("관측 시각", observation.observedAt, "chat.tasks.detail.round.observed")
+                    Field("관측 당시 담당", observation.owner, "chat.tasks.detail.round.owner")
+                    Field("처리 결과 · 대기 이유", observation.evidence, "chat.tasks.detail.round.evidence")
+                    Field("다음 확인 조건", observation.next, "chat.tasks.detail.round.next")
+                }
+                // The materials for reviewing this task, which arrived with the
+                // rest of this pane rather than after it. They are up here because
+                // a task in review is opened to decide something, and the exchanges
+                // that hold the same facts at length stay closed at the bottom.
+                ReviewMaterials(
+                    state = materials,
+                    onRetry = onRetryMaterials,
+                    onOpenArtifact = onOpenArtifact,
+                )
+                // What those pull requests are waiting on from a person, directly
+                // under them, and arriving with the rest of this pane rather than
+                // after it. It is here rather than further down because a task in
+                // review is often in review for exactly this reason, and the one
+                // thing to do about it should not be below a closed section.
+                ManualApproval(
+                    state = manualApproval,
+                    onRetry = onRetryManualApproval,
+                    onRequest = onRequestManualApproval,
+                )
+                // The turn whose sentences are on offer, when there are any. It is
+                // read from the task row beside the choices themselves, so it is
+                // that turn's words and not whichever turn happens to be open or
+                // last.
+                val offering = task.choiceTurn?.takeIf { task.choices.isNotEmpty() && it.hasAny }
+                // What the session is asking, which is the nearest thing the
+                // agreed records have to the ledger's free-text reason and next
+                // action — those were the parent's own bookkeeping and never part
+                // of what a person reads.
+                //
+                // It moves next to the choices when the offering turn asked one,
+                // because that is the question those sentences answer and one
+                // question read twice in two places is a person wondering which of
+                // them is being asked. When the offering turn asked none — and on
+                // a task with no choices at all — this stays exactly where it was.
+                if (offering?.question.isNullOrBlank()) {
+                    Field("묻는 것", task.waiting?.question.orEmpty(), "chat.tasks.detail.question")
+                }
+                task.waiting?.let { Waiting(it) }
+                Box(Modifier.fillMaxWidth().height(RULE).background(DesignTokens.Colors.rule(DETAIL_AREA)))
+                if (ChatTaskStatus.isFinished(task.status)) {
+                    // Finished work takes no answer, so there is nothing to pick
+                    // and no box to type in — only where the next step lives.
+                    Note(
+                        CHAT_TASK_CLOSED_NOTE,
+                        DesignTokens.Colors.ink(DETAIL_AREA).copy(alpha = MUTED_OPACITY),
+                        "chat.tasks.detail.closed",
+                    )
+                } else if (!chatTaskTakesReviewAnswer(task.status)) {
+                    // Live work nobody asked anything of: there is no question to
+                    // answer here, and what the person wants to add belongs in the
+                    // chat, where the manager can act on it.
+                    Note(
+                        CHAT_TASK_NOT_IN_REVIEW_NOTE,
+                        DesignTokens.Colors.ink(DETAIL_AREA).copy(alpha = MUTED_OPACITY),
+                        "chat.tasks.detail.notInReview",
+                    )
+                } else {
+                    offering?.let { ChoiceTurn(it) }
+                    Choices(task.choices, onChoicePicked)
+                    RequestField(
+                        draft = draft,
+                        onDraftChange = onDraftChange,
+                        request = if (mine) request else ChatTaskReviewAnswerUiState(),
+                        onStore = onStore,
+                    )
+                }
+                Box(Modifier.fillMaxWidth().height(RULE).background(DesignTokens.Colors.rule(DETAIL_AREA)))
+                // Last, and closed until asked for: a long exchange must not push
+                // what is being asked off the screen, and a closed one is read
+                // from nowhere.
+                Turns(
+                    task = task,
+                    open = turnsOpen,
+                    onToggle = onToggleTurns,
+                    turns = turns,
+                    onLoad = onLoadTurns,
+                    onRetry = onRetryTurns,
+                    onLoadMore = onLoadMoreTurns,
+                )
+            }
         }
     }
 }
 
+/**
+ * The pane's top: the way back, and — once the pane has something to show —
+ * whose task this is.
+ *
+ * [identityShown] is false only while the pane is still reading, and it is what
+ * keeps the title from standing above a screen that is still filling in. The
+ * way back is never behind it: a pane nobody can leave is worse than a pane
+ * with no title yet.
+ */
 @Composable
-private fun DetailHeader(task: ChatTask, onBack: () -> Unit) {
+private fun DetailHeader(task: ChatTask, onBack: () -> Unit, identityShown: Boolean) {
     val ink = DesignTokens.Colors.ink(DETAIL_AREA)
     Column(
         Modifier
@@ -254,27 +323,29 @@ private fun DetailHeader(task: ChatTask, onBack: () -> Unit) {
                 color = ink.copy(alpha = MUTED_OPACITY),
             )
         }
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
-            verticalAlignment = Alignment.Top,
-        ) {
+        if (identityShown) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Text(
+                    task.title.ifBlank { task.id },
+                    style = DesignTokens.Typography.style(DesignTokens.Typography.bodyLg, FontWeight.Bold),
+                    color = ink,
+                    modifier = Modifier.weight(1f).testTag("chat.tasks.detail.title"),
+                )
+                StatusBadge(task.status, tag = "chat.tasks.detail.status.${task.status}")
+            }
+            // The id is what the follow-up names, so it is on screen rather
+            // than hidden inside the message.
             Text(
-                task.title.ifBlank { task.id },
-                style = DesignTokens.Typography.style(DesignTokens.Typography.bodyLg, FontWeight.Bold),
-                color = ink,
-                modifier = Modifier.weight(1f).testTag("chat.tasks.detail.title"),
+                "작업 ID ${task.id}",
+                style = DesignTokens.Typography.style(DesignTokens.Typography.caption2xs),
+                color = ink.copy(alpha = MUTED_OPACITY),
+                modifier = Modifier.testTag("chat.tasks.detail.id"),
             )
-            StatusBadge(task.status, tag = "chat.tasks.detail.status.${task.status}")
         }
-        // The id is what the follow-up names, so it is on screen rather than
-        // hidden inside the message.
-        Text(
-            "작업 ID ${task.id}",
-            style = DesignTokens.Typography.style(DesignTokens.Typography.caption2xs),
-            color = ink.copy(alpha = MUTED_OPACITY),
-            modifier = Modifier.testTag("chat.tasks.detail.id"),
-        )
     }
     Box(Modifier.fillMaxWidth().height(DesignTokens.Split.rule).background(DesignTokens.Colors.rule(DETAIL_AREA)))
 }
@@ -330,25 +401,21 @@ private fun Field(label: String, value: String, tag: String) {
  *
  * None of it costs the task list anything. It is one read for the one task
  * somebody opened, triggered by the same signal the exchanges use, so the list
- * — and a panel of any number of rows — reads no history at all.
+ * — and a panel of any number of rows — reads no history at all. The read is
+ * started by [ChatTaskDetailPane] rather than by this block, which is not
+ * composed until that read has answered.
  */
 @Composable
 private fun ReviewMaterials(
-    task: ChatTask,
     state: ChatTaskMaterialsUiState,
-    onLoad: () -> Unit,
     onRetry: () -> Unit,
     onOpenArtifact: (ChatTaskArtifact) -> Unit,
 ) {
     val ink = DesignTokens.Colors.ink(DETAIL_AREA)
-    // Reading starts here: on opening the task, and again when the panel's own
-    // poll says this task's exchanges moved.
-    LaunchedEffect(task.id, ChatTaskHistorySignal.of(task)) { onLoad() }
-    // An answer belongs to the task it was read for. Switching tasks quickly
-    // leaves the previous task's answer in state for an instant, and drawing it
-    // under this title would put one task's pull requests under another's name.
-    val mine = state.taskId == task.id
-    val materials = if (mine) state.materials else ChatTaskMaterials()
+    // These are this task's own: the pane composes this block only once its
+    // gate has an answer for the task on screen, so there is no second check
+    // here for the instant a switch leaves the previous task's answer in state.
+    val materials = state.materials
     Column(
         Modifier.fillMaxWidth().testTag("chat.tasks.detail.materials"),
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.md),
@@ -360,12 +427,6 @@ private fun ReviewMaterials(
             modifier = Modifier.testTag("chat.tasks.detail.materials.label"),
         )
         when {
-            !mine || (state.isLoading && !state.hasLoaded) -> CircularProgressIndicator(
-                color = ink.copy(alpha = MUTED_OPACITY),
-                strokeWidth = SPINNER_STROKE,
-                modifier = Modifier.size(SPINNER_SIZE).testTag("chat.tasks.detail.materials.loading"),
-            )
-
             state.error != null -> {
                 // Why it could not be read, which is never "this task produced
                 // nothing" — the records are still on the slot.
@@ -471,6 +532,302 @@ private fun Artifacts(artifacts: List<ChatTaskArtifact>, onOpen: (ChatTaskArtifa
             }
         }
     }
+}
+
+/**
+ * What this task's pull requests are waiting on from a person, and the one
+ * thing this screen can do about it (PRD-AI채팅 AC10, 수동 승인 요청).
+ *
+ * A task in review is often in review because its pull request's base branch
+ * requires a status nothing automatic will ever write — in this repository
+ * `review/manual-approval` (docs/review-policy.md). The person reading the task
+ * is the person who can approve it, and the button here saves them leaving the
+ * app to find the commit.
+ *
+ * It **asks**. What one press files is a request in the same approval inbox an
+ * agent's `github_commit_status_request` lands in (PRD-12 AC18), decided by the
+ * same person through the same permission, written to GitHub by the same app
+ * and only on their approval. Nothing here approves, merges, or goes around a
+ * branch rule — which is what the hint under the button says, because a button
+ * next to a stuck pull request would otherwise read as one that unsticks it.
+ *
+ * Every pull request the task produced gets its own card, with its own commit
+ * on it. A task that changed the backend and the app produced two, and "which
+ * one am I approving" is not a question a screen should leave open. The head is
+ * printed in full for the same reason: a status is written to one commit, and a
+ * seven-character prefix names whatever it resolves to later.
+ *
+ * What it will not draw is a button it cannot honour. A context the rules do not
+ * require is not here at all; one the head already carries says so; one already
+ * asked for says that instead — each with the reason, because a grey button with
+ * no account of itself is a person wondering whether the app is broken.
+ *
+ * It has no loading state of its own. The read is started by
+ * [ChatTaskDetailPane] and this block is not composed until that read has
+ * answered, so there is no spinner here and no second check for the instant a
+ * task switch leaves the previous task's answer in state — the pane's gate
+ * already decided both.
+ */
+@Composable
+private fun ManualApproval(
+    state: ChatTaskManualApprovalUiState,
+    onRetry: () -> Unit,
+    onRequest: (ChatManualApprovalTarget, String) -> Unit,
+) {
+    val ink = DesignTokens.Colors.ink(DETAIL_AREA)
+    Column(
+        Modifier.fillMaxWidth().testTag("chat.tasks.detail.manualApproval"),
+        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.md),
+    ) {
+        Text(
+            "수동 승인",
+            style = DesignTokens.Typography.style(DesignTokens.Typography.caption2xs, FontWeight.Bold),
+            color = ink.copy(alpha = MUTED_OPACITY),
+            modifier = Modifier.testTag("chat.tasks.detail.manualApproval.label"),
+        )
+        when {
+            state.readError != null -> {
+                Note(
+                    state.readError.message,
+                    DesignTokens.StatusColors.failure(),
+                    "chat.tasks.detail.manualApproval.error",
+                )
+                RetryChip(onRetry, "chat.tasks.detail.manualApproval.retry")
+            }
+
+            // The server has no GitHub App credentials, so it cannot say what
+            // any pull request needs. That is not "nothing needs approving",
+            // and drawing an empty section would say the second.
+            !state.approval.readable -> Note(
+                state.approval.error.ifBlank { ChatManualApprovalError.UNAVAILABLE.message },
+                ink.copy(alpha = MUTED_OPACITY),
+                "chat.tasks.detail.manualApproval.unreadable",
+            )
+
+            state.approval.targets.isEmpty() -> Note(
+                "이 작업 기록에 적힌 PR 이 없어요.",
+                ink.copy(alpha = MUTED_OPACITY),
+                "chat.tasks.detail.manualApproval.noTargets",
+            )
+
+            else -> {
+                state.approval.targets.forEachIndexed { index, target ->
+                    ManualApprovalTarget(index, target, state, onRequest)
+                }
+                if (state.approval.truncated) {
+                    Note(
+                        "기록이 길어 일부 PR 만 확인했어요.",
+                        ink.copy(alpha = MUTED_OPACITY),
+                        "chat.tasks.detail.manualApproval.truncated",
+                    )
+                }
+                Note(
+                    chatManualApprovalHint(),
+                    ink.copy(alpha = MUTED_OPACITY),
+                    "chat.tasks.detail.manualApproval.hint",
+                )
+            }
+        }
+    }
+    Box(Modifier.fillMaxWidth().height(RULE).background(DesignTokens.Colors.rule(DETAIL_AREA)))
+}
+
+/**
+ * One pull request: which one it is, which commit is its head right now, and
+ * what that head still needs from a person.
+ *
+ * The head is the card's whole point, so it is printed in full under the
+ * identifier. A pull request whose base branch requires nothing of a person says
+ * so rather than showing an empty card — "this one needs no approval" is an
+ * answer, and silence would read as a screen that failed.
+ */
+@Composable
+private fun ManualApprovalTarget(
+    index: Int,
+    target: ChatManualApprovalTarget,
+    state: ChatTaskManualApprovalUiState,
+    onRequest: (ChatManualApprovalTarget, String) -> Unit,
+) {
+    val ink = DesignTokens.Colors.ink(DETAIL_AREA)
+    val shape = RoundedCornerShape(DesignTokens.Radius.card)
+    val tag = "chat.tasks.detail.manualApproval.target.$index"
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(DesignTokens.Colors.card(DETAIL_AREA))
+            .border(RULE, DesignTokens.Colors.rule(DETAIL_AREA), shape)
+            .padding(DesignTokens.Spacing.md)
+            .testTag(tag),
+        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
+    ) {
+        Text(
+            target.label,
+            style = DesignTokens.Typography.style(DesignTokens.Typography.body, FontWeight.Bold),
+            color = ink,
+            modifier = Modifier.testTag("$tag.label"),
+        )
+        if (target.title.isNotBlank()) {
+            Text(
+                target.title,
+                style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
+                color = ink.copy(alpha = MUTED_OPACITY),
+                modifier = Modifier.testTag("$tag.title"),
+            )
+        }
+        if (target.error.isNotBlank()) {
+            // This one pull request could not be read. The others on the task
+            // are still drawn — one unreadable repository must not blank them.
+            Note(target.error, DesignTokens.StatusColors.failure(), "$tag.error")
+            return@Column
+        }
+        // The commit the approval would be about, in full. A reader comparing
+        // this with GitHub has to be able to compare the whole thing.
+        Field("현재 head", target.headSha, "$tag.head")
+        if (target.baseRef.isNotBlank()) {
+            Field("기준 브랜치", target.baseRef, "$tag.base")
+        }
+        if (target.contexts.isEmpty()) {
+            Note(
+                "이 PR 은 사람 승인을 요구하지 않아요.",
+                ink.copy(alpha = MUTED_OPACITY),
+                "$tag.noContexts",
+            )
+            return@Column
+        }
+        target.contexts.forEachIndexed { at, context ->
+            ManualApprovalContext("$tag.context.$at", target, context, state, onRequest)
+        }
+    }
+}
+
+/**
+ * One required human approval on this head: the button, or the reason there is
+ * none, and what came of the last press.
+ *
+ * The press is disabled while one is in flight anywhere in the section, because
+ * a person pressing twice means one request and the second press is the first
+ * one again. The backend refuses a second pending request for the same commit
+ * and context whatever the screen does, which is what holds across a reconnect;
+ * this only saves the round trip and the flicker.
+ */
+@Composable
+private fun ManualApprovalContext(
+    tag: String,
+    target: ChatManualApprovalTarget,
+    context: ChatManualApprovalContext,
+    state: ChatTaskManualApprovalUiState,
+    onRequest: (ChatManualApprovalTarget, String) -> Unit,
+) {
+    val ink = DesignTokens.Colors.ink(DETAIL_AREA)
+    val key = ChatManualApprovalKey(target.repo, target.number, target.headSha, context.context)
+    val inFlight = state.requesting == key
+    val busy = state.requesting != null
+    val filed = state.outcomeOf(key)
+    val error = state.errorOf(key)
+    Column(
+        Modifier.fillMaxWidth().testTag(tag),
+        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
+    ) {
+        Text(
+            context.context,
+            style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
+            color = ink,
+            modifier = Modifier.testTag("$tag.name"),
+        )
+        if (context.requestable) {
+            val shape = RoundedCornerShape(DesignTokens.Radius.chip)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .alpha(if (busy) DISABLED_OPACITY else 1f)
+                        .clip(shape)
+                        .background(DesignTokens.Colors.accent(DETAIL_AREA))
+                        .clickable(enabled = !busy, role = Role.Button) {
+                            onRequest(target, context.context)
+                        }
+                        // The commit is in the description, so somebody
+                        // listening hears which one they are asking about
+                        // rather than only that there is a button.
+                        .semantics {
+                            contentDescription =
+                                "${target.label} ${target.shortHead} 커밋에 ${context.context} 수동 승인 요청"
+                        }
+                        .padding(horizontal = DesignTokens.Spacing.lg, vertical = DesignTokens.Spacing.sm)
+                        .testTag("$tag.request"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        // A failed press is a retry of the same request, not a
+                        // second one, and the word says which it is.
+                        if (error?.retryable == true) "다시 요청" else "수동 승인 요청",
+                        style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm, FontWeight.Bold),
+                        color = DesignTokens.Colors.card(DETAIL_AREA),
+                    )
+                }
+                if (inFlight) {
+                    CircularProgressIndicator(
+                        color = ink.copy(alpha = MUTED_OPACITY),
+                        strokeWidth = SPINNER_STROKE,
+                        modifier = Modifier.size(SPINNER_SIZE).testTag("$tag.requesting"),
+                    )
+                }
+            }
+        } else {
+            Note(
+                chatManualApprovalReasonNote(context.reason),
+                ink.copy(alpha = MUTED_OPACITY),
+                "$tag.reason",
+            )
+        }
+        // The request already waiting on this very commit, named by its commit
+        // so it is not read as a decision.
+        context.pending?.let { pending ->
+            Note(
+                "대기 중인 요청 · ${pending.shortSha} 커밋",
+                DesignTokens.StatusColors.inProgress(),
+                "$tag.pending",
+            )
+        }
+        // Requests for the same approval on an earlier commit. They are shown
+        // as that commit's: a push moved the head, and approving the commit
+        // named there would not satisfy this one.
+        context.stale.forEachIndexed { at, pending ->
+            Note(
+                "이전 커밋 ${pending.shortSha} 의 대기 중인 요청 · 이 head 에는 적용되지 않아요",
+                ink.copy(alpha = MUTED_OPACITY),
+                "$tag.stale.$at",
+            )
+        }
+        when {
+            error != null -> Note(error.message, DesignTokens.StatusColors.failure(), "$tag.requestError")
+            filed != null -> Note(
+                chatManualApprovalFiledNote(filed.duplicate),
+                ink.copy(alpha = MUTED_OPACITY),
+                "$tag.filed",
+            )
+        }
+    }
+}
+
+/** The one-tap retry this pane uses wherever a read can fail. */
+@Composable
+private fun RetryChip(onRetry: () -> Unit, tag: String) {
+    val shape = RoundedCornerShape(DesignTokens.Radius.chip)
+    Text(
+        "다시 시도",
+        style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
+        color = DesignTokens.Colors.accent(DETAIL_AREA),
+        modifier = Modifier
+            .clip(shape)
+            .border(RULE, DesignTokens.Colors.accent(DETAIL_AREA), shape)
+            .clickable(role = Role.Button, onClick = onRetry)
+            .padding(horizontal = DesignTokens.Spacing.md, vertical = DesignTokens.Spacing.xs)
+            .testTag(tag),
+    )
 }
 
 /**
@@ -894,7 +1251,7 @@ private fun RequestField(
         when {
             request.error != null -> Note(request.error.message, DesignTokens.StatusColors.failure(), "chat.tasks.detail.error")
             request.stored != null -> Note(
-                chatTaskReviewAnswerNote(request.replayed, request.relay),
+                chatTaskReviewAnswerNote(request.replayed),
                 ink.copy(alpha = MUTED_OPACITY),
                 "chat.tasks.detail.stored",
             )

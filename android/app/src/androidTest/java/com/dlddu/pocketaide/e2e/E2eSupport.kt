@@ -31,6 +31,7 @@ import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import com.dlddu.pocketaide.MainActivity
+import com.dlddu.pocketaide.ui.RootTab
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -221,7 +222,8 @@ object AppSession {
 }
 
 object Tags {
-    const val SHELL = "tab.Affirmations"
+    /** 로그인 후 탭 셸이 떴는지 보는 표식 — 하단 첫 칸(tokens.md §7). */
+    val SHELL = "tab.${RootTab.BOTTOM_TABS.first().name}"
     const val SHELL_LABEL = "더 보기"
     const val SIGN_IN = "SignInButton"
 }
@@ -312,7 +314,7 @@ fun ComposeTestRule.scrollTo(tag: String) {
 }
 
 fun ComposeTestRule.openTab(tab: String) {
-    if (tab == "PrMonitor") openMore(tab) else tap("tab.$tab")
+    if (RootTab.valueOf(tab).isInMore) openMore(tab) else tap("tab.$tab")
 }
 
 fun ComposeTestRule.openMore(tab: String) {

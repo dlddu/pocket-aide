@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -78,7 +79,6 @@ type stopPlatform struct {
 	// to hold the *same* receipt string in both.
 	monitorRun   string
 	monitorTurns map[string]*stopTurn
-	monitorTasks map[int]string
 	// steeredLanes records the lane each targeted delivery named, so a test can
 	// show a monitor intent did not reach the parent's conversation.
 	steeredLanes []string
@@ -99,8 +99,15 @@ func newStopPlatform() *stopPlatform {
 	return &stopPlatform{
 		run: "r1", sessions: map[string]bool{},
 		turns: map[string]*stopTurn{}, dropped: map[string]bool{}, replayed: map[string]string{},
-		monitorTurns: map[string]*stopTurn{}, monitorTasks: map[int]string{},
+		monitorTurns: map[string]*stopTurn{},
 	}
+}
+
+// Upload is unused by these tests: they drive paths that carry no photo.
+// It is here because chat.Platform has it, and a fake that answers 501
+// makes an accidental upload from one of these paths visible.
+func (p *stopPlatform) Upload(context.Context, string, io.Reader) (int, []byte, error) {
+	return 501, nil, nil
 }
 
 func (p *stopPlatform) Do(_ context.Context, method, path string, body []byte) (int, []byte, error) {
@@ -162,23 +169,16 @@ func (p *stopPlatform) Do(_ context.Context, method, path string, body []byte) (
 		// The platform's own wire shape (workMonitorView): the receipt is
 		// `ticket`, and a turn is ended when it has an `ended_at`.
 		var turns []map[string]any
-		var handovers []map[string]any
 		for receipt, t := range p.monitorTurns {
 			turn := map[string]any{"ticket": receipt, "state": t.state, "seq": t.seq, "status": t.endStatus}
 			if t.state == "done" {
 				turn["ended_at"] = "2026-12-07T09:00:00Z"
 			}
 			turns = append(turns, turn)
-			handovers = append(handovers, map[string]any{
-				"turn_id": int64(t.seq), "task_id": p.monitorTasks[t.seq],
-				"source_id": "req-" + receipt, "state": t.state, "outcome": t.state,
-				"seq": t.seq, "attempts": 1, "recorded_at": "2026-12-07T08:59:00Z",
-			})
 		}
 		raw, _ := json.Marshal(map[string]any{
 			"paired": true,
 			"lane":   map[string]any{"observed": true, "epoch": p.monitorRun, "working": true},
-			"queue":  map[string]any{"handovers": handovers, "total": len(handovers)},
 			"activity": map[string]any{
 				"scope": "this_run", "observed": true, "turns": turns, "kept": len(turns),
 			},
@@ -955,12 +955,11 @@ func TestParentLaneOffersAtMostOneRunningRequest(t *testing.T) {
 // handOver puts one turn in the monitor lane's own book, as a request the
 // parent handed over and the monitor took (platform AC-N14). It is a second
 // book on purpose: the receipt string may be the same as a parent one.
-func (p *stopPlatform) handOver(run, receipt string, seq int, taskID, state string) {
+func (p *stopPlatform) handOver(run, receipt string, seq int, state string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.monitorRun = run
 	p.monitorTurns[receipt] = &stopTurn{seq: seq, state: state}
-	p.monitorTasks[seq] = taskID
 }
 
 func (p *stopPlatform) finishHandedOver(receipt, endStatus string) {
@@ -1002,7 +1001,7 @@ func TestBothLanesRunAtOnceAndOnlyTheNamedOneIsTold(t *testing.T) {
 	// The monitor's book numbers its own turns, so B deliberately carries the
 	// *same* receipt string as A's — which is exactly what a lane-less delivery
 	// would confuse.
-	platform.handOver("m7", "r1-1", 1, "task-b", "running")
+	platform.handOver("m7", "r1-1", 1, "running")
 
 	list, err := engine.Requests(context.Background(), 1)
 	if err != nil {
@@ -1026,7 +1025,7 @@ func TestBothLanesRunAtOnceAndOnlyTheNamedOneIsTold(t *testing.T) {
 			rowB = r
 		}
 	}
-	if rowB.Key == "" || !rowB.Stoppable || rowB.TaskID != "task-b" {
+	if rowB.Key == "" || !rowB.Stoppable {
 		t.Fatalf("B should be a stoppable handed-over request, got %+v", rowB)
 	}
 	if rowB.Key == keyA {
@@ -1102,7 +1101,7 @@ func TestHandedOverRequestThatEndedBeforeSendingIsRefused(t *testing.T) {
 	_, engine, platform := newStopEngine(t)
 	defer holdStopReplies(t, platform)()
 	send(t, engine, 1, "내 요청 A")
-	platform.handOver("m7", "m7-4", 4, "task-b", "running")
+	platform.handOver("m7", "m7-4", 4, "running")
 
 	list, err := engine.Requests(context.Background(), 1)
 	if err != nil {
@@ -1142,7 +1141,7 @@ func TestAStaleOrForeignMonitorKeyNamesNothing(t *testing.T) {
 	_, engine, platform := newStopEngine(t)
 	defer holdStopReplies(t, platform)()
 	send(t, engine, 1, "내 요청")
-	platform.handOver("m7", "m7-4", 4, "task-b", "running")
+	platform.handOver("m7", "m7-4", 4, "running")
 	list, err := engine.Requests(context.Background(), 1)
 	if err != nil {
 		t.Fatalf("requests: %v", err)
@@ -1155,7 +1154,7 @@ func TestAStaleOrForeignMonitorKeyNamesNothing(t *testing.T) {
 	}
 
 	// The monitor restarts: a new run, the same turn number.
-	platform.handOver("m8", "m8-4", 4, "task-b", "running")
+	platform.handOver("m8", "m8-4", 4, "running")
 	platform.mu.Lock()
 	delete(platform.monitorTurns, "m7-4")
 	platform.mu.Unlock()
@@ -1187,7 +1186,7 @@ func TestOldPlatformRefusesALaneTargetRatherThanDeliveringItToTheParent(t *testi
 	send(t, engine, 1, "내 요청 A")
 	// The identical receipt string in both books is the whole hazard: if the
 	// lane were dropped, the parent's book would resolve "r1-1" and take it.
-	platform.handOver("m7", "r1-1", 1, "task-b", "running")
+	platform.handOver("m7", "r1-1", 1, "running")
 	list, err := engine.Requests(context.Background(), 1)
 	if err != nil {
 		t.Fatalf("requests: %v", err)
@@ -1252,7 +1251,7 @@ func TestAMonitorTargetIsNeverSentUntargetedOrWithoutItsLane(t *testing.T) {
 	_, engine, platform := newStopEngine(t)
 	defer holdStopReplies(t, platform)()
 	send(t, engine, 1, "내 요청 A")
-	platform.handOver("m7", "m7-9", 9, "task-b", "running")
+	platform.handOver("m7", "m7-9", 9, "running")
 	list, err := engine.Requests(context.Background(), 1)
 	if err != nil {
 		t.Fatalf("requests: %v", err)
