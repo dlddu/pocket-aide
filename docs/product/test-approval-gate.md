@@ -296,12 +296,12 @@
   3. `timeoutSeconds`=5인 요청 R3의 푸시를 6초 뒤에 열어 「거절」을 고른다.
   4. 비행기 모드를 켜고 요청 R4의 푸시(비행기 모드 전에 도착한 것)에서 「거절」을 고른다.
 - **기대 결과**:
-  - 1단계: 잠금 해제 없이 처리되고 R1은 `REJECTED`. 결과가 알림으로 안내된다.
+  - 1단계: 잠금 해제 없이 처리되고 R1은 `REJECTED`. 결과가 알림으로 안내된다 — Android 는 결정이 서버에 기록되면 알림을 지운다(2026-11-09 #399)·이미 처리됨·만료(409)·네트워크 실패처럼 결정이 반영되지 않은 경우는 결과 알림이 남는다.
   - 2단계: 먼저 잠금 해제(Face ID/암호)를 요구하고, 해제한 뒤에 R2가 `APPROVED`. 해제를 취소하면 `PENDING` 그대로다.
   - 3단계: R3은 결정되지 않고(`EXPIRED`) 「만료됨」이 안내된다.
   - 4단계: R4는 `PENDING` 그대로이고 실패가 안내된다. 네트워크가 돌아와도 자동으로 결정되지 않는다.
 - **검증 AC**: AC11
-- **구현 상태**: 구현됨 — 승인 요청 푸시는 `aps.category` `APPROVAL_REQUEST`로 오고, 앱은 실행될 때 그 카테고리에 「승인」·「거절」 알림 액션을 등록한다. 「승인」은 잠금 해제를 요구하는 액션(`authenticationRequired`)이라 해제를 취소하면 앱에 전달되지 않고 요청은 `PENDING` 그대로다(2단계). 「거절」은 잠금 상태에서 바로 실행된다(1단계). 액션을 고르면 앱은 화면을 열지 않고 결정 API(`POST /api/approvals/{id}/approve`·`reject`)를 부르고, 같은 알림을 결과로 교체한다: 성공이면 「승인됨 — <요청 내용 첫 줄>」·「거절됨 — …」, 409면 「만료된 요청이라 결정되지 않았습니다」(3단계)·「이미 처리된 요청입니다 — <상태>」, 네트워크 오류면 「결정되지 않았습니다. 연결을 확인한 뒤 다시 시도하세요」다(4단계 — 다시 보내지 않아 네트워크가 돌아와도 결정되지 않는다). 잠금 해제 요구와 잠금화면의 액션 표시는 실기기에서 확인한다(서두 전제).
+- **구현 상태**: 구현됨 — 승인 요청 푸시는 `aps.category` `APPROVAL_REQUEST`로 오고, 앱은 실행될 때 그 카테고리에 「승인」·「거절」 알림 액션을 등록한다. 「승인」은 잠금 해제를 요구하는 액션(`authenticationRequired`)이라 해제를 취소하면 앱에 전달되지 않고 요청은 `PENDING` 그대로다(2단계). 「거절」은 잠금 상태에서 바로 실행된다(1단계). 액션을 고르면 앱은 화면을 열지 않고 결정 API(`POST /api/approvals/{id}/approve`·`reject`)를 부르고, 결정 결과를 알린다: **안드로이드는 결정이 서버에 기록되면 알림을 지운다**(2026-11-09 #399 — `approvals/ApprovalActionReceiver.kt` 가 `Decided` 면 알림을 cancel 한다), 409면 「만료된 요청이라 결정되지 않았습니다」(3단계)·「이미 처리된 요청입니다 — <상태>」, 네트워크 오류면 「결정되지 않았습니다. 연결을 확인한 뒤 다시 시도하세요」다(4단계 — 다시 보내지 않아 네트워크가 돌아와도 결정되지 않는다). iOS 는 성공 시 같은 알림을 「승인됨 — <요청 내용 첫 줄>」·「거절됨 — …」로 교체한다. 잠금 해제 요구와 잠금화면의 액션 표시는 실기기에서 확인한다(서두 전제).
 - **관련 코드 테스트**: `ios/PocketAideUnitTests/ApprovalPushPayloadTests.swift` — `testLockScreenActionsMapToDecisionsAndReportTheResult`, `backend/internal/approvalpush/notifier_test.go` — `TestSendGoesToEveryDeviceOfTheOwner`, `backend/internal/apns/payload_test.go` — `TestSendWithDataReportsRejections`
 
 
@@ -428,7 +428,7 @@
 ### 시나리오 21: 받은 알림이 보낸 호출자·요청 주체와 함께 알림 기록에 남는다
 - **사전 조건**: 사용자 A로 로그인, `infra-ci` 키와 SA 호출자 `homelab-k3s-mcp`(`homelab-k3s-mcp/homelab-k3s-mcp`)를 등록했고 기기 하나를 등록한 상태. 알림 기록이 비어 있다. 사용자 B도 키 `bob-ci`를 가진 상태.
 - **실행 단계**:
-  1. 「더 보기」 → 「알림 기록」을 연다.
+  1. 하단 탭 바의 「알림 기록」을 연다(2026-12-17 전에는 「더 보기」 → 「알림 기록」).
   2. 호출자가 `infra-ci` 키로 `{"title": "백업 완료", "body": "nightly 스냅샷 3개 생성", "requester": "nightly 백업 크론잡"}`을 보내고, 화면을 당겨서 새로고침한다.
   3. SA 파드가 `{"title": "배포 완료", "requester": "reconciler 정합성 루프"}`을, 이어서 `infra-ci` 키가 `{"title": "ping", "requester": "헬스 체크"}`를 보낸다. 화면을 나갔다가 다시 연다.
   4. 「백업 완료」 행을 눌러 상세를 열었다 닫는다. 화면을 나갔다가 다시 연다.
@@ -450,7 +450,7 @@
   - 10단계: 앱을 열지 않고 알림이 사라지고, 알림 기록에서 「읽음 버튼」 행에 「새 알림」 표시가 없다.
   - 8단계: 목록 행의 요청 주체는 두 줄에서 끝이 말줄임으로 잘린다. 상세 시트에는 제목·본문 전체, 「보낸 호출자」 「infra-ci · 키」, 「요청 주체」 200자 전체, 「받은 시각」(날짜와 초), 「도달」이 줄임 없이 보이고 요청 주체를 복사할 수 있다. 닫으면 목록으로 돌아오고 그 행의 「새 알림」 표시가 사라져 있다.
 - **검증 AC**: AC17, AC16, AC15
-- **구현 상태**: 구현됨 — 서버: 마이그레이션 `0017_external_notifications`, 발송 전 기록(기록 실패 시 500·발송 없음, 기기 목록 실패 시 기록 삭제), 앱용 `GET /api/external-notifications`(`items`·`unread_count`, `limit`·`before`)·`GET /api/external-notifications/{id}`·`POST /api/external-notifications/{id}/read`(알림 하나 확인), 푸시 페이로드 `notification_id`. 앱: 「더 보기」의 「알림 기록」 탭(`ExternalNotificationsView`), 상세를 열면 그 알림 확인 처리 후 위젯 타임라인 갱신, 푸시 탭(`pocketaide://notifications?id=`)으로 그 알림 상세 열기(떠 있는 상세도 교체), 끝에서 이전 기록 더 불러오기, 행을 누르면 줄임 없는 상세 시트(`ExternalNotificationDetailSheet` — 텍스트 선택 가능). Android: 단순 알림 푸시를 데이터 전용(카테고리 `EXTERNAL_NOTIFICATION`)으로 받아 앱이 그린 알림에 「읽음」 버튼(`ExternalNotificationActionReceiver` — 확인 처리 후 알림 지움·위젯 갱신, 10단계). 이 시나리오의 XCUITest 대응은 아직 없다(판정은 `doc-tracker/` 「e2e 매핑」 절의 몫).
+- **구현 상태**: 구현됨 — 서버: 마이그레이션 `0017_external_notifications`, 발송 전 기록(기록 실패 시 500·발송 없음, 기기 목록 실패 시 기록 삭제), 앱용 `GET /api/external-notifications`(`items`·`unread_count`, `limit`·`before`)·`GET /api/external-notifications/{id}`·`POST /api/external-notifications/{id}/read`(알림 하나 확인), 푸시 페이로드 `notification_id`. 앱: 하단 넷째 칸의 「알림 기록」 탭(`ExternalNotificationsView` — 2026-12-17 전에는 「더 보기」 항목, `tokens.md` §7), 상세를 열면 그 알림 확인 처리 후 위젯 타임라인 갱신, 푸시 탭(`pocketaide://notifications?id=`)으로 그 알림 상세 열기(떠 있는 상세도 교체), 끝에서 이전 기록 더 불러오기, 행을 누르면 줄임 없는 상세 시트(`ExternalNotificationDetailSheet` — 텍스트 선택 가능). Android: 단순 알림 푸시를 데이터 전용(카테고리 `EXTERNAL_NOTIFICATION`)으로 받아 앱이 그린 알림에 「읽음」 버튼(`ExternalNotificationActionReceiver` — 확인 처리 후 알림 지움·위젯 갱신, 10단계). 이 시나리오의 XCUITest 대응은 아직 없다(판정은 `doc-tracker/` 「e2e 매핑」 절의 몫).
 - **관련 코드 테스트**: `backend/internal/handlers/external_notification_log_test.go` — `TestExternalNotificationIsRecordedWithCallerAndRequester`·`TestExternalNotificationRecordsServiceAccountCaller`·`TestExternalNotificationRequesterTooLongIsRejected`·`TestExternalNotificationsAreScopedToTheOwner`·`TestExternalNotificationSendFailureLeavesNoRecord`·`TestExternalNotificationIsNotSentWhenItCannotBeRecorded`·`TestExternalNotificationPushCarriesTheRecordedID`·`TestExternalNotificationDetailAndReadArePerItem`·`TestExternalNotificationsPageWithBefore`, `ios/PocketAideUnitTests/ExternalNotificationsTests.swift`
 
 
@@ -557,7 +557,7 @@
   - 2단계: `events` 에 그 제스처 사건(어느 층이 포인터를 봤는지 · 버킷 · 사유)·`count`·`retention_seconds` 가 온다. 대화 본문·메시지는 없다. 승인 탭 대기 목록·알림 기록에는 아무것도 생기지 않고 A의 폰에 알림도 오지 않는다.
   - 3단계: B의 사건(A의 화면과 무관) — 호출자는 자기 등록자만 본다.
   - 4단계: 401.
-- **검증 AC**: AC23, PRD-AI채팅 AC14
+- **검증 AC**: AC23, PRD-AI채팅 AC18
 - **구현 상태**: 구현됨 — 서버: `chat.Diagnostics`(사용자별 메모리 버퍼 · 2시간 · 200건)가 `POST /api/chat/diagnostics` 로 받고 `GET /api/external/chat-diagnostics` 가 호출자 미들웨어 뒤에서 읽는다. 앱: 안드로이드 `chat/ChatDiagnostics.kt` 가 사건을 보낸다(iOS 는 이 계측이 없다).
 - **관련 코드 테스트**: `backend/internal/handlers/chat_diagnostics_test.go` — `TestChatDiagnosticsFollowCallerOwnersRecords`·`TestChatDiagnosticsAccessIsLimited`·`TestChatDiagnosticsAcceptsServiceAccountCaller`, `backend/internal/chat/diagnostics_test.go` — `TestDiagnosticsAreScopedToOneUser`·`TestDiagnosticsAgeOut`
 
