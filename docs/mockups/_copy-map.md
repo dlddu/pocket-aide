@@ -1,6 +1,6 @@
 ---
 type: mockup-copy-map
-last_updated: 2026-12-10
+last_updated: 2026-12-22
 ---
 
 # 카피 ↔ 구현 대응표
@@ -42,21 +42,21 @@ last_updated: 2026-12-10
 
 | 표 | 판정 | 행 수 |
 |---|---|---|
-| A | 일치 | 212 |
+| A | 일치 | 214 |
 | A | 데이터 | 13 |
 | A | 비표시 | 44 |
 | A | 기준 4 | 5 |
 | A | 구현 대기 | 5 |
 | A | 목업 대기 | 22 |
-| B | 일치 | 279 |
-| B | 외부 | 131 |
+| B | 일치 | 281 |
+| B | 외부 | 132 |
 | B | 예시 데이터 | 202 |
-| B | 목업 전용 | 172 |
+| B | 목업 전용 | 174 |
 | B | 미구현 영역 | 12 |
 | B | 기준 4 | 4 |
 | B | 구현 대기 | 23 |
 
-## 표 A — 정방향 (구현 리터럴 → 목업) · 301행
+## 표 A — 정방향 (구현 리터럴 → 목업) · 303행
 
 | 구현 파일 | 리터럴 | 판정 | 근거 |
 |---|---|---|---|
@@ -171,6 +171,8 @@ last_updated: 2026-12-10
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `대기 중인 메시지가 있어요 — 답이 끝나면 보낼게요` | 목업 대기 | 대기 중인 메시지가 있을 때의 안내 줄 — 목업이 그리지 않는 상태 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `답을 쓰는 중이에요 — 보내면 끝난 뒤 바로 전달돼요` | 목업 대기 | 답을 기다리는 동안의 안내 줄 — 목업이 그리지 않는 상태 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `ChatGPT 계정의 Codex가 답해요` | 목업 대기 | 입력창 아래 안내 줄 — 목업의 음성 안내 자리(`_deviations.md` S11) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `이전 대화 더 보기` | 일치 | `screen-chat-text` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `다시 시도` | 일치 | `screen-chat-text` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationDetailSheet.kt` | `닫기` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationDetailSheet.kt` | `보낸 호출자` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationDetailSheet.kt` | `caller` | 비표시 | `MetaRow`·`CallerChip` 의 태그 인자 — 테스트 식별자 접미사 |
@@ -362,7 +364,7 @@ last_updated: 2026-12-10
 | `android/app/src/main/java/com/dlddu/pocketaide/widget/PocketAideWidget.kt` | `${UpcomingEvents.startLabel(event, entry.date)} ${event.title}` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/widget/WidgetHeaderLayout.kt` | `${UpcomingEvents.startLabel(event, now)} ${event.title}` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
 
-## 표 B — 역방향 (목업 텍스트 → 구현) · 819행
+## 표 B — 역방향 (목업 텍스트 → 구현) · 828행
 
 | 목업 | 텍스트 | 판정 | 근거 |
 |---|---|---|---|
@@ -576,6 +578,7 @@ last_updated: 2026-12-10
 | `screen-chat-text` | `AI 채팅` | 일치 | `ChatScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-chat-text` | `목요일 오후` | 예시 데이터 | 대화 제목 — 첫 메시지에서 정해진다 |
 | `screen-chat-text` | `3개의 메시지` | 일치 | `ChatScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
+| `screen-chat-text` | `이전 대화 더 보기` | 일치 | `ChatScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-chat-text` | `오늘 · 14:22` | 구현 대기 | 시각 구분선(TimestampDivider)을 아직 그리지 않는다 |
 | `screen-chat-text` | `내일 오전 회의 준비 체크리스트 만들어줘. 분기 리뷰랑 고객 케이스 두 개.` | 예시 데이터 | 대화 내용 |
 | `screen-chat-text` | `PA` | 일치 | `ChatScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
@@ -600,6 +603,10 @@ last_updated: 2026-12-10
 | `screen-chat-text` | `PRD-1 · AC1 텍스트 송수신, AC2 음성 모드 진입(우측 하단 버튼), AC4 세션 헤더 — 일자/메시지 수 표시` | 목업 전용 | 갤러리 크롬·프레임 캡션·상태바 |
 | `screen-chat-text` | `오류 — 로그인 슬롯 소진` | 목업 전용 | 갤러리 크롬·프레임 캡션·상태바 |
 | `screen-chat-text` | `로그인 슬롯이 모두 사용 중이에요. 다른 세션이 끝난 뒤 다시 시도해 주세요.` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/chat/Chat.kt` | 대응 파일이 아닌 Kotlin 파일 `Chat.kt` 의 리터럴(오류 분류 문구) |
+| `screen-chat-text` | `이전 대화 더 보기 — 불러오는 중` | 목업 전용 | 갤러리 크롬·프레임 캡션·상태바 |
+| `screen-chat-text` | `이전 대화 더 보기 — 실패(다시 시도)` | 목업 전용 | 갤러리 크롬·프레임 캡션·상태바 |
+| `screen-chat-text` | `세션 플랫폼에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/chat/Chat.kt` | 대응 파일이 아닌 Kotlin 파일 `Chat.kt` 의 리터럴(오류 분류 문구) |
+| `screen-chat-text` | `다시 시도` | 일치 | `ChatScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-device-name` | `← 모든 목업` | 목업 전용 | 갤러리 크롬(목업 목록 링크·번호 제목) |
 | `screen-device-name` | `/` | 목업 전용 | 갤러리 크롬(목업 목록 링크·번호 제목) |
 | `screen-device-name` | `17 · 기기 이름 시트` | 목업 전용 | 갤러리 크롬(목업 목록 링크·번호 제목) |
