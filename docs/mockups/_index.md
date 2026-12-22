@@ -156,6 +156,7 @@ last_updated: 2026-11-06
   - 여정: (미정의)
   - 가치: V5 (자연어 대화 기반 작업 처리)
   - PRD/AC (보조): PRD-1 / AC1 (텍스트 송수신), AC4 (대화 세션 관리), AC13 (읽던 자리로 돌아오기 — 「맨 아래로」)
+  - 상태: 대기 메시지 — 답이 진행 중일 때 보낸 메시지가 기다리는 동안의 말풍선·「대기 중」·「취소」 칩(PRD-1 / AC1)
 - **사용 디자인 시스템**:
   - 패턴: `채팅 화면` (patterns.md §2)
   - 컴포넌트: `IPhoneFrame`, `StatusBar`, `DynamicIsland`, `HomeIndicator`, `ScreenHeader.with-icon-button-fab`, `ChatBubble.me`, `ChatBubble.ai`, `ChatBubble.typing`, `Avatar`, `Chip`, `Composer`, `IconCircleButton.outline`, `IconCircleButton.accent-ring`, `IconCircleButton.floating` (「맨 아래로」), `TabBar`, `TabBarItem` (active=채팅, idle=나머지), `Disclaimer`
