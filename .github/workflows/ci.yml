@@ -32,6 +32,7 @@ jobs:
       # would fall back to comparing the ref with the default branch and report
       # nothing changed, skipping every job. Force all filters true instead.
       backend_unit: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.backend_unit == 'true' }}
+      backend_latency: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.backend_latency == 'true' }}
       backend_integration: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.backend_integration == 'true' }}
       # Not on main pushes: the PR already ran the suite on its merge ref, and a
       # rerun holds macOS slots for ~40 min that queued PRs are waiting on. The
@@ -63,6 +64,11 @@ jobs:
               - 'backend/**'
               - '.github/workflows/ci.yml'
               - '.github/workflows/backend-unit-test.yml'
+              - '.github/actions/setup-go-backend/**'
+            backend_latency:
+              - 'backend/**'
+              - '.github/workflows/ci.yml'
+              - '.github/workflows/backend-latency-test.yml'
               - '.github/actions/setup-go-backend/**'
             backend_integration:
               - 'backend/cmd/server/**'
@@ -212,6 +218,12 @@ jobs:
     if: needs.changes.outputs.backend_unit == 'true'
     uses: ./.github/workflows/backend-unit-test.yml
 
+  backend-latency-test:
+    name: Backend API latency test
+    needs: changes
+    if: needs.changes.outputs.backend_latency == 'true'
+    uses: ./.github/workflows/backend-latency-test.yml
+
   backend-integration-test:
     name: Backend integration (LocalStack)
     needs: changes
@@ -342,7 +354,7 @@ jobs:
 
   ci-success:
     name: ci-success
-    needs: [changes, backend-unit-test, backend-integration-test, ios-test, android-test, android-instrumented-test, backend-docker-push, testflight-upload, android-distribute, journey-mockup, data-model]
+    needs: [changes, backend-unit-test, backend-integration-test, backend-latency-test, ios-test, android-test, android-instrumented-test, backend-docker-push, testflight-upload, android-distribute, journey-mockup, data-model]
     if: always()
     runs-on: ubuntu-24.04-arm
     steps:
@@ -351,6 +363,7 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
           BACKEND_UNIT_RESULT: ${{ needs.backend-unit-test.result }}
           BACKEND_INTEGRATION_RESULT: ${{ needs.backend-integration-test.result }}
+          BACKEND_LATENCY_RESULT: ${{ needs.backend-latency-test.result }}
           IOS_TEST_RESULT: ${{ needs.ios-test.result }}
           ANDROID_TEST_RESULT: ${{ needs.android-test.result }}
           ANDROID_INSTRUMENTED_RESULT: ${{ needs.android-instrumented-test.result }}
@@ -361,6 +374,7 @@ jobs:
           DATA_MODEL_RESULT: ${{ needs.data-model.result }}
           BACKEND_UNIT_CHANGED: ${{ needs.changes.outputs.backend_unit }}
           BACKEND_INTEGRATION_CHANGED: ${{ needs.changes.outputs.backend_integration }}
+          BACKEND_LATENCY_CHANGED: ${{ needs.changes.outputs.backend_latency }}
           IOS_TESTS_CHANGED: ${{ needs.changes.outputs.ios_tests }}
           ANDROID_TESTS_CHANGED: ${{ needs.changes.outputs.android_tests }}
           ANDROID_INSTRUMENTED_CHANGED: ${{ needs.changes.outputs.android_instrumented_tests }}
@@ -370,7 +384,7 @@ jobs:
           ANDROID_DISTRIBUTE_EXPECTED: ${{ needs.changes.outputs.android_distribute }}
         run: |
           set -e
-          echo "journey-mockup=$JOURNEY_MOCKUP_RESULT changes=$CHANGES_RESULT backend-unit=$BACKEND_UNIT_RESULT backend-integration=$BACKEND_INTEGRATION_RESULT ios-test=$IOS_TEST_RESULT android-test=$ANDROID_TEST_RESULT android-instrumented-test=$ANDROID_INSTRUMENTED_RESULT data-model=$DATA_MODEL_RESULT docker-push=$BACKEND_PUSH_RESULT testflight=$TESTFLIGHT_RESULT android-distribute=$ANDROID_DISTRIBUTE_RESULT"
+          echo "journey-mockup=$JOURNEY_MOCKUP_RESULT changes=$CHANGES_RESULT backend-unit=$BACKEND_UNIT_RESULT backend-integration=$BACKEND_INTEGRATION_RESULT backend-latency=$BACKEND_LATENCY_RESULT ios-test=$IOS_TEST_RESULT android-test=$ANDROID_TEST_RESULT android-instrumented-test=$ANDROID_INSTRUMENTED_RESULT data-model=$DATA_MODEL_RESULT docker-push=$BACKEND_PUSH_RESULT testflight=$TESTFLIGHT_RESULT android-distribute=$ANDROID_DISTRIBUTE_RESULT"
           [ "$CHANGES_RESULT" = "success" ] || { echo "changes job failed"; exit 1; }
           [ "$JOURNEY_MOCKUP_RESULT" = "success" ] || { echo "journey-mockup must pass"; exit 1; }
           if [ "$BACKEND_UNIT_CHANGED" = "true" ]; then
@@ -378,6 +392,9 @@ jobs:
           fi
           if [ "$BACKEND_INTEGRATION_CHANGED" = "true" ]; then
             [ "$BACKEND_INTEGRATION_RESULT" = "success" ] || { echo "backend-integration-test must pass"; exit 1; }
+          fi
+          if [ "$BACKEND_LATENCY_CHANGED" = "true" ]; then
+            [ "$BACKEND_LATENCY_RESULT" = "success" ] || { echo "backend-latency-test must pass"; exit 1; }
           fi
           if [ "$IOS_TESTS_CHANGED" = "true" ]; then
             [ "$IOS_TEST_RESULT" = "success" ] || { echo "ios-test must pass"; exit 1; }
