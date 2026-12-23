@@ -299,7 +299,7 @@ func seedReviewTask(platform *platformFake, github *githubFake, session *fakeSes
 	platform.inspect(session, func(s *fakeSession) {
 		for i := range 119 {
 			s.tasks = append(s.tasks, map[string]any{
-				"task": map[string]any{"id": taskID(i + 1), "title": taskTitle(taskID(i + 1)), "status": "done",
+				"task": map[string]any{"id": taskID(i + 1), "title": taskTitle(taskID(i + 1)), "status": "completed",
 					"updated_at": "2026-12-20T00:00:00Z"},
 				"turns_total": 3,
 			})

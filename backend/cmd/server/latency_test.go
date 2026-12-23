@@ -8,11 +8,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/go-chi/chi/v5"
 )
 
 func TestLatencyAPI(t *testing.T) {
@@ -28,12 +31,9 @@ func TestLatencyAPI(t *testing.T) {
 	})
 
 	t.Run("every registered route has a scenario", func(t *testing.T) {
-		registered, covered := registeredRoutes(t, h.routes), map[string]bool{}
-		for _, s := range scenarios {
-			covered[s.Route] = true
-		}
+		registered := registeredRoutes(t, h.routes)
 		report.Registered = len(registered)
-		report.Missing, report.Stale = without(registered, covered), without(covered, registered)
+		report.Missing, report.Stale = compareRoutes(registered, scenarios)
 		report.Covered = len(registered) - len(report.Missing)
 		if len(registered) == 0 {
 			t.Fatal("the router has no routes")
@@ -56,6 +56,14 @@ func TestLatencyAPI(t *testing.T) {
 			}
 		})
 	}
+}
+
+func compareRoutes(registered map[string]bool, scenarios []scenario) (missing, stale []string) {
+	covered := map[string]bool{}
+	for _, s := range scenarios {
+		covered[s.Route] = true
+	}
+	return without(registered, covered), without(covered, registered)
 }
 
 func without(all, known map[string]bool) []string {
@@ -232,6 +240,25 @@ func TestLatencyDetectsAccumulatedCalls(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestLatencyFindsUncoveredRoutes(t *testing.T) {
+	handler := func(http.ResponseWriter, *http.Request) {}
+	router := chi.NewRouter()
+	router.Get("/kept", handler)
+	router.Route("/items", func(r chi.Router) {
+		r.Get("/{id}", handler)
+		r.Put("/{id}", handler)
+	})
+	missing, stale := compareRoutes(registeredRoutes(t, router), []scenario{
+		{Route: "GET /kept"}, {Route: "GET /items/{id}"}, {Route: "PATCH /items/{id}"},
+	})
+	if want := []string{"PUT /items/{id}"}; !slices.Equal(missing, want) {
+		t.Errorf("missing = %v, want %v", missing, want)
+	}
+	if want := []string{"PATCH /items/{id}"}; !slices.Equal(stale, want) {
+		t.Errorf("stale = %v, want %v", stale, want)
 	}
 }
 

@@ -379,7 +379,7 @@ func chatTaskScenarios() []scenario {
 	return []scenario{
 		{"GET /api/chat/tasks", "작업 120개 — 두 쪽", limitExternal, func(w *world) (apiRequest, func(apiResponse)) {
 			w.reviewSession(nil)
-			return w.get("/api/chat/tasks"), ok(w, 200, body{"tasks.#": 120, "tasks.0.id": reviewTask, "counts.done": 119, "truncated": false})
+			return w.get("/api/chat/tasks"), ok(w, 200, body{"tasks.#": 120, "tasks.0.id": reviewTask, "counts.completed": 119, "counts.review": 1, "truncated": false})
 		}},
 		{"GET /api/chat/tasks/{taskID}/turns", "최신순 한 쪽", limitExternal, func(w *world) (apiRequest, func(apiResponse)) {
 			w.reviewSession(nil)
