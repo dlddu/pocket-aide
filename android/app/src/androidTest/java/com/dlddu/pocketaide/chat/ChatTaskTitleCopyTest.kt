@@ -153,6 +153,10 @@ class ChatTaskTitleCopyTest {
             onLoadMaterials = {},
             onRetryMaterials = {},
             onOpenArtifact = {},
+            manualApproval = ChatTaskManualApprovalUiState(taskId = task.id, hasLoaded = true),
+            onLoadManualApproval = {},
+            onRetryManualApproval = {},
+            onRequestManualApproval = { _, _ -> },
             onBack = {},
         )
     }
