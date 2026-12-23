@@ -1,6 +1,6 @@
 ---
 type: mockup-impl-map
-last_updated: 2026-12-10
+last_updated: 2026-12-13
 ---
 
 # 구현 ↔ 목업 매핑
@@ -66,6 +66,8 @@ last_updated: 2026-12-10
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/Chat.kt` | 비렌더링 | — | AI 채팅 도메인 — 대화·메시지·대기 중인 답·스킬 새로고침 결과 모델, `/api/chat` 호출, 오류 분류 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | 화면 | `screen-chat-text` | AI 채팅 화면 — 헤더(영역 라벨·대화 제목·메시지 수·스킬 새로고침 버튼)·말풍선(내 말 ink · AI 카드+PA 아바타·「복사」 칩·「입력 중」)·목록 우하단에 떠 있는 「맨 아래로」(끝에서 떨어졌을 때만)·입력창과 보내기 버튼·안내 줄. 목업과 다른 점은 `_deviations.md` S10~S12(헤더 동작·보내기 버튼·생략한 요소) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScroll.kt` | 비렌더링 | — | AI 채팅 메시지 목록의 자리 — 답이 길어지는 동안 목록 끝을 화면 아래에 붙이고, 사용자가 올려 읽는 중에는 자리를 지키며, 탭을 떠났다 돌아오면 읽던 메시지로 되돌리고, 「맨 아래로」를 띄울지 판정한다. 뷰를 그리지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatStop.kt` | 비렌더링 | — | AI 채팅 그만두기(진행 중인 요청 한 건을 골라 그 요청에 전할 말을 전하기) 도메인·상태 모델(내 최근 요청 목록·요청별 상태·지목 키·멱등 키·레인 구분·전달 결과·거절 사유) · `/api/chat/requests`·`/api/chat/requests/$key/stop` 호출, 오류 분류(사용자노출 한국어 문구 31건) · 화면을 그리지 않는다 — 대응 화면 목업이 없다(`_deviations.md` S19) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatStopSheet.kt` | 목업 없음 | — | 진행 중인 요청 그만두기 시트(내 최근 요청 목록·요청 고르기·그 요청에 전할 말 입력·전달·다시 시도·닫기) · 사용자노출 한국어 문구 7건 · 대응 화면 목업이 없다(`_deviations.md` S19) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatViewModel.kt` | 비렌더링 | — | AI 채팅 상태 — 대화 조회·답 대기 중 폴링·보내기·스킬 새로고침 |
 | `android/app/src/main/java/com/dlddu/pocketaide/commitstatus/CommitStatus.kt` | 비렌더링 | — | 커밋 상태 요청 도메인 — 요청 항목·상태(`CommitStatusRequestStatus`)·결정 결과(`CommitStatusDecisionOutcome`)·표시 형식(`CommitStatusFormatting`)·알림 액션(`CommitStatusNotificationAction`) 모델. 화면을 그리지 않는다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/commitstatus/CommitStatusActionReceiver.kt` | 비렌더링 | — | 시스템 알림 액션 수신기(`BroadcastReceiver`) — 커밋 상태 요청 알림의 승인·거절 인텐트를 처리한다. 화면을 그리지 않는다 |
@@ -134,8 +136,8 @@ last_updated: 2026-12-10
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/DeepLinkRouter.kt` | 비렌더링 | — | 딥링크 수신 — 날씨·탭·푸시 도착지 진입점 처리 |
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/DeviceNameSheet.kt` | 화면 | `screen-device-name` | 기기 이름 시트 전체 — `DeviceNameSheet`(제목·설명·한 줄 입력·저장/건너뛰기). 시트 아래 탭 화면은 해당 행, 시트를 띄우는 쪽은 `ui/RootScreen.kt` 행 |
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/LoginScreen.kt` | 목업 없음 | — | 로그인 화면 — 대응 화면 목업이 없다 |
-| `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 부분 | `screen-affirmations`, `screen-affirmations-priority-edit`, `screen-approval`, `screen-pr-monitor-history`, `screen-routines`, `screen-scratchpad`, `screen-todo-personal`, `screen-todo-work`, `screen-sessions`, `screen-external-notifications` | 탭 정의 — `RootTab` 열거형의 탭 라벨(선언 순: 다짐·PR 모니터·승인·세션·더 보기·채팅·임시공간·개인·회사·루틴·알림 기록·커밋 상태)·아이콘·영역(`Area`) 매핑과 하단 5칸(`BOTTOM_TABS` — 다짐·채팅·승인·세션·더 보기)·더 보기 7칸(`MORE_TABS` — PR 모니터·임시공간·개인·회사·루틴·알림 기록·커밋 상태) 구분(tokens.md §7 2026-11-09 개정 · PR #397). 탭 바를 그리는 쪽은 `ui/RootScreen.kt` 행 |
-| `android/app/src/main/java/com/dlddu/pocketaide/ui/RootScreen.kt` | 부분 | `screen-affirmations`, `screen-affirmations-priority-edit`, `screen-approval`, `screen-pr-monitor-history`, `screen-routines`, `screen-scratchpad`, `screen-todo-personal`, `screen-todo-work`, `screen-sessions`, `screen-external-notifications` | 하단 탭 바(`RootNavigationBar` — 하단 5칸 다짐·채팅·승인·세션·더 보기, 목업별 활성 탭은 `ui/RootTab.kt` 행)·하단 「더 보기」 탭의 미확인 커밋 상태 요청 배지(`moreBadge` — 대기 0이면 그리지 않는다)·더 보기 목록(`MoreList` — 「커밋 상태」 행의 배지 포함)·푸시 권한 거부 배너. 각 탭 화면 본체는 해당 행 |
+| `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 부분 | `screen-affirmations`, `screen-affirmations-priority-edit`, `screen-approval`, `screen-pr-monitor-history`, `screen-routines`, `screen-scratchpad`, `screen-todo-personal`, `screen-todo-work`, `screen-sessions`, `screen-external-notifications` | 탭 정의 — `RootTab` 열거형의 탭 라벨(선언 순: 채팅·승인·세션·알림 기록·더 보기·다짐·PR 모니터·임시공간·개인·회사·루틴·커밋 상태)·아이콘·영역(`Area`) 매핑과 하단 5칸(`BOTTOM_TABS` — 채팅·승인·세션·알림 기록·더 보기)·더 보기 7칸(`MORE_TABS` — 다짐·PR 모니터·임시공간·개인·회사·루틴·커밋 상태) 구분(tokens.md §7 2026-12-17 개정). 탭 바를 그리는 쪽은 `ui/RootScreen.kt` 행 |
+| `android/app/src/main/java/com/dlddu/pocketaide/ui/RootScreen.kt` | 부분 | `screen-affirmations`, `screen-affirmations-priority-edit`, `screen-approval`, `screen-pr-monitor-history`, `screen-routines`, `screen-scratchpad`, `screen-todo-personal`, `screen-todo-work`, `screen-sessions`, `screen-external-notifications` | 하단 탭 바(`RootNavigationBar` — 하단 5칸 채팅·승인·세션·알림 기록·더 보기, 목업별 활성 탭은 `ui/RootTab.kt` 행)·하단 「더 보기」 탭의 미확인 커밋 상태 요청 배지(`moreBadge` — 대기 0이면 그리지 않는다)·더 보기 목록(`MoreList` — 「커밋 상태」 행의 배지 포함)·푸시 권한 거부 배너. 각 탭 화면 본체는 해당 행 |
 | `android/app/src/main/java/com/dlddu/pocketaide/weather/Weather.kt` | 비렌더링 | — | 날씨 도메인 — 예보 파싱·표기 |
 | `android/app/src/main/java/com/dlddu/pocketaide/weather/WeatherDeepLink.kt` | 비렌더링 | — | 날씨 딥링크 정의 |
 | `android/app/src/main/java/com/dlddu/pocketaide/weather/WeatherLocationAccess.kt` | 비렌더링 | — | 현재 위치 갱신·역지오코딩·위치 권한 상태 |

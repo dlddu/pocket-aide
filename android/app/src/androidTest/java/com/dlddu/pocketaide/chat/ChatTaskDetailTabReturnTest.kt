@@ -92,7 +92,9 @@ class ChatTaskDetailTabReturnTest {
             onSend = {},
             onSync = {},
             onRefresh = {},
+            onArchiveRequested = {},
             onDismissNotice = {},
+            onDismissArchiveError = {},
             onCancelQueued = {},
             listState = rememberLazyListState(),
             panelOpen = panel.open,
@@ -120,9 +122,25 @@ class ChatTaskDetailTabReturnTest {
             onLoadTurns = {},
             onRetryTurns = {},
             onLoadMoreTurns = {},
-            materials = ChatTaskMaterialsUiState(),
+            // 검토 자료는 **열린 작업의** 읽은 빈 상태로 둔다 — 상세는 자기
+            // 작업의 답이 왔을 때 본문을 세우므로(한 로딩 상태), 답 없는 기본
+            // 상태로 두면 이 시험이 보는 제목이 로딩 뒤에 가린다. 실제 화면에서
+            // 그 답을 채우는 것은 뷰모델이다.
+            materials = ChatTaskMaterialsUiState(taskId = panel.openTaskId.orEmpty(), hasLoaded = true),
             onLoadMaterials = {},
             onRetryMaterials = {},
+            // 수동 승인도 상세의 한 로딩 상태에 드므로(사용자 결정 2026-12-21)
+            // 자료와 **같은 열린 작업의** 읽은 상태로 둔다 — 그러지 않으면 이
+            // 시험이 보는 제목이 끝나지 않는 로딩 뒤에 가린다. 돌아오는 것만으로
+            // 요청이 나가지 않는다는 것은 요청 콜백이 아무것도 하지 않는 데서
+            // 드러난다.
+            manualApproval = ChatTaskManualApprovalUiState(
+                taskId = panel.openTaskId.orEmpty(),
+                hasLoaded = true,
+            ),
+            onLoadManualApproval = {},
+            onRetryManualApproval = {},
+            onRequestManualApproval = { _, _ -> },
             onStoreRequest = {},
         )
     }

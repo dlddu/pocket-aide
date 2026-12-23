@@ -121,7 +121,9 @@ class ChatTaskPanelInteractionTest {
                     onSend = {},
                     onSync = {},
                     onRefresh = {},
+                    onArchiveRequested = {},
                     onDismissNotice = {},
+                    onDismissArchiveError = {},
                     onCancelQueued = {},
                     listState = rememberLazyListState(),
                     panelOpen = true,
@@ -164,11 +166,24 @@ class ChatTaskPanelInteractionTest {
                     onLoadTurns = { turnLoads++ },
                     onRetryTurns = { turnRetries++ },
                     onLoadMoreTurns = { turnMores++ },
-                    // 검토 자료는 자기 테스트가 본다. 여기서는 읽지 않은
-                    // 기본 상태로 둔다.
-                    materials = ChatTaskMaterialsUiState(),
+                    // 검토 자료는 자기 테스트가 본다. 여기서는 **열린 작업의**
+                    // 읽은 빈 상태로 둔다 — 상세는 자기 작업의 답이 왔을 때
+                    // 본문을 세우므로(한 로딩 상태), 답 없는 기본 상태로 두면
+                    // 이 테스트가 보는 것이 전부 로딩 뒤에 가린다. 실제 화면에서
+                    // 그 답을 채우는 것은 뷰모델이다.
+                    materials = ChatTaskMaterialsUiState(taskId = openId.orEmpty(), hasLoaded = true),
                     onLoadMaterials = {},
                     onRetryMaterials = {},
+                    // 수동 승인도 같은 한 로딩 상태에 든다(사용자 결정 2026-12-21)
+                    // — 바로 위 자료와 **같은 열린 작업의** 읽은 상태여야 본문이
+                    // 선다. 둘 중 하나라도 답이 없으면 게이트가 열리지 않는다.
+                    manualApproval = ChatTaskManualApprovalUiState(
+                        taskId = openId.orEmpty(),
+                        hasLoaded = true,
+                    ),
+                    onLoadManualApproval = {},
+                    onRetryManualApproval = {},
+                    onRequestManualApproval = { _, _ -> },
                     onStoreRequest = {
                         stores++
                         sentPick = pickTurn
