@@ -50,7 +50,10 @@ data class AgentSession(
     val createdAt: String = "",
     val lastAccess: String = "",
     val checkpoint: AgentSessionCheckpoint? = null,
+    val supports: List<String> = emptyList(),
 ) {
+    val refreshesPlugins: Boolean get() = REFRESH_PLUGINS in supports
+    val stopsTurns: Boolean get() = STOP_TURN in supports
     val modelLabel: String get() = model?.takeIf { it.isNotEmpty() } ?: "platform-default"
 
     fun kindLabel(type: AgentSessionWorkloadType?): String {
@@ -61,14 +64,21 @@ data class AgentSession(
 
     companion object {
         const val DEFAULT_WORKLOAD_TYPE = "claude-code"
+        const val REFRESH_PLUGINS = "refresh-plugins"
+        const val STOP_TURN = "stop-turn"
     }
 }
+
+/** The turn a session is running now. [ticket] is the platform's receipt and is sent back as it came. */
+@Serializable
+data class AgentSessionRunningTurn(val ticket: String, val seq: Int = 0)
 
 @Serializable
 data class AgentSessionReadResult(
     val session: AgentSession? = null,
     val payload: String = "",
     val nextOffset: Long = 0,
+    val runningTurn: AgentSessionRunningTurn? = null,
 )
 
 @Serializable
@@ -151,6 +161,9 @@ enum class AgentSessionError(val message: String) {
     QUOTA_FULL("세션 출력 한도가 찼어요. 기존 출력은 볼 수 있지만 새 프롬프트는 보낼 수 없어요."),
     UNREACHABLE("세션 플랫폼에 연결할 수 없어요. 네트워크를 확인하고 다시 시도해 주세요."),
     SLOTS_BUSY("로그인 슬롯이 모두 사용 중이에요. 다른 세션이 끝난 뒤 다시 시도해 주세요."),
+    UNSUPPORTED("이 세션 타입에서는 할 수 없는 동작이에요."),
+    TURN_RUNNING("진행 중이거나 기다리는 턴이 있어요. 끝난 뒤에 스킬을 새로고침해 주세요."),
+    REFRESH_FAILED("스킬을 새로 받지 못했어요. 잠시 후 다시 시도해 주세요."),
     UNKNOWN("세션 플랫폼에서 오류가 났어요. 잠시 후 다시 시도해 주세요.");
 
     companion object {
@@ -161,6 +174,7 @@ enum class AgentSessionError(val message: String) {
             413 to TOO_LARGE,
             422 to SNAPSHOTTED,
             429 to QUEUE_FULL,
+            501 to UNSUPPORTED,
             503 to UNREACHABLE,
             507 to QUOTA_FULL,
             502 to UNREACHABLE,
@@ -178,6 +192,13 @@ enum class AgentSessionError(val message: String) {
 
         fun forSnapshot(error: Throwable): AgentSessionError =
             if (error is ApiException.BadStatus && error.status == 503 && !error.isAuthPoolExhausted()) DISABLED else from(error)
+
+        fun forPluginRefresh(error: Throwable): AgentSessionError = when {
+            error !is ApiException.BadStatus -> from(error)
+            error.body.contains("session_turn_running") -> TURN_RUNNING
+            error.body.contains("plugin_refresh_failed") -> REFRESH_FAILED
+            else -> from(error)
+        }
     }
 }
 
