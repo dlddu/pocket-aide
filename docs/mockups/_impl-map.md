@@ -1,6 +1,6 @@
 ---
 type: mockup-impl-map
-last_updated: 2026-12-13
+last_updated: 2026-12-23
 ---
 
 # 구현 ↔ 목업 매핑
@@ -64,9 +64,9 @@ last_updated: 2026-12-13
 | `android/app/src/main/java/com/dlddu/pocketaide/approvals/ApprovalsScreen.kt` | 화면 | `screen-approval` | 승인 게이트 대기 목록 화면 전체 — `ApprovalsScreen`·`PendingList`·`PendingHeader`·`CountBadge`·`HeaderIconButton`·`ApprovalRowCard`(목록 헤더·검증자·키 칩·남은 시간·진행 막대·결정 버튼·목록 행). 상세·이력·설정은 각 행 |
 | `android/app/src/main/java/com/dlddu/pocketaide/approvals/ApprovalsViewModel.kt` | 비렌더링 | — | 대기 목록 상태·자동 응답 끄기·네비게이션·API 호출 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/Chat.kt` | 비렌더링 | — | AI 채팅 도메인 — 대화·메시지·대기 중인 답·스킬 새로고침 결과 모델, `/api/chat` 호출, 오류 분류 |
-| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatMonitor.kt` | 비렌더링 | — | 분리된 모니터의 상태 모델·플랫폼 읽기(`/api/chat/monitor`·`/api/chat/monitor/turns/{receipt}` 호출)·요약 문구를 만드는 도우미·오류 분류(사용자노출 오류 문구) — 화면을 그리지 않는다. 그 문구가 붙는 표면은 `_deviations.md` S18 |
-| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatMonitorLogSheet.kt` | 목업 없음 | — | 분리된 모니터의 한 회차 기록 시트(`ChatMonitorLogSheet` — 그 회차가 남긴 말과 진행 단계) — 대응 화면 목업이 없다(`_deviations.md` S18) |
-| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatMonitorPanel.kt` | 목업 없음 | — | 채팅 탭 최상단 모니터 요약 줄(`ChatMonitorSummaryLine`)과 모니터 패널(`ChatMonitorPanel` — 넓은 창 오른쪽 칸·좁은 창 하단 시트 420dp)과 그 안의 「맡긴 요청」·「이번 실행에서 한 일」 목록 — 대응 화면 목업이 없다(`_deviations.md` S18) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatMonitor.kt` | 비렌더링 | — | 분리된 모니터의 상태 모델·플랫폼 읽기(`/api/chat/monitor`·`/api/chat/monitor/turns/{receipt}`·`/api/chat/monitor/round` 호출)·요약 문구를 만드는 도우미·오류 분류(사용자노출 오류 문구) — 화면을 그리지 않는다. 그 문구가 붙는 표면은 `_deviations.md` S18 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatMonitorLogSheet.kt` | 목업 없음 | — | 분리된 모니터의 한 회차 기록 시트(`ChatMonitorLogSheet` — 「모니터 N번째 회차」·「모니터 회차 기록」·「진행 중이에요」·「끝났어요」·「아직 하고 있어요 — 지금까지 남긴 말이에요」) — 대응 화면 목업이 없다(`_deviations.md` S18) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatMonitorPanel.kt` | 목업 없음 | — | 채팅 탭 최상단 모니터 요약 줄(`ChatMonitorSummaryLine` — 「모니터 실행 중」·「모니터 대기 중」·「이 대화에는 분리된 모니터가 없어요」·「모니터가 상태를 알려 주지 않아요 — 쉬는 중인지 알 수 없어요」)과 모니터 패널(`ChatMonitorPanel` — 넓은 창 오른쪽 칸·좁은 창 하단 시트 420dp — 제목 「분리된 모니터」·「자세히」·「정기 확인 켜기」·「정기 확인 끄기」·「이번 실행에서 한 일」·「모니터가 최근에 한 일을 알려 주지 않았어요.」) — 대응 화면 목업이 없다(`_deviations.md` S18) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | 화면 | `screen-chat-text` | AI 채팅 화면 — 헤더(영역 라벨·대화 제목·메시지 수·스킬 새로고침 버튼)·말풍선(내 말 ink · AI 카드+PA 아바타·「복사」 칩·「입력 중」)·목록 우하단에 떠 있는 「맨 아래로」(끝에서 떨어졌을 때만)·입력창과 보내기 버튼·안내 줄. 채팅 탭 최상단 모니터 요약 줄·모니터 패널·회차 기록 시트도 여기서 부른다(그리는 쪽은 `chat/ChatMonitorPanel.kt`·`chat/ChatMonitorLogSheet.kt` 행). 목업과 다른 점은 `_deviations.md` S10~S13(헤더 동작·보내기 버튼·생략한 요소·헤더 원형 버튼 세 개)·S18(분리된 모니터 표면) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScroll.kt` | 비렌더링 | — | AI 채팅 메시지 목록의 자리 — 답이 길어지는 동안 목록 끝을 화면 아래에 붙이고, 사용자가 올려 읽는 중에는 자리를 지키며, 탭을 떠났다 돌아오면 읽던 메시지로 되돌리고, 「맨 아래로」를 띄울지 판정한다. 뷰를 그리지 않는다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatStop.kt` | 비렌더링 | — | AI 채팅 그만두기(진행 중인 요청 한 건을 골라 그 요청에 전할 말을 전하기) 도메인·상태 모델(내 최근 요청 목록·요청별 상태·지목 키·멱등 키·레인 구분·전달 결과·거절 사유) · `/api/chat/requests`·`/api/chat/requests/$key/stop` 호출, 오류 분류(사용자노출 한국어 문구 31건) · 화면을 그리지 않는다 — 대응 화면 목업이 없다(`_deviations.md` S19) |
