@@ -93,19 +93,43 @@ class ChatTaskDetailMaterialsLoadingTest {
         foldedThrough = 3,
     )
 
+    private var approvalLoads = 0
+
     /** 읽기 전 — 아직 아무 답도 오지 않은 자리. 작업을 여는 순간의 상태다. */
     private val unread = ChatTaskMaterialsUiState()
 
     /**
+     * 수동 승인 읽기의 같은 자리 상태(사용자 결정 2026-12-21, (A) 방식).
+     *
+     * 상세의 한 로딩 상태에는 검토 자료뿐 아니라 **그 PR 들이 사람에게서 기다리는
+     * 것**도 든다. 이 시험들이 움직이는 손잡이는 자료 하나이므로, 승인 쪽은 그
+     * 자료와 **같은 걸음으로** 답한 것으로 둔다 — 실제 화면에서도 뷰모델이 작업을
+     * 열 때 둘을 함께 읽기 시작하고, 둘 중 하나만 답한 경우는 아래
+     * [theDetailKeepsOneLoadingStateUntilTheManualApprovalAnswerArrivesToo] 가
+     * 따로 고정한다.
+     */
+    private fun mirrorOf(materials: ChatTaskMaterialsUiState) = ChatTaskManualApprovalUiState(
+        taskId = materials.taskId,
+        hasLoaded = materials.hasLoaded,
+        readError = if (materials.error != null) ChatManualApprovalReadError.UNREACHABLE else null,
+    )
+
+    /**
      * 실제 상세 창. 창은 영역 전체가 들어갈 만큼 높게 둬서 레이아웃 탓에 판정이
-     * 깨지지 않게 한다. 돌려받은 두 설정자로 작업과 자료 상태를 밖에서 움직인다.
+     * 깨지지 않게 한다. 돌려받은 설정자로 작업·자료 상태를 밖에서 움직이고, 셋째
+     * 설정자는 수동 승인 쪽만 따로 세울 때 쓴다(null 이면 자료를 따라간다).
      */
     private fun start(
         task: ChatTask = task(),
         materials: ChatTaskMaterialsUiState = unread,
-    ): Pair<(ChatTask) -> Unit, (ChatTaskMaterialsUiState) -> Unit> {
+    ): Triple<
+        (ChatTask) -> Unit,
+        (ChatTaskMaterialsUiState) -> Unit,
+        (ChatTaskManualApprovalUiState?) -> Unit,
+        > {
         var openTask by mutableStateOf(task)
         var state by mutableStateOf(materials)
+        var approval by mutableStateOf<ChatTaskManualApprovalUiState?>(null)
         compose.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(900.dp, 3600.dp))) {
                 var draft by remember { mutableStateOf("") }
@@ -127,6 +151,10 @@ class ChatTaskDetailMaterialsLoadingTest {
                     onLoadMaterials = { materialLoads++ },
                     onRetryMaterials = { materialRetries++ },
                     onOpenArtifact = {},
+                    manualApproval = approval ?: mirrorOf(state),
+                    onLoadManualApproval = { approvalLoads++ },
+                    onRetryManualApproval = {},
+                    onRequestManualApproval = { _, _ -> },
                     onBack = {},
                 )
             }
@@ -136,7 +164,8 @@ class ChatTaskDetailMaterialsLoadingTest {
         // 못해 `it` 이 풀리지 않는다.
         val setTask: (ChatTask) -> Unit = { openTask = it }
         val setMaterials: (ChatTaskMaterialsUiState) -> Unit = { state = it }
-        return setTask to setMaterials
+        val setApproval: (ChatTaskManualApprovalUiState?) -> Unit = { approval = it }
+        return Triple(setTask, setMaterials, setApproval)
     }
 
     // 태그의 있음·없음은 **합치지 않은** 트리에서 센다. `clickable` 이 붙은 줄은
@@ -165,9 +194,14 @@ class ChatTaskDetailMaterialsLoadingTest {
         absent("chat.tasks.detail.materials")
         // 자료 영역만의 스피너는 더 이상 없다 — 그것이 「따로 로딩」의 모양이었다.
         absent("chat.tasks.detail.materials.loading")
-        // 읽기는 상세를 연 것으로 시작한다. 자료 영역이 아직 그려지지 않았어도
+        // 수동 승인도 같은 게이트 안이다(사용자 결정 2026-12-21): 영역도, 그
+        // 영역만의 스피너도 아직 없다.
+        absent("chat.tasks.detail.manualApproval")
+        absent("chat.tasks.detail.manualApproval.loading")
+        // 읽기는 상세를 연 것으로 시작한다. 두 영역이 아직 그려지지 않았어도
         // 요청은 나가 있어야 한다 — 그러지 않으면 이 로딩은 영원히 끝나지 않는다.
         assertEquals(1, materialLoads)
+        assertEquals(1, approvalLoads)
         // 돌아갈 길은 로딩 중에도 있다.
         present("chat.tasks.detail.back")
         // 그리고 이력은 여전히 읽히지 않는다.
@@ -266,6 +300,53 @@ class ChatTaskDetailMaterialsLoadingTest {
         compose.onNodeWithTag("chat.tasks.detail.materials").performScrollTo()
         compose.onNodeWithTag("chat.tasks.detail.materials.artifact.0.label", useUnmergedTree = true)
             .assertTextEquals("작업 t2 의 PR")
+    }
+
+    // 자료가 먼저 와도 수동 승인이 아직이면 상세는 여전히 **하나의 로딩**이다
+    // (사용자 결정 2026-12-21, (A) 방식). 둘 중 먼저 온 쪽을 먼저 그리면 그것이
+    // 바로 이 AC 가 없앤 「안에서 두 번째로 로딩되는 칸」이 된다 — 그래서 늦게
+    // 오는 쪽(GitHub 를 읽는 수동 승인)이 게이트를 함께 잡는다.
+    @Test
+    fun theDetailKeepsOneLoadingStateUntilTheManualApprovalAnswerArrivesToo() {
+        val (_, setMaterials, setApproval) = start()
+
+        // 자료만 먼저 답했다. 수동 승인은 아직 읽는 중이다.
+        compose.runOnIdle {
+            setApproval(ChatTaskManualApprovalUiState(taskId = "t1", isLoading = true))
+            setMaterials(
+                ChatTaskMaterialsUiState(taskId = "t1", materials = answer("t1", 440), hasLoaded = true),
+            )
+        }
+        compose.waitForIdle()
+
+        present("chat.tasks.detail.loading")
+        absent("chat.tasks.detail.title")
+        absent("chat.tasks.detail.materials")
+        absent("chat.tasks.detail.manualApproval")
+
+        // 승인 쪽 답이 오면 그때 함께 선다.
+        compose.runOnIdle { setApproval(ChatTaskManualApprovalUiState(taskId = "t1", hasLoaded = true)) }
+        compose.waitForIdle()
+
+        absent("chat.tasks.detail.loading")
+        compose.onNodeWithTag("chat.tasks.detail.title").assertTextEquals("검토 대상")
+        compose.onNodeWithTag("chat.tasks.detail.manualApproval").performScrollTo()
+        present("chat.tasks.detail.manualApproval")
+        // 읽지 못한 것으로 거절돼도 답은 답이다 — 같은 자리에서 게이트가 열린다.
+        compose.runOnIdle {
+            setApproval(
+                ChatTaskManualApprovalUiState(
+                    taskId = "t1",
+                    readError = ChatManualApprovalReadError.UNREACHABLE,
+                ),
+            )
+        }
+        compose.waitForIdle()
+
+        absent("chat.tasks.detail.loading")
+        compose.onNodeWithTag("chat.tasks.detail.manualApproval.error").performScrollTo()
+        compose.onNodeWithTag("chat.tasks.detail.manualApproval.error")
+            .assertTextEquals(ChatManualApprovalReadError.UNREACHABLE.message)
     }
 
     // 자료가 아무것도 없는 작업도 같은 길을 지난다: 한 번의 로딩 뒤에 네 칸이

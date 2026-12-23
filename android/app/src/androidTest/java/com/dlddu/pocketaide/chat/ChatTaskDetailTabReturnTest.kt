@@ -129,6 +129,18 @@ class ChatTaskDetailTabReturnTest {
             materials = ChatTaskMaterialsUiState(taskId = panel.openTaskId.orEmpty(), hasLoaded = true),
             onLoadMaterials = {},
             onRetryMaterials = {},
+            // 수동 승인도 상세의 한 로딩 상태에 드므로(사용자 결정 2026-12-21)
+            // 자료와 **같은 열린 작업의** 읽은 상태로 둔다 — 그러지 않으면 이
+            // 시험이 보는 제목이 끝나지 않는 로딩 뒤에 가린다. 돌아오는 것만으로
+            // 요청이 나가지 않는다는 것은 요청 콜백이 아무것도 하지 않는 데서
+            // 드러난다.
+            manualApproval = ChatTaskManualApprovalUiState(
+                taskId = panel.openTaskId.orEmpty(),
+                hasLoaded = true,
+            ),
+            onLoadManualApproval = {},
+            onRetryManualApproval = {},
+            onRequestManualApproval = { _, _ -> },
             onStoreRequest = {},
         )
     }

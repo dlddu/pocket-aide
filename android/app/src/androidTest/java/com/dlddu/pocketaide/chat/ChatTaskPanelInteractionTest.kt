@@ -170,6 +170,16 @@ class ChatTaskPanelInteractionTest {
                     materials = ChatTaskMaterialsUiState(taskId = openId.orEmpty(), hasLoaded = true),
                     onLoadMaterials = {},
                     onRetryMaterials = {},
+                    // 수동 승인도 같은 한 로딩 상태에 든다(사용자 결정 2026-12-21)
+                    // — 바로 위 자료와 **같은 열린 작업의** 읽은 상태여야 본문이
+                    // 선다. 둘 중 하나라도 답이 없으면 게이트가 열리지 않는다.
+                    manualApproval = ChatTaskManualApprovalUiState(
+                        taskId = openId.orEmpty(),
+                        hasLoaded = true,
+                    ),
+                    onLoadManualApproval = {},
+                    onRetryManualApproval = {},
+                    onRequestManualApproval = { _, _ -> },
                     onStoreRequest = {
                         stores++
                         sentPick = pickTurn

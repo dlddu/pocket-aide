@@ -16,6 +16,22 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
 
+/**
+ * The conversation as the screen holds it: one page of it to start with, and
+ * whatever older pages the user has asked for since.
+ *
+ * [hasOlder] and [olderCursor] come from the newest page the server answered —
+ * whether the conversation goes on before what is held, and the id to ask for
+ * that page by. An incremental read does not touch them: it carries no word
+ * about the far past, and taking its silence for «the conversation starts
+ * here» would take «이전 대화 더 보기» away from somebody who has not reached
+ * the start.
+ *
+ * [olderError] is kept apart from [error] because the two are about different
+ * things: one read failed to fetch the past, which leaves what is on screen
+ * exactly as it was and is retried by tapping again; the other is the
+ * conversation itself failing to read.
+ */
 data class ChatUiState(
     val conversation: ChatConversation? = null,
     val messages: List<ChatMessage> = emptyList(),
@@ -32,6 +48,10 @@ data class ChatUiState(
     val isSending: Boolean = false,
     val isRefreshing: Boolean = false,
     val isSyncing: Boolean = false,
+    val hasOlder: Boolean = false,
+    val olderCursor: Long = 0,
+    val isLoadingOlder: Boolean = false,
+    val olderError: ChatError? = null,
     val isArchiving: Boolean = false,
     val notice: String? = null,
     val error: ChatError? = null,
@@ -55,6 +75,11 @@ data class ChatUiState(
     // A plain re-read of the conversation, so it stays available even while a
     // reply is in progress or sending — only guarded against itself (rapid taps).
     val canSync: Boolean get() = hasLoaded && !isSyncing
+
+    // Reading the past is guarded only against itself: a page before the
+    // oldest message held does not change with a reply coming in, so there is
+    // no reason to make somebody wait for one to finish before reading back.
+    val canLoadOlder: Boolean get() = hasOlder && olderCursor > 0 && !isLoadingOlder
 
     /**
      * Whether there is a session to hand back. Off before the first message
@@ -215,6 +240,73 @@ data class ChatTaskMaterialsUiState(
         this.taskId == taskId && signal == want && error == null && (hasLoaded || isLoading)
 }
 
+/**
+ * Which commit, of which pull request, for which required approval. The four
+ * together are what one press is about — and what a second press has to match
+ * to be the same press rather than a new one.
+ *
+ * The sha is part of it on purpose. A push moves the head, and an outcome shown
+ * under a button whose commit has changed would be reporting the earlier
+ * commit's result as this one's.
+ */
+data class ChatManualApprovalKey(
+    val repo: String = "",
+    val number: Int = 0,
+    val sha: String = "",
+    val context: String = "",
+)
+
+/**
+ * What the open task's pull requests are waiting on from a person, and what
+ * came of the last press (PRD-AI채팅 AC10, 수동 승인 요청).
+ *
+ * The read is the same shape the review materials use — once on opening, again
+ * when the task list says the task's exchanges moved, and whenever a request is
+ * filed, because filing one changes what the screen should now say. [signal] is
+ * what the task list said when this was read, so reopening the same task on the
+ * same signal reads nothing.
+ *
+ * [requesting], [filed] and [requestError] each carry the key they belong to.
+ * A task with two pull requests has two buttons, and an outcome has to appear
+ * under the one that was pressed.
+ */
+data class ChatTaskManualApprovalUiState(
+    val taskId: String = "",
+    val signal: ChatTaskHistorySignal = ChatTaskHistorySignal.none,
+    val approval: ChatTaskManualApproval = ChatTaskManualApproval(),
+    val isLoading: Boolean = false,
+    val hasLoaded: Boolean = false,
+    val readError: ChatManualApprovalReadError? = null,
+    // The press in flight. One at a time across the whole section: a person
+    // pressing twice means one request, and the second press is the first one
+    // again rather than a second thing to ask for.
+    val requesting: ChatManualApprovalKey? = null,
+    val filed: ChatManualApprovalFiled? = null,
+    val filedKey: ChatManualApprovalKey? = null,
+    val requestError: ChatManualApprovalError? = null,
+    val errorKey: ChatManualApprovalKey? = null,
+) {
+    /** Read, and nothing on this task needs a person's approval. */
+    val isEmpty: Boolean get() =
+        hasLoaded && readError == null && approval.readable && !approval.hasAny
+
+    /**
+     * Whether this already holds [taskId]'s answer as of [want]. A failure is
+     * not holding it: somebody who opens the task again is asking for another
+     * try.
+     */
+    fun holds(taskId: String, want: ChatTaskHistorySignal): Boolean =
+        this.taskId == taskId && signal == want && readError == null && (hasLoaded || isLoading)
+
+    /** The outcome to show under one button, when the last one was its. */
+    fun outcomeOf(key: ChatManualApprovalKey): ChatManualApprovalFiled? =
+        filed.takeIf { filedKey == key }
+
+    /** The refusal to show under one button, when the last one was its. */
+    fun errorOf(key: ChatManualApprovalKey): ChatManualApprovalError? =
+        requestError.takeIf { errorKey == key }
+}
+
 data class ChatTaskReviewAnswerUiState(
     val taskId: String = "",
     val isStoring: Boolean = false,
@@ -330,6 +422,9 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
     private val _taskMaterials = MutableStateFlow(ChatTaskMaterialsUiState())
     val taskMaterials: StateFlow<ChatTaskMaterialsUiState> = _taskMaterials.asStateFlow()
 
+    private val _taskManualApproval = MutableStateFlow(ChatTaskManualApprovalUiState())
+    val taskManualApproval: StateFlow<ChatTaskManualApprovalUiState> = _taskManualApproval.asStateFlow()
+
     // The composer's unsent words. They live here, not on the screen, because
     // this view model outlives the chat tab's composable and the screen does
     // not (PRD-AI채팅.AC14). It is the task panel's request draft's opposite
@@ -359,11 +454,23 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
     // under whichever task is open by then.
     private var materialsReadSeq = 0L
 
+    // manualApprovalReadSeq does the same for the reads behind the manual
+    // approval section. It moves on every read *and* on every request, because
+    // filing one is followed by a re-read: an answer still in the air from
+    // before the request describes a head that may no longer be the one asked
+    // about.
+    private var manualApprovalReadSeq = 0L
+
     // turnsReadSeq does the same for the exchanges, which are read per task and
     // only when somebody opens them. Switching tasks or closing the pane moves
     // it, so a page that was still in the air lands nowhere instead of
     // appearing under whichever task is open by then.
     private var turnsReadSeq = 0L
+
+    // olderReadSeq orders the reads of the conversation's past. A first page
+    // moves it too, so a page of the past that was in the air when the
+    // conversation was replaced is not prepended to the new one.
+    private var olderReadSeq = 0L
 
     suspend fun pollWhileVisible() {
         while (coroutineContext.isActive) {
@@ -958,6 +1065,163 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
         }
     }
 
+    /**
+     * Reads what [task]'s pull requests are waiting on from a person, or does
+     * nothing when the pane already holds that answer for this signal.
+     */
+    fun loadTaskManualApproval(task: ChatTask) {
+        viewModelScope.launch { openTaskManualApproval(task) }
+    }
+
+    /** The read, as one suspending step so it can be driven without a looper. */
+    internal suspend fun openTaskManualApproval(task: ChatTask): Boolean {
+        val want = ChatTaskHistorySignal.of(task)
+        if (_taskManualApproval.value.holds(task.id, want)) return false
+        return performTaskManualApproval(task.id, want)
+    }
+
+    /** Reads it again whatever the pane holds — the retry, and the re-read after a request. */
+    fun reloadTaskManualApproval(task: ChatTask) {
+        viewModelScope.launch { performTaskManualApproval(task.id, ChatTaskHistorySignal.of(task)) }
+    }
+
+    /** Forgets it once the pane is closed, and gives up on a read in the air. */
+    fun clearTaskManualApproval() {
+        manualApprovalReadSeq++
+        _taskManualApproval.value = ChatTaskManualApprovalUiState()
+    }
+
+    internal suspend fun performTaskManualApproval(
+        taskId: String,
+        signal: ChatTaskHistorySignal,
+    ): Boolean {
+        val current = _taskManualApproval.value
+        if (current.isLoading && current.taskId == taskId && current.signal == signal) return false
+        val mine = ++manualApprovalReadSeq
+        val sameTask = current.taskId == taskId
+        // What is on screen stays while a re-read runs, and so does the outcome
+        // of a press on this same task: a re-read is what *follows* a press, and
+        // blanking the sentence that says the request was filed would leave
+        // somebody who just pressed looking at a button again with no account of
+        // what their press did.
+        _taskManualApproval.value = ChatTaskManualApprovalUiState(
+            taskId = taskId,
+            signal = signal,
+            approval = if (sameTask) current.approval else ChatTaskManualApproval(),
+            isLoading = true,
+            hasLoaded = sameTask && current.hasLoaded,
+            requesting = if (sameTask) current.requesting else null,
+            filed = if (sameTask) current.filed else null,
+            filedKey = if (sameTask) current.filedKey else null,
+            requestError = if (sameTask) current.requestError else null,
+            errorKey = if (sameTask) current.errorKey else null,
+        )
+        return try {
+            val answer = api.chatTaskManualApproval(taskId)
+            if (mine != manualApprovalReadSeq) return false
+            // An answer about another task is not this task's, however it got
+            // here: it would put one task's pull requests under another's name.
+            if (answer.taskId.isNotEmpty() && answer.taskId != taskId) return false
+            _taskManualApproval.value = _taskManualApproval.value.copy(
+                approval = answer,
+                isLoading = false,
+                hasLoaded = true,
+                readError = null,
+            )
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (mine != manualApprovalReadSeq) return false
+            _taskManualApproval.value = _taskManualApproval.value.copy(
+                isLoading = false,
+                hasLoaded = true,
+                readError = ChatManualApprovalReadError.from(e),
+            )
+            false
+        }
+    }
+
+    /**
+     * Asks the owner to write one required human approval on one pull request's
+     * current head.
+     *
+     * Nothing here approves, merges, or writes a status. What it files is a
+     * request in the same inbox an agent's goes to, which only the owner's
+     * decision acts on.
+     *
+     * Two guards keep a second press from becoming a second request: this one,
+     * which refuses while a press is in flight, and the backend's, which refuses
+     * to file a second pending request for the same commit and context and says
+     * the waiting one is the answer. The second is the one that holds across a
+     * reconnect or a retry of a press whose answer never arrived — this one only
+     * saves the round trip.
+     */
+    fun requestTaskManualApproval(task: ChatTask, target: ChatManualApprovalTarget, context: String) {
+        viewModelScope.launch { performManualApprovalRequest(task, target, context) }
+    }
+
+    internal suspend fun performManualApprovalRequest(
+        task: ChatTask,
+        target: ChatManualApprovalTarget,
+        context: String,
+    ): Boolean {
+        val key = ChatManualApprovalKey(target.repo, target.number, target.headSha, context)
+        val current = _taskManualApproval.value
+        if (current.requesting != null) return false
+        // The screen disables the button for every one of these; this is the
+        // guard that holds when a press gets through anyway, and the reason it
+        // repeats the check rather than trusting the press.
+        if (current.taskId != task.id || !current.approval.inReview) return false
+        if (target.headSha.length != FULL_SHA_LENGTH) return false
+        _taskManualApproval.value = current.copy(
+            requesting = key,
+            filed = null,
+            filedKey = null,
+            requestError = null,
+            errorKey = null,
+        )
+        return try {
+            val filed = api.requestChatTaskManualApproval(
+                taskId = task.id,
+                repo = target.repo,
+                number = target.number,
+                sha = target.headSha,
+                context = context,
+            )
+            _taskManualApproval.value = _taskManualApproval.value.copy(
+                requesting = null, filed = filed, filedKey = key,
+            )
+            // What the screen should now say has changed — the context is
+            // waiting rather than requestable — so it is read again. The outcome
+            // above survives that read.
+            performTaskManualApproval(task.id, ChatTaskHistorySignal.of(task))
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val error = ChatManualApprovalError.from(e)
+            _taskManualApproval.value = _taskManualApproval.value.copy(
+                requesting = null, requestError = error, errorKey = key,
+            )
+            // A moved head means the screen is describing a commit that is no
+            // longer this pull request's. Reading again is what puts the new one
+            // on screen, so the next press is about the commit that is actually
+            // there — the earlier commit's request stays with that commit.
+            if (error == ChatManualApprovalError.HEAD_MOVED) {
+                performTaskManualApproval(task.id, ChatTaskHistorySignal.of(task))
+            }
+            false
+        }
+    }
+
+    /** Clears the last press's outcome once the pane has shown it. */
+    fun dismissTaskManualApproval() {
+        _taskManualApproval.update {
+            it.copy(filed = null, filedKey = null, requestError = null, errorKey = null)
+        }
+    }
+
     /** Clears the last request's outcome once the panel has shown it. */
     fun dismissTaskReviewAnswer() {
         _taskReviewAnswer.update { it.copy(stored = null, replayed = false, error = null) }
@@ -1004,10 +1268,10 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
 
     /**
      * Reads the conversation: only what came after the last read, and nothing
-     * at all when the server answers 304. The whole conversation is read when
-     * there is no read to continue from — before the first one, and whenever an
-     * answer turns out to be a different conversation than the one on screen,
-     * whose ids this cursor says nothing about.
+     * at all when the server answers 304. Its newest page is read when there is
+     * no read to continue from — before the first one, and whenever an answer
+     * turns out to be a different conversation than the one on screen, whose
+     * ids this cursor says nothing about.
      */
     internal suspend fun load() {
         val mine = ++readSeq
@@ -1015,15 +1279,15 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
             val after = cursor
             val known = _state.value.conversation?.id
             if (after == null || known == null) {
-                loadAll(mine)
+                loadFirstPage(mine)
             } else {
-                when (val reply = api.chat(after, etag)) {
+                when (val reply = api.chatAfter(after, etag)) {
                     // Nothing changed, so nothing is applied — in particular the
                     // messages on screen are not replaced by the empty body.
                     Conditional.NotModified -> Unit
                     is Conditional.Fresh ->
                         if (reply.value.conversation.id != known) {
-                            loadAll(mine)
+                            loadFirstPage(mine)
                         } else if (mine == readSeq) {
                             applyView(reply.value, merging = true)
                             etag = reply.etag
@@ -1044,13 +1308,21 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
         }
     }
 
-    private suspend fun loadAll(mine: Long) {
+    /**
+     * The conversation's newest page, which is where the screen starts and
+     * where it starts over when the conversation turns out to be another one.
+     *
+     * Starting over drops the older pages that were read: they belong to the
+     * conversation that is no longer on screen, and the page just read says
+     * from scratch how far back this one goes.
+     */
+    private suspend fun loadFirstPage(mine: Long) {
         // Checked before the request, not only after it: a superseded read that
         // was answered with another conversation would otherwise fall back to
-        // reading that whole conversation — megabytes on a long one — just to
-        // throw the answer away. The newest read is already reading it.
+        // reading that conversation's page just to throw the answer away. The
+        // newest read is already reading it.
         if (mine != readSeq) return
-        val view = api.chat()
+        val view = api.chatLatest(CHAT_PAGE)
         // Checked again: the newest read can change while this one is in the
         // air, and then this answer is not the screen's to apply.
         if (mine != readSeq) return
@@ -1065,6 +1337,15 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
                 messages = if (merging) it.messages.merging(view.messages) else view.messages,
                 pending = view.pending,
                 queued = view.queued,
+                // How far back the conversation goes is the first page's word,
+                // never an increment's — see ChatUiState.hasOlder. A first
+                // page also ends whatever read of the past was in the air and
+                // clears its failure: that read was about the conversation
+                // being replaced.
+                hasOlder = if (merging) it.hasOlder else view.hasMore,
+                olderCursor = if (merging) it.olderCursor else view.prevCursor,
+                isLoadingOlder = if (merging) it.isLoadingOlder else false,
+                olderError = if (merging) it.olderError else null,
             )
         }
         // Which conversation the unsent words belong to is settled here, where
@@ -1073,6 +1354,61 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
         _draft.update { it.belongingTo(view.conversation.id) }
         val newest = view.messages.lastOrNull()?.id ?: 0L
         cursor = if (merging) maxOf(cursor ?: 0L, newest) else newest
+        if (!merging) olderReadSeq++
+    }
+
+    /** Reads the page before the oldest message held and puts it in front of them. */
+    fun loadOlder() {
+        viewModelScope.launch { performLoadOlder() }
+    }
+
+    /**
+     * Reading back one page, as one suspending step so it can be driven without
+     * a main looper. True when a page was read.
+     *
+     * The page is bounded by a cursor, which is a message id, so it is the same
+     * page no matter what arrives in the conversation meanwhile — a reply
+     * landing mid-read gets an id above everything held and comes down the
+     * poll's `?after` read instead. Merging by id on top of that leaves no room
+     * for a gap, a repeat, or a reordering: the retry of a page whose answer
+     * never arrived is the same page, and applying it twice is applying it once.
+     */
+    internal suspend fun performLoadOlder(): Boolean {
+        val state = _state.value
+        if (!state.canLoadOlder) return false
+        val mine = ++olderReadSeq
+        val from = state.olderCursor
+        // What is on screen stays on screen while the past is fetched: this
+        // read is somebody asking for *more*, not for what they have to be
+        // taken away and given back.
+        _state.update { it.copy(isLoadingOlder = true, olderError = null) }
+        return try {
+            val page = api.chatMessagesBefore(from, CHAT_PAGE)
+            // A page that lost its race belongs to a conversation the screen
+            // has left, or to a cursor it has already read past.
+            if (mine != olderReadSeq) return false
+            _state.update {
+                it.copy(
+                    messages = it.messages.merging(page.messages),
+                    hasOlder = page.hasMore,
+                    // Keep the cursor that was read from when the answer
+                    // carries none — an empty page before a cursor that still
+                    // promised more would otherwise leave nothing to retry.
+                    olderCursor = if (page.hasMore) page.prevCursor else 0,
+                    isLoadingOlder = false,
+                )
+            }
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (mine != olderReadSeq) return false
+            // The failure is the read's, not the conversation's: the messages,
+            // the reply in progress and the cursor all stay as they are, so the
+            // same tap retries the same page.
+            _state.update { it.copy(isLoadingOlder = false, olderError = ChatError.from(e)) }
+            false
+        }
     }
 
     // Reads right away instead of waiting for the next poll tick, and reads the
@@ -1132,20 +1468,23 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
             _state.update { it.copy(error = ChatError.TOO_LARGE) }
             return false
         }
+        // Which conversation this send belongs to, and how far the server had
+        // been read when it went out. Both are looked at again when the answer
+        // lands: the server stores the message *before* answering the send, so
+        // a poll in between comes back carrying this very message — and often
+        // the answer to it as well.
+        val sentTo = _state.value.conversation?.id
+        val readTo = cursor ?: 0L
         _state.update { it.copy(isSending = true, error = null, notice = null, attachmentError = null) }
         try {
             when (val outcome = api.sendChatMessage(text, attached.map { it.id })) {
-                is ChatSendOutcome.Sent -> _state.update {
-                    it.copy(
-                        messages = it.messages + outcome.message,
-                        pending = it.pending ?: ChatPending(),
-                        attachments = emptyList(),
-                    )
-                }
-                is ChatSendOutcome.Queued -> _state.update {
-                    it.copy(queued = outcome.queued, attachments = emptyList())
-                }
+                is ChatSendOutcome.Sent -> applySent(outcome.message, sentTo)
+                is ChatSendOutcome.Queued -> applyQueued(outcome.queued, sentTo, readTo)
             }
+            // The photos went out with the message, so the composer lets go of
+            // them — on either outcome, and whether or not the answer was still
+            // this conversation's to apply.
+            _state.update { it.copy(attachments = emptyList()) }
             return true
         } catch (e: CancellationException) {
             throw e
@@ -1158,6 +1497,64 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
         } finally {
             _state.update { it.copy(isSending = false) }
         }
+    }
+
+    /**
+     * The message a send got back, put where it belongs on screen.
+     *
+     * Merged by id, not appended: the server stores the message before it
+     * answers the send, so a poll that overtakes the answer brings the same
+     * message back — and with it, often, the reply to it, which has a larger
+     * id. Appending then showed the message twice and out of order, the reply
+     * sitting above the question it answered.
+     */
+    private fun applySent(message: ChatMessage, sentTo: Long?) {
+        _state.update {
+            if (!stillOurs(it, sentTo)) return@update it
+            it.copy(
+                messages = it.messages.merging(listOf(message)),
+                // The «입력 중» bubble this puts up is a guess that an answer is
+                // coming, and it is only the app's to make while the server has
+                // said nothing newer than the message just sent. Once a read has
+                // got past it, what the server says about the answer — including
+                // that it is finished, so there is no reply in progress — is the
+                // word that holds, and guessing here would put the screen back to
+                // waiting for an answer that has already arrived.
+                pending = if (it.pending != null || (cursor ?: 0L) > message.id) it.pending else ChatPending(),
+            )
+        }
+    }
+
+    /**
+     * The message a send got held for after the reply in progress.
+     *
+     * [readTo] is the server-read cursor from when the send went out. A waiting
+     * message lives on the server, so only the server says whether it is still
+     * waiting — and if a read has delivered newer messages since this send,
+     * that read already carries the answer: by then the message may have been
+     * sent, which is a bubble in the list and nothing waiting. Putting this
+     * answer's queued back would show it waiting under its own sent bubble.
+     */
+    private fun applyQueued(queued: ChatQueued, sentTo: Long?, readTo: Long) {
+        _state.update {
+            when {
+                !stillOurs(it, sentTo) -> it
+                (cursor ?: 0L) > readTo -> it
+                else -> it.copy(queued = queued)
+            }
+        }
+    }
+
+    /**
+     * Whether an answer that was in the air is still this screen's to apply.
+     *
+     * The conversation can be replaced under a send — load() starts the newest
+     * page over when a read names a different one — and that send's message
+     * belongs to the conversation that has left, not to the one now on screen.
+     */
+    private fun stillOurs(state: ChatUiState, sentTo: Long?): Boolean {
+        val now = state.conversation?.id
+        return sentTo == null || now == null || now == sentTo
     }
 
     /**
@@ -1317,6 +1714,17 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
         // One history page: small enough that the first page is quick and the
         // rest is one tap away.
         const val CHAT_TASK_TURNS_PAGE = 20
+
+        // A commit sha in full. A request is written to one commit, and a prefix
+        // names whatever it resolves to later — so a head the server answered as
+        // anything shorter is not one this app will ask about.
+        const val FULL_SHA_LENGTH = 40
+
+        // One page of the conversation. Enough that opening the screen shows
+        // more than fits on it — so the first thing somebody does is read, not
+        // fetch — and small enough that it is a page rather than the history
+        // (PRD-AI채팅.AC1, 2026-11-28 개정). The backend caps it at 200.
+        const val CHAT_PAGE = 30
 
         const val REPLY_POLL_MILLIS = 1_500L
         const val IDLE_POLL_MILLIS = 15_000L
