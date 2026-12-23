@@ -846,8 +846,10 @@ private fun RetryChip(onRetry: () -> Unit, tag: String) {
  * second — a claim the records do not make. The source turn is on every row, so
  * a reader can open that exchange and read the whole thing.
  *
- * When nothing was marked at all, this says so and says *why*, because silence
- * here reads as "there were no trade-offs".
+ * When nothing was marked at all, this says **기록 없음** — nothing was
+ * recorded — and nothing else, because silence here reads as "there were no
+ * trade-offs", which is a claim the records do not make. (PRD-AI채팅 AC10
+ * 「대안별 장단점」: 아무것도 표시돼 있지 않으면 「기록 없음」이라고 말한다.)
  */
 @Composable
 private fun Tradeoffs(tradeoffs: List<ChatTaskTradeoff>) {
@@ -860,8 +862,7 @@ private fun Tradeoffs(tradeoffs: List<ChatTaskTradeoff>) {
         )
         if (tradeoffs.isEmpty()) {
             Text(
-                "기록에 대안별 장점·단점이 적혀 있지 않아요. " +
-                    "선택지 문구나 설명을 장단점으로 보여 주지는 않아요.",
+                "기록 없음",
                 style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
                 color = ink.copy(alpha = MUTED_OPACITY),
                 modifier = Modifier.alpha(MUTED_OPACITY)
