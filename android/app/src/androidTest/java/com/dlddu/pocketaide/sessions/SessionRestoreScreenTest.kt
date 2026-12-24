@@ -38,10 +38,11 @@ class SessionRestoreScreenTest {
 
     private fun answer(method: String, path: String, body: String): Pair<Int, String> {
         val id = path.removePrefix("/api/sessions/").substringBefore('/')
+        val unread = if (body.contains("\"offset\":0}")) "이전 출력 $id" else ""
         return when {
             path == "/api/sessions/config" -> 200 to """{"workloadTypes":[{"type":"claude-code","label":"Claude Code"}]}"""
             path == "/api/sessions" -> 200 to """{"sessions":[${sessionJson("a")},${sessionJson("b")}]}"""
-            path.endsWith("/read") -> 200 to """{"session":${sessionJson(id)},"payload":"${if (body == """{"offset":0}""") "이전 출력 $id" else ""}","nextOffset":15}"""
+            path.endsWith("/read") -> 200 to """{"session":${sessionJson(id)},"payload":"$unread","nextOffset":15}"""
             path.endsWith("/switch") -> {
                 if (switchStatus == 200) states[id] = "active"
                 switchStatus to if (switchStatus == 200) sessionJson(id) else """{"error":"x"}"""
