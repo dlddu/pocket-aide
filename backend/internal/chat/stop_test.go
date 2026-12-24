@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -100,6 +101,13 @@ func newStopPlatform() *stopPlatform {
 		turns: map[string]*stopTurn{}, dropped: map[string]bool{}, replayed: map[string]string{},
 		monitorTurns: map[string]*stopTurn{},
 	}
+}
+
+// Upload is unused by these tests: they drive paths that carry no photo.
+// It is here because chat.Platform has it, and a fake that answers 501
+// makes an accidental upload from one of these paths visible.
+func (p *stopPlatform) Upload(context.Context, string, io.Reader) (int, []byte, error) {
+	return 501, nil, nil
 }
 
 func (p *stopPlatform) Do(_ context.Context, method, path string, body []byte) (int, []byte, error) {
