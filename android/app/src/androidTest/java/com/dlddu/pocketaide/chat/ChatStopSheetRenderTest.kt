@@ -145,8 +145,8 @@ class ChatStopSheetRenderTest {
             .assertTextContains("실제로 멈추는지는 그 요청이 정해요", substring = true)
     }
 
-    // 거절은 그 요청이 어디에 있는지와 함께 보이고, 이 말이 다른 요청으로
-    // 넘어가지 않는다는 사실도 함께 말한다.
+    // 거절은 그 요청이 어디에 있는지와 플랫폼의 사유를 함께 보이고, 이 말이
+    // 다른 요청으로 넘어가지 않는다는 사실도 함께 말한다.
     @Test
     fun 거절은_그_요청의_상태와_함께_보인다() {
         sheet(
@@ -164,6 +164,10 @@ class ChatStopSheetRenderTest {
             ),
         )
 
+        compose.onNodeWithTag("chat.stop.outcome")
+            .assertTextContains("끝났어요", substring = true)
+        compose.onNodeWithTag("chat.stop.outcome")
+            .assertTextContains("the receipt is not the running turn: done", substring = true)
         compose.onNodeWithTag("chat.stop.outcome")
             .assertTextContains("다른 요청으로 넘어가지 않아요", substring = true)
     }
