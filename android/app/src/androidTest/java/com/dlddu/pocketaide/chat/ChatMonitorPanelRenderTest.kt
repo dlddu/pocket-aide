@@ -24,8 +24,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 // 모니터 표면을 **실제로 그려서** 본다. 단위 테스트는 문장과 결합을 보지만, 「좁은
-// 창은 하단 패널·넓은 창은 옆 칸」과 「집어 가지 않은 요청에는 회차 버튼이 없다」는
-// 화면 좌표와 노드 수로만 확인된다.
+// 창은 하단 패널·넓은 창은 옆 칸」과 「모니터에 맡긴 요청 목록이 없다」는 화면 좌표와
+// 노드 수로만 확인된다.
 //
 // 폭은 `ForcedSize` 로 준다(작업 패널 레이아웃 테스트와 같은 이유 — `Modifier.size`
 // 는 에뮬레이터 화면 제약에 눌려 600dp 를 넘지 못한다).
@@ -36,28 +36,14 @@ class ChatMonitorPanelRenderTest {
     val compose = createComposeRule()
 
     private val opened = mutableListOf<String>()
-    private val openedTasks = mutableListOf<String>()
 
-    /** 네 읽기가 한 화면에 함께 있는 모니터. 각 줄이 제 문장을 지키는지 본다. */
+    /** 일하는 중이고, 이번 실행에서 두 회차를 돈 모니터. */
     private fun paired() = ChatMonitorUiState(
         hasLoaded = true,
         view = ChatMonitor(
             sessionId = "cx1",
             paired = true,
             lane = ChatMonitorLane(observed = true, run = "e7", working = true, finished = 12),
-            requests = listOf(
-                // 재시작으로 넘긴 말이 사라진 건 — 회차가 없으므로 열 기록도 없다.
-                ChatMonitorRequest(turnId = 41, taskId = "t-a", requestId = "req-1",
-                    outcome = "lost_with_lane_restart", lost = true, attempts = 2),
-                ChatMonitorRequest(turnId = 42, taskId = "t-a", requestId = "req-2",
-                    outcome = "waiting", attempts = 1),
-                ChatMonitorRequest(turnId = 43, taskId = "t-b", requestId = "req-3",
-                    outcome = "unobserved", unobserved = true, attempts = 1),
-                // 모니터가 9번째 회차로 들고 있는 건 — 이것만 기록이 열린다.
-                ChatMonitorRequest(turnId = 44, taskId = "t-b", requestId = "req-4",
-                    outcome = "running", turn = 9, attempts = 1),
-            ),
-            counts = ChatMonitorCounts(waiting = 1, running = 1, lost = 1, unknown = 1, total = 4),
             activity = ChatMonitorActivity(
                 thisRunOnly = true, observed = true, kept = 4,
                 turns = listOf(
@@ -91,7 +77,9 @@ class ChatMonitorPanelRenderTest {
                     onSend = {},
                     onSync = {},
                     onRefresh = {},
+                    onArchiveRequested = {},
                     onDismissNotice = {},
+                    onDismissArchiveError = {},
                     onCancelQueued = {},
                     listState = rememberLazyListState(),
                     panelOpen = true,
@@ -109,7 +97,6 @@ class ChatMonitorPanelRenderTest {
                     onOpenMonitorLog = { opened += it },
                     onCloseMonitorLog = {},
                     onRetryMonitorLog = {},
-                    onOpenTaskById = { openedTasks += it },
                     filter = ChatTaskFilter(),
                     onFilterChange = {},
                     openTask = null,
@@ -128,6 +115,10 @@ class ChatMonitorPanelRenderTest {
                     materials = ChatTaskMaterialsUiState(),
                     onLoadMaterials = {},
                     onRetryMaterials = {},
+                    manualApproval = ChatTaskManualApprovalUiState(),
+                    onLoadManualApproval = {},
+                    onRetryManualApproval = {},
+                    onRequestManualApproval = { _, _ -> },
                     onStoreRequest = {},
                 )
             }
@@ -157,7 +148,7 @@ class ChatMonitorPanelRenderTest {
         // 한 줄은 열리는 손잡이라 자식 의미가 그 줄로 합쳐진다. 그려진 문장은
         // 합치기 전 트리에서 본다 — 합친 트리에는 이 태그의 노드가 없다.
         compose.onNodeWithTag("chat.monitor.summary.text", useUnmergedTree = true)
-            .assertTextContains("확인 필요 2건", substring = true)
+            .assertTextContains("모니터 실행 중", substring = true)
     }
 
     // 좁은 창에는 둘째 칸이 없으므로 패널은 대화 위로 올라오는 시트다. 작업 패널은
@@ -221,28 +212,18 @@ class ChatMonitorPanelRenderTest {
             .assertTextContains("알려 주지 않았어요", substring = true)
     }
 
-    // 넘긴 말이 사라진 줄은 **요청은 그대로**임을 함께 말하고, 회차를 가진 요청만
-    // 그 기록을 연다 — 집어 가지 않은 요청에 그 버튼이 있으면 남의 회차를 열게 된다.
+    // 모니터에 맡긴 요청 목록은 없다(2026-12-13 — 플랫폼이 통지를 기록하지 않는다).
+    // 패널에는 모니터 자신의 상태와 이번 실행의 회차만 있고, 회차 줄은 그 기록을 연다.
     @Test
-    fun onlyAStartedRequestOffersItsLogAndALostOneSaysTheRequestRemains() {
+    fun thePanelHasNoRequestListAndATurnOpensItsLog() {
         start(840.dp, paired(), monitorOpen = true)
 
-        compose.onNodeWithTag("chat.monitor.request.41.state")
-            .assertTextContains("요청은 그대로", substring = true)
-        compose.onNodeWithTag("chat.monitor.request.43.state")
-            .assertTextContains("알 수 없어요", substring = true)
-        // 사라진 건·기다리는 건·물어보지 못한 건에는 회차 버튼이 없다.
-        compose.countOf("chat.monitor.request.41.log", 0)
-        compose.countOf("chat.monitor.request.42.log", 0)
-        compose.countOf("chat.monitor.request.43.log", 0)
-
-        compose.onNodeWithTag("chat.monitor.request.44.log").performClick()
+        compose.countOf("chat.monitor.requests.label", 0)
+        compose.onNodeWithTag("chat.monitor.lane")
+            .assertTextContains("12번 마쳤어요", substring = true)
+        compose.onNodeWithTag("chat.monitor.turn.9").performClick()
         compose.waitForIdle()
-        assertEquals("모니터가 들고 있는 요청의 회차가 열려야 한다", listOf("e7-9"), opened)
-
-        compose.onNodeWithTag("chat.monitor.request.41.task").performClick()
-        compose.waitForIdle()
-        assertEquals("담당 작업으로 들어가야 한다", listOf("t-a"), openedTasks)
+        assertEquals("눌린 회차의 기록이 열려야 한다", listOf("e7-9"), opened)
     }
 
     // 최근 활동은 이번 실행의 것이라고 **화면에서** 말한다. 재시작 뒤의 빈 목록이
