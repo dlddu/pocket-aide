@@ -60,10 +60,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -123,7 +124,13 @@ private const val DISABLED_OPACITY = 0.4f
 
 @Composable
 fun ChatScreen(api: ApiClient) {
-    val viewModel: ChatViewModel = viewModel(key = "chat") { ChatViewModel(api) }
+    val context = LocalContext.current.applicationContext
+    val viewModel: ChatViewModel = viewModel(key = "chat") {
+        // The pins are this device's own, so the only store the real screen
+        // gets is the device's settings — no request carries them and no other
+        // device sees them (user decision, 2026-11-25).
+        ChatViewModel(api, SharedPreferencesChatTaskPinStore(context))
+    }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
     val taskReviewAnswer by viewModel.taskReviewAnswer.collectAsStateWithLifecycle()
@@ -356,6 +363,7 @@ fun ChatScreen(api: ApiClient) {
         // the rule.
         filter = ChatTaskFilter(ChatTaskStatus.normaliseFilter(panel.filter.status), panel.filter.hideFinished),
         onFilterChange = viewModel::narrowTasks,
+        onTogglePin = viewModel::toggleTaskPin,
         openTask = openTask,
         onOpenTask = { task ->
             // 레일도 함께 상세 칸으로 간다 — 그 한 걸음은 `openTask` 안에 있다.
@@ -588,6 +596,7 @@ internal fun ChatPanes(
     onDismissAttachmentError: () -> Unit = {},
     filter: ChatTaskFilter,
     onFilterChange: (ChatTaskFilter) -> Unit,
+    onTogglePin: (ChatTask) -> Unit,
     // The task whose detail the right pane is showing, or null for the list.
     // Resolved from the ledger each read, so a task that leaves the ledger
     // closes rather than freezing on a row that no longer exists.
@@ -718,6 +727,7 @@ internal fun ChatPanes(
                         filter = filter,
                         onFilterChange = onFilterChange,
                         onSelect = onOpenTask,
+                        onTogglePin = onTogglePin,
                         listState = taskListState,
                     )
                 },
