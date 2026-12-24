@@ -1,10 +1,12 @@
 package handlers_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -26,6 +28,7 @@ type fakePlatform struct {
 	sessions  map[string]map[string]any
 	order     []string
 	calls     []string
+	bodies    map[string]string
 	creates   []map[string]any
 	next      int
 	statusFor map[string]int
@@ -45,7 +48,7 @@ const catalogPlatformConfig = `{"claudeCode":{"defaultModel":"~anthropic/claude-
  ]}`
 
 func newFakePlatform() *fakePlatform {
-	return &fakePlatform{sessions: map[string]map[string]any{}, statusFor: map[string]int{}, bodyFor: map[string]string{}, config: legacyPlatformConfig}
+	return &fakePlatform{sessions: map[string]map[string]any{}, bodies: map[string]string{}, statusFor: map[string]int{}, bodyFor: map[string]string{}, config: legacyPlatformConfig}
 }
 
 func (f *fakePlatform) seed(name, workload, lastAccess string) string {
@@ -77,8 +80,11 @@ func (f *fakePlatform) callCount(prefix string) int {
 
 func (f *fakePlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	call := r.Method + " " + r.URL.Path
+	sent, _ := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(bytes.NewReader(sent))
 	f.mu.Lock()
 	f.calls = append(f.calls, call)
+	f.bodies[call] = string(sent)
 	forced, hasForced := f.statusFor[call]
 	forcedBody, hasBody := f.bodyFor[call]
 	f.mu.Unlock()
@@ -158,6 +164,8 @@ func sessionRoutes(r chi.Router, client *sessions.Client) {
 	r.Post("/api/sessions/{id}/write", handlers.WriteSession(client))
 	r.Post("/api/sessions/{id}/switch", handlers.SwitchSession(client))
 	r.Post("/api/sessions/{id}/snapshot", handlers.SnapshotSession(client))
+	r.Post("/api/sessions/{id}/refresh-plugins", handlers.RefreshSessionPlugins(client))
+	r.Post("/api/sessions/{id}/stop", handlers.StopSessionTurn(client))
 }
 
 type sessionFixture struct {
@@ -237,6 +245,8 @@ func TestSessionsRequireAuthAndNeverReachPlatform(t *testing.T) {
 		{http.MethodGet, "/api/sessions/config", ""},
 		{http.MethodPost, "/api/sessions/s-1/write", "expired"},
 		{http.MethodDelete, "/api/sessions/s-1", ""},
+		{http.MethodPost, "/api/sessions/s-1/refresh-plugins", ""},
+		{http.MethodPost, "/api/sessions/s-1/stop", "expired"},
 	} {
 		req := httptest.NewRequest(tc.method, tc.target, strings.NewReader(`{"name":"x"}`))
 		if tc.token != "" {

@@ -25,13 +25,32 @@ data class SessionDetailUiState(
     val isRestoring: Boolean = false,
     val isArchiving: Boolean = false,
     val isDeleting: Boolean = false,
+    val isRefreshingState: Boolean = false,
+    val isRefreshingPlugins: Boolean = false,
+    val isStopping: Boolean = false,
     val deleted: Boolean = false,
     val error: AgentSessionError? = null,
+    /** Why the last action failed. Apart from [error], which the next successful poll clears. */
+    val actionError: AgentSessionError? = null,
+    val notice: String? = null,
+    val runningTurn: AgentSessionRunningTurn? = null,
+    val archiveUnconfirmed: Boolean = false,
+    val stopTarget: AgentSessionStopTarget? = null,
+    val stopOutcome: AgentSessionStopOutcome? = null,
+    val stopError: AgentSessionError? = null,
 ) {
     val isTerminal: Boolean get() = type?.input == AgentSessionInput.TERMINAL
     val isBusy: Boolean get() = isRestoring || isArchiving || isDeleting
-    val canSend: Boolean get() = session.state != AgentSessionState.SNAPSHOT && !isSending && !isBusy
-    val canArchive: Boolean get() = session.state != AgentSessionState.SNAPSHOT && !isBusy
+    private val isAwake: Boolean get() = session.state != AgentSessionState.SNAPSHOT && !isBusy && !archiveUnconfirmed
+    val canSend: Boolean get() = isAwake && !isSending && !isRefreshingPlugins
+    val canArchive: Boolean get() = isAwake && !isRefreshingPlugins
+    val canRefreshState: Boolean get() = !isBusy && !isRefreshingState
+    val isTurnActive: Boolean
+        get() = runningTurn != null || phase == AgentSessionResponsePhase.QUEUED || phase == AgentSessionResponsePhase.STREAMING
+    val canRefreshPlugins: Boolean
+        get() = session.refreshesPlugins && isAwake && hasLoadedOutput && !isTurnActive && !isSending && !isRefreshingPlugins
+    val canStopTurn: Boolean get() = session.stopsTurns && isAwake && runningTurn != null
+    val isStopTargetRunning: Boolean get() = stopTarget != null && stopTarget.turn.ticket == runningTurn?.ticket
 }
 
 class SessionDetailViewModel(
@@ -45,6 +64,8 @@ class SessionDetailViewModel(
 
     private var lastOutputAt = clock()
     private var lastPollAt: Long? = null
+    private var lastStateAt: Long? = null
+    private var archiveUnconfirmedSince = 0L
     private var catalogChecked = false
     private var awaitingThrough: Int? = null
 
@@ -75,6 +96,31 @@ class SessionDetailViewModel(
         viewModelScope.launch { performDelete() }
     }
 
+    fun recheckState() {
+        viewModelScope.launch { performRefreshState() }
+    }
+
+    fun refreshPlugins() {
+        viewModelScope.launch { performRefreshPlugins() }
+    }
+
+    fun openStop() = _state.update { state ->
+        val turn = state.runningTurn
+        if (!state.canStopTurn || turn == null) return@update state
+        val request = state.transcript.turns.lastOrNull { it.seq == turn.seq }?.inputPreview.orEmpty()
+        state.copy(stopTarget = AgentSessionStopTarget(turn, request), stopOutcome = null, stopError = null)
+    }
+
+    fun closeStop() = _state.update { it.copy(stopTarget = null, stopOutcome = null, stopError = null) }
+
+    fun stop(text: String, onDelivered: () -> Unit) {
+        viewModelScope.launch { if (performStop(text)) onDelivered() }
+    }
+
+    fun dismissMessages() = _state.update { it.copy(actionError = null, notice = null) }
+
+    fun resumeAfterArchive() = _state.update { it.copy(archiveUnconfirmed = false) }
+
     internal suspend fun tick() {
         if (_state.value.type == null && !catalogChecked) {
             catalogChecked = true
@@ -88,22 +134,67 @@ class SessionDetailViewModel(
             _state.update { it.copy(type = found) }
         }
         val now = clock()
-        val stale = lastPollAt?.let { now - it > STATE_RECHECK_AFTER_MILLIS } ?: true
+        val returned = lastPollAt?.let { now - it > STATE_RECHECK_AFTER_MILLIS } ?: true
         lastPollAt = now
-        if (stale) refreshState()
+        if (_state.value.archiveUnconfirmed) {
+            recheckUnconfirmedArchive()
+            return
+        }
+        if (returned || isArchivedStateStale(now)) refreshState()
         val current = _state.value
         if (current.session.state == AgentSessionState.SNAPSHOT || current.isBusy || current.deleted) return
         readOutput()
     }
 
-    internal suspend fun refreshState() {
+    // Nothing else looks at an archived session: its output is never polled, so
+    // a restore made elsewhere would otherwise not show while this stays open.
+    private fun isArchivedStateStale(now: Long): Boolean {
+        val current = _state.value
+        return current.session.state == AgentSessionState.SNAPSHOT && !current.isBusy &&
+            (lastStateAt?.let { now - it > STATE_RECHECK_AFTER_MILLIS } ?: true)
+    }
+
+    internal suspend fun refreshState(): Boolean {
+        lastStateAt = clock()
         try {
-            val session = api.agentSession(_state.value.session.id)
-            _state.update { it.copy(session = session) }
+            applyState(api.agentSession(_state.value.session.id))
+            return true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             _state.update { it.copy(error = AgentSessionError.from(e)) }
+            return false
+        }
+    }
+
+    private fun applyState(session: AgentSession) = _state.update {
+        if (session.state == AgentSessionState.SNAPSHOT) {
+            it.copy(
+                session = session,
+                phase = AgentSessionResponsePhase.NONE,
+                runningTurn = null,
+                archiveUnconfirmed = false,
+            )
+        } else {
+            it.copy(session = session)
+        }
+    }
+
+    internal suspend fun performRefreshState() {
+        if (!_state.value.canRefreshState) return
+        _state.update { it.copy(isRefreshingState = true, actionError = null, notice = null) }
+        try {
+            if (refreshState()) _state.update { it.copy(error = null) }
+        } finally {
+            _state.update { it.copy(isRefreshingState = false) }
+        }
+    }
+
+    private suspend fun recheckUnconfirmedArchive() {
+        if (!refreshState()) return
+        _state.update { it.copy(error = null) }
+        if (_state.value.archiveUnconfirmed && clock() - archiveUnconfirmedSince >= ARCHIVE_ROUND_MILLIS) {
+            _state.update { it.copy(archiveUnconfirmed = false, notice = "아카이브되지 않았어요. 세션은 그대로 이어져요.") }
         }
     }
 
@@ -141,8 +232,10 @@ class SessionDetailViewModel(
                     AgentSessionResponsePhase.fromTurns(transcript, awaitingThrough)
                         ?: state.phase.next(grew, clock() - lastOutputAt)
                 }
+                val settling = state.isBusy || state.archiveUnconfirmed
                 state.copy(
-                    session = result.session ?: state.session,
+                    session = if (settling) state.session else result.session ?: state.session,
+                    runningTurn = result.runningTurn,
                     output = output,
                     displayText = displayText,
                     transcript = transcript,
@@ -212,16 +305,73 @@ class SessionDetailViewModel(
     internal suspend fun performArchive() {
         val current = _state.value
         if (!current.canArchive) return
-        _state.update { it.copy(isArchiving = true) }
+        _state.update { it.copy(isArchiving = true, actionError = null, notice = null) }
         try {
             val session = api.snapshotAgentSession(current.session.id)
-            _state.update { it.copy(session = session, phase = AgentSessionResponsePhase.NONE, error = null) }
+            _state.update {
+                it.copy(session = session, phase = AgentSessionResponsePhase.NONE, runningTurn = null, error = null)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            _state.update { it.copy(error = AgentSessionError.forSnapshot(e)) }
+            settleFailedArchive(AgentSessionError.forSnapshot(e))
         } finally {
             _state.update { it.copy(isArchiving = false) }
+        }
+    }
+
+    // The platform carries an archive on after its caller gave up — it waits for
+    // the running turn — and reading the output of a session archived meanwhile
+    // restores it. So the state is asked for before any read, and an answer that
+    // never came keeps the reads paused until the state settles it.
+    private suspend fun settleFailedArchive(failure: AgentSessionError) {
+        val reached = refreshState()
+        if (_state.value.session.state == AgentSessionState.SNAPSHOT) {
+            _state.update { it.copy(error = null) }
+            return
+        }
+        val unconfirmed = failure == AgentSessionError.UNREACHABLE
+        archiveUnconfirmedSince = clock()
+        _state.update {
+            it.copy(
+                archiveUnconfirmed = unconfirmed,
+                actionError = failure.takeUnless { unconfirmed },
+                error = it.error.takeIf { unconfirmed && !reached },
+            )
+        }
+    }
+
+    internal suspend fun performRefreshPlugins() {
+        if (!_state.value.canRefreshPlugins) return
+        _state.update { it.copy(isRefreshingPlugins = true, actionError = null, notice = null) }
+        try {
+            val result = api.refreshAgentSessionPlugins(_state.value.session.id)
+            _state.update { it.copy(notice = result.notice) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _state.update { it.copy(actionError = AgentSessionError.forPluginRefresh(e)) }
+        } finally {
+            _state.update { it.copy(isRefreshingPlugins = false) }
+        }
+    }
+
+    internal suspend fun performStop(text: String): Boolean {
+        val current = _state.value
+        val target = current.stopTarget
+        if (target == null || current.isStopping || !AgentSessionStopText.canSend(text)) return false
+        _state.update { it.copy(isStopping = true, stopOutcome = null, stopError = null) }
+        try {
+            val outcome = api.stopAgentSessionTurn(current.session.id, target.turn, text.trim())
+            _state.update { if (it.stopTarget == target) it.copy(stopOutcome = outcome) else it }
+            return !outcome.isRefused
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _state.update { if (it.stopTarget == target) it.copy(stopError = AgentSessionError.from(e)) else it }
+            return false
+        } finally {
+            _state.update { it.copy(isStopping = false) }
         }
     }
 
@@ -245,5 +395,8 @@ class SessionDetailViewModel(
     companion object {
         const val POLL_INTERVAL_MILLIS = 2_000L
         const val STATE_RECHECK_AFTER_MILLIS = 30_000L
+
+        // session-platform's snapshotRoundTimeout: past it no archive is still running.
+        const val ARCHIVE_ROUND_MILLIS = 15 * 60_000L
     }
 }

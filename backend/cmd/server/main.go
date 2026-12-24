@@ -267,6 +267,8 @@ func main() {
 		p.Post("/api/sessions/{id}/write", handlers.WriteSession(sessionsPlatform))
 		p.Post("/api/sessions/{id}/switch", handlers.SwitchSession(sessionsPlatform))
 		p.Post("/api/sessions/{id}/snapshot", handlers.SnapshotSession(sessionsPlatform))
+		p.Post("/api/sessions/{id}/refresh-plugins", handlers.RefreshSessionPlugins(sessionsPlatform))
+		p.Post("/api/sessions/{id}/stop", handlers.StopSessionTurn(sessionsPlatform))
 		p.Get("/api/approval-keys", handlers.ListApprovalKeys(approvalStore))
 		p.Post("/api/approval-keys", handlers.IssueApprovalKey(approvalStore))
 		p.Post("/api/approval-keys/{id}/revoke", handlers.RevokeApprovalKey(approvalStore))

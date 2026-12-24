@@ -13,6 +13,9 @@
 - AC10: 세션 삭제 (PRD-11)
 - AC11: 오류·한계 상황 가시화 (PRD-11)
 - AC12: 빈 상태와 로딩 상태 (PRD-11)
+- AC14: 세션을 깨우지 않는 상태 새로고침 (PRD-11)
+- AC15: 스킬 새로고침 (Codex 타입, 턴 사이) (PRD-11)
+- AC16: 실행 중인 요청 한 건을 지목해 그만두라고 전한다 (Codex 타입) (PRD-11)
 
 ## 달성 가치
 - V9: 개발 워크플로우 인지 부하 감소 (범위의 「지시·파악·마무리」) — 검증 대상 AC 모두 V9를 달성한다.
@@ -167,15 +170,15 @@
 ### 시나리오 9: 지금 아카이브하면 환경을 반납하고, 꺼진 환경에서는 손실 없이 안내한다
 - **사전 조건**: 사용자 A의 실행 중 세션 S. (가) 플랫폼 아카이브 게이트가 켜진 환경, (나) 꺼진 환경.
 - **실행 단계**:
-  1. (가) S 상세의 「세션 동작」 → 「지금 아카이브」를 누른다.
+  1. (가) S 상세의 「세션 동작」 → 「지금 아카이브」를 누르고, 확인창에서 「취소」한 뒤 다시 열어 「아카이브」를 누른다.
   2. 목록으로 돌아간다.
   3. (나) 같은 동작을 한다.
 - **기대 결과**:
-  - 1단계: 상태 줄이 「아카이브하는 중… 환경을 반납하고 작업 내용을 보관해요」를 거쳐 「아카이브됨」·「아카이브 방금 · <크기> · 환경 반납됨」이 되고, 출력 대신 「아카이브된 세션이에요」와 「복원」이 보인다. 플랫폼에서 S의 파드가 사라진다.
+  - 1단계: 「취소」로는 아무것도 바뀌지 않는다. 「아카이브」 뒤 상태 줄이 「아카이브하는 중… 환경을 반납하고 작업 내용을 보관해요」를 거쳐 「아카이브됨」·「아카이브 방금 · <크기> · 환경 반납됨」이 되고, 출력 대신 「아카이브된 세션이에요」와 「복원」이 보인다. 플랫폼에서 S의 파드가 사라진다.
   - 2단계: S가 「아카이브됨」으로 보인다.
   - 3단계: 「이 환경에서는 아카이브가 꺼져 있어요. 세션은 그대로 유지되고 데이터는 사라지지 않아요.」가 보이고 S는 「실행 중」 그대로다. 출력도 그대로다.
 - **검증 AC**: AC8
-- **구현 상태**: 구현됨 — 「세션 동작」 메뉴가 `POST /api/sessions/{id}/snapshot`을 부른다. 아카이브 요청의 503만 「꺼져 있음」으로 읽고(그 밖의 503은 도달 불가), 아카이브 중에는 출력 폴링을 멈춘다.
+- **구현 상태**: 구현됨 — 「세션 동작」 메뉴가 `POST /api/sessions/{id}/snapshot`을 부른다. 아카이브 요청의 503만 「꺼져 있음」으로 읽고(그 밖의 503은 도달 불가), 아카이브 중에는 출력 폴링을 멈춘다. 확인창은 안드로이드만 있다(2026-12-23, iOS 는 `docs/engineering/session-tab-controls-ios.md`).
 - **관련 코드 테스트**: `ios/PocketAideUnitTests/SessionsTests.swift` — `testSnapshot503MeansArchiveDisabledOnlyForSnapshot`, `backend/internal/handlers/sessions_test.go` — `TestSessionUpstreamErrorKeepsStatusButNotBody`
 
 
@@ -253,3 +256,59 @@
 - **검증 AC**: AC7, AC6
 - **구현 상태**: 구현됨 — `AgentSessionTranscript.parse`가 커서로 모은 출력을 turn으로 가르고 `SessionTranscriptView`가 turn 구획을 그린다. 응답 단계는 마커가 있으면 마커로 판정한다. 터미널 타입과 마커 없는 출력은 기존 한 덩어리 표시 그대로다.
 - **관련 코드 테스트**: `ios/PocketAideUnitTests/SessionTranscriptTests.swift` — `testSplitsEachWriteIntoInputAndOutput`·`testPromptThatLooksLikeAMarkerStaysInput`·`testFailureStatusesAndTextBetweenTurns`·`testTurnWhoseInputWasTrimmedAway`·`testIgnoresAMarkerStillArriving`·`testTrimmedOutputStartsAtAWholeTurn`·`testPhaseFollowsTurnMarkers`·`testTurnTimingShowsClockAndDuration`·`testPlainOutputStaysOneTextSegment`
+
+
+### 시나리오 16: 응답을 받지 못한 아카이브를 다음 출력 읽기가 되돌리지 않는다
+- **사전 조건**: 사용자 A의 `codex-task` 세션 S에서 몇 분 걸리는 턴이 돌고 있다. 아카이브 게이트가 켜져 있다.
+- **실행 단계**:
+  1. S 상세에서 「지금 아카이브」 → 「아카이브」를 누르고 요청이 시간 초과될 때까지 기다린다.
+  2. 화면을 그대로 두고 턴이 끝나기를 기다린다.
+  3. 다른 세션에서 1단계를 되풀이하고 「이어 보기」를 누른다.
+- **기대 결과**:
+  - 1단계: 확인창이 턴이 끝나기를 기다린다고 말한다. 시간 초과 뒤 「아카이브됐는지 확인하는 중…」과 출력 읽기를 멈췄다는 안내가 보이고 입력을 보낼 수 없다.
+  - 2단계: S가 「아카이브됨」이 되고 그 상태로 남는다(플랫폼에 `read` 가 가지 않는다).
+  - 3단계: 안내가 사라지고 출력이 다시 이어진다.
+- **검증 AC**: AC8, AC9
+- **구현 상태**: 구현됨 — 안드로이드. 도달 불가·시간 초과만 멈춤으로 다루고, 확정된 거부(아카이브 꺼짐·점유 등)는 상태를 한 번 확인한 뒤 이유를 닫을 때까지 보인다.
+- **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/sessions/SessionControlsTest.kt` — `archiveWhoseAnswerWasLostIsNotUndoneByTheNextPoll`·`archiveThatFinishedBeforeItsFailureWasSeenShowsAsArchived`·`unconfirmedArchiveStaysPausedWhileTheStateCannotBeRead`·`unconfirmedArchiveEndsByThePlatformsOwnLimitOrByHand`, `android/app/src/androidTest/java/com/dlddu/pocketaide/sessions/SessionDetailControlsTest.kt` — `anArchiveWithoutAnAnswerStopsReadingUntilResumed`
+
+
+### 시나리오 17: 상태 새로고침은 아카이브된 세션을 깨우지 않는다
+- **사전 조건**: 사용자 A의 아카이브된 세션 Z.
+- **실행 단계**:
+  1. Z 상세의 「세션 동작」 → 「상태 새로고침」을 누른다.
+  2. 상세를 열어 둔 채 K3s MCP `session_restore` 로 Z를 복원하고 1분 안에 화면을 본다.
+- **기대 결과**:
+  - 1단계: Z는 「아카이브됨」 그대로다. 파드가 뜨지 않는다.
+  - 2단계: 화면이 「실행 중」으로 바뀌고 출력이 이어진다.
+- **검증 AC**: AC14
+- **구현 상태**: 구현됨 — 안드로이드.
+- **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/sessions/SessionControlsTest.kt` — `refreshingTheStateNeverReadsOrRestores`·`anArchivedSessionLeftOpenNoticesARestoreMadeElsewhere`, `android/app/src/androidTest/java/com/dlddu/pocketaide/sessions/SessionDetailControlsTest.kt` — `refreshingTheStateLeavesAnArchivedSessionArchived`
+
+
+### 시나리오 18: Codex 세션은 턴 사이에 스킬을 새로 받고, 다른 타입에는 그 동작이 없다
+- **사전 조건**: 사용자 A의 `codex-task` 세션 C(턴 없음)와 `claude-code` 세션 D, 아카이브된 `codex-task` 세션 Z.
+- **실행 단계**:
+  1. C 상세에서 「스킬 새로고침」을 누른다.
+  2. C에 프롬프트를 보내고 턴이 도는 동안 메뉴를 연다.
+  3. D와 Z의 메뉴를 연다. 두 세션에 `POST /api/sessions/{id}/refresh-plugins` 를 부른다.
+- **기대 결과**:
+  - 1단계: 바뀐 개수 또는 「스킬이 이미 최신이에요.」가 보인다. 대화는 그대로다.
+  - 2단계: 「스킬 새로고침」을 누를 수 없다.
+  - 3단계: D에는 그 항목이 없고 API 는 501, Z에서는 누를 수 없고 API 는 422 이며 Z는 아카이브된 채다.
+- **검증 AC**: AC15
+- **구현 상태**: 구현됨 — 백엔드와 안드로이드.
+- **관련 코드 테스트**: `backend/internal/handlers/session_controls_test.go` — `TestSessionSupportsFollowsWorkload`·`TestSessionControlsRefuseUnsupportedArchivedAndUnknown`·`TestSessionRefreshPluginsTellsRefusalsApart`, `android/app/src/test/java/com/dlddu/pocketaide/sessions/SessionControlsTest.kt` — `pluginsRefreshBetweenTurnsOnly`, `android/app/src/androidTest/java/com/dlddu/pocketaide/sessions/SessionDetailControlsTest.kt` — `aCodexSessionBetweenTurnsRefreshesItsSkills`·`aTypeWithoutTheControlsDoesNotShowThem`
+
+
+### 시나리오 19: 그만두라는 말은 고른 턴에만 닿는다
+- **사전 조건**: 사용자 A의 `codex-task` 세션 C에서 턴이 돌고 그 뒤에 프롬프트 하나가 기다린다. 다른 `codex-task` 세션 E에서도 턴이 돈다.
+- **실행 단계**:
+  1. C 상세에서 「실행 중인 요청 그만두기」를 열고 「그만해 주세요」를 보낸다.
+  2. 다시 열어 둔 채 그 턴이 끝나고 다음 턴이 시작되기를 기다린다.
+- **기대 결과**:
+  - 1단계: 시트에 그 턴의 요청 첫 줄과 번호가 보인다. 보낸 뒤 「이 턴에 전했어요. 실제로 멈추는지는 그 턴이 정해요.」가 보인다. E의 턴에는 아무것도 닿지 않는다.
+  - 2단계: 시트가 「실행이 끝났어요」로 바뀌고 보낼 수 없다. 다음 턴에는 아무것도 닿지 않는다.
+- **검증 AC**: AC16
+- **구현 상태**: 구현됨 — 백엔드와 안드로이드.
+- **관련 코드 테스트**: `backend/internal/handlers/session_controls_test.go` — `TestSessionReadNamesOnlyTheRunningTurn`·`TestSessionControlsReachOnlyTheChosenSession`·`TestSessionStopKeepsDeliveryApartFromTheTurn`·`TestSessionStopRequiresATurnAndWords`, `android/app/src/test/java/com/dlddu/pocketaide/sessions/SessionControlsTest.kt` — `aStopNamesTheTurnThatWasChosenEvenAfterAnotherStarts`·`aDeliveredStopDoesNotClaimTheTurnEnded`, `android/app/src/androidTest/java/com/dlddu/pocketaide/sessions/SessionDetailControlsTest.kt` — `aRunningTurnIsToldToStopByName`

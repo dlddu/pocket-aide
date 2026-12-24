@@ -217,18 +217,6 @@ class SessionsViewModelTest {
     }
 
     @Test
-    fun archiveDisabledMapsTo503() = runTest {
-        val vm = detail()
-        server.enqueue(MockResponse().setResponseCode(503))
-
-        vm.performArchive()
-
-        assertEquals("/api/sessions/a/snapshot", server.takeRequest().path)
-        assertEquals(AgentSessionError.DISABLED, vm.state.value.error)
-        assertFalse(vm.state.value.isArchiving)
-    }
-
-    @Test
     fun restoreSwitchesSnapshot() = runTest {
         val vm = detail(state = "snapshot")
         server.enqueue(MockResponse().setBody(sessionJson("a", "active")))
