@@ -196,11 +196,6 @@ type InFlightRequest struct {
 	// EndStatus is the turn's own end status once it is done — ok, error,
 	// timeout or canceled. The only field here that reports an ending.
 	EndStatus string `json:"end_status,omitempty"`
-	// TaskID is the work record a handed-over request belongs to, which is what
-	// names it on screen: the monitor's turn is not a message of this
-	// conversation, so there are no words of the person's to show. Empty for a
-	// parent request, whose own Content is the words.
-	TaskID string `json:"task_id,omitempty"`
 	// Stoppable says an intent can be delivered to this request right now. It
 	// is derived here, once, so every surface agrees: a screen that re-derived
 	// it from State could miss a word the platform adds later and offer to
@@ -333,10 +328,10 @@ func (e *Engine) Requests(ctx context.Context, userID int64) (RequestList, error
 	if err != nil {
 		return out, err
 	}
-	if conv.platformSessionID == "" {
+	if conv.PlatformSessionID == "" {
 		return out, ErrNoConversation
 	}
-	if !e.readable(ctx, conv.platformSessionID) {
+	if !e.readable(ctx, conv.PlatformSessionID) {
 		return out, ErrStopUnavailable
 	}
 	// One more than the bound, so "there are older ones" is a fact rather than
@@ -355,7 +350,7 @@ func (e *Engine) Requests(ctx context.Context, userID int64) (RequestList, error
 			// without is not asked about and not shown as in flight.
 			continue
 		}
-		state, err := e.readRequestState(ctx, conv.platformSessionID, ticket, conv.transcriptOffset)
+		state, err := e.readRequestState(ctx, conv.PlatformSessionID, ticket, conv.transcriptOffset)
 		if errors.Is(err, ErrStopUnsupported) || errors.Is(err, ErrStopUnavailable) {
 			// The session cannot be asked about receipts at all. Reporting
 			// this row as unknown would say "this request's state is unclear"
@@ -379,7 +374,7 @@ func (e *Engine) Requests(ctx context.Context, userID int64) (RequestList, error
 	// The requests that actually run beside the parent's one turn: the ones
 	// already handed to the monitor. Read from the view the panel already
 	// reads, so the merge costs no extra platform call.
-	handed, observed, hErr := e.monitorInFlight(ctx, conv.platformSessionID)
+	handed, observed, hErr := e.monitorInFlight(ctx, conv.PlatformSessionID)
 	out.MonitorObserved = observed
 	if hErr != nil && !errors.Is(hErr, ErrTasksUnsupported) && !errors.Is(hErr, ErrTasksUnavailable) {
 		// A monitor this read could not ask about leaves the parent's rows
@@ -443,7 +438,7 @@ func (e *Engine) StopRequest(
 	if err != nil {
 		return out, err
 	}
-	if conv.platformSessionID == "" {
+	if conv.PlatformSessionID == "" {
 		return out, ErrNoConversation
 	}
 	target, err := e.resolveStopTarget(ctx, userID, conv, key)
@@ -463,7 +458,7 @@ func (e *Engine) StopRequest(
 	// both number their own turns, so a receipt sent without its lane could
 	// reach the other conversation's request (platform AC-J9 2026-12-07).
 	answer, status, err := e.steerPlatform(
-		ctx, conv.platformSessionID, words, target.ticket, target.seq, target.lane)
+		ctx, conv.PlatformSessionID, words, target.ticket, target.seq, target.lane)
 	if err != nil {
 		return out, fmt.Errorf("convey the intent: %w", err)
 	}
@@ -607,7 +602,6 @@ func requestFromTarget(t stopTarget, target steerTarget) InFlightRequest {
 		Lane:      t.lane,
 		MessageID: t.messageID,
 		Content:   t.content,
-		TaskID:    t.taskID,
 		Seq:       target.Seq,
 	}
 	if out.Seq == 0 {

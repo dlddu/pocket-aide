@@ -37,8 +37,8 @@ final class WebhookPushTapUITests: XCTestCase {
     }
 
     private func leaveMonitorTab(in app: XCUIApplication) {
-        let other = app.tabBars.firstMatch.buttons["다짐"]
-        XCTAssertTrue(other.waitForExistence(timeout: 10), "다짐 should be a direct tab")
+        let other = app.tabBars.firstMatch.buttons["채팅"]
+        XCTAssertTrue(other.waitForExistence(timeout: 10), "채팅 should be a direct tab")
         other.tap()
         XCTAssertTrue(other.isSelected, "PR 모니터 should be left before the next push")
     }
