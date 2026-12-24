@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.time.Instant
 import kotlin.coroutines.coroutineContext
 
 /**
@@ -108,6 +109,17 @@ data class ChatTasksUiState(
     // [sessionId]. It is not part of the ledger's answer, so a task that is
     // pinned and a task that is not are the same row to the backend.
     val pinned: Set<String> = emptySet(),
+    // When the rows on screen were read. The panel polls on its own while it is
+    // visible, so a list that stopped being refreshed looks exactly like one
+    // that was refreshed a second ago — this is the only thing that tells the
+    // two apart.
+    //
+    // It is the app's own read time, not a ledger timestamp: the question it
+    // answers is "is what I am looking at current", and no field of the records
+    // says when they were last fetched. Only a read that delivered rows sets it
+    // (see ChatViewModel.loadTasks), so it always describes the list that is
+    // being drawn and never claims a freshness the screen does not have.
+    val lastRefreshedAt: Instant? = null,
 ) {
     val isLoading: Boolean get() = !hasLoaded && error == null
     val isEmpty: Boolean get() = hasLoaded && error == null && tasks.isEmpty()
@@ -386,6 +398,9 @@ class ChatViewModel(
     // outlives nothing: a test, a preview or any caller that has no device
     // settings to speak for gets pins that work and are never written down.
     private val pins: ChatTaskPinStore = InMemoryChatTaskPinStore(),
+    // Injected so a test can say what time a read happened at instead of
+    // asserting against the wall clock.
+    private val clock: () -> Instant = Instant::now,
 ) : ViewModel() {
     private val _state = MutableStateFlow(ChatUiState())
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
@@ -1481,6 +1496,11 @@ class ChatViewModel(
                     hasLoaded = true,
                     error = null,
                     pinned = pinned,
+                    // Stamped here and nowhere else: this is the one place rows
+                    // the panel is going to draw arrive. A read that lost its
+                    // race returned above without touching it, so the time on
+                    // screen belongs to the list on screen.
+                    lastRefreshedAt = clock(),
                 )
             }
         } catch (e: CancellationException) {
@@ -1489,8 +1509,20 @@ class ChatViewModel(
             if (mine != taskReadSeq) return
             val failure = ChatTaskError.from(e)
             // The list that is on screen belongs to a session we can no longer
-            // read, so it is cleared rather than left to look current.
-            _tasks.update { it.copy(tasks = emptyList(), counts = emptyMap(), truncated = false, hasLoaded = true, error = failure) }
+            // read, so it is cleared rather than left to look current. The read
+            // time goes with it: a "last updated" line over a list that has
+            // been taken away would date rows nobody can see any more, and the
+            // failure itself is what the panel owes the user instead.
+            _tasks.update {
+                it.copy(
+                    tasks = emptyList(),
+                    counts = emptyMap(),
+                    truncated = false,
+                    hasLoaded = true,
+                    error = failure,
+                    lastRefreshedAt = null,
+                )
+            }
         }
     }
 

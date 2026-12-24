@@ -10,6 +10,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
+import java.time.Instant
 
 // 고정은 이 기기의 메모다: 어느 요청에도 실리지 않고, 원장·백엔드·같은 계정의
 // 다른 기기로 가지 않으며, 목록의 구성이 아니라 읽는 순서만 바꾼다. 아래 테스트는
@@ -222,5 +223,26 @@ class ChatTaskPinsTest {
         vm.loadTasks()
 
         assertEquals(setOf("t1"), vm.tasks.value.pinned)
+    }
+
+    // 고정은 읽기가 아니므로 「마지막 갱신」을 움직이지 않고, 다음 읽기는 시각만
+    // 새로 적을 뿐 고정을 지우지 않는다.
+    @Test
+    fun pinningAndTheReadTimeLeaveEachOtherAlone() = runTest {
+        val first = Instant.parse("2026-12-24T01:00:00Z")
+        val second = Instant.parse("2026-12-24T01:05:00Z")
+        var read = first
+        val vm = ChatViewModel(api(), InMemoryChatTaskPinStore(), clock = { read })
+        server.enqueue(MockResponse().setBody(tasksJson("cx1", "t1", "t2")))
+        vm.loadTasks()
+
+        read = second
+        vm.toggleTaskPin(task("t2"))
+        assertEquals(first, vm.tasks.value.lastRefreshedAt)
+
+        server.enqueue(MockResponse().setBody(tasksJson("cx1", "t1", "t2")))
+        vm.loadTasks()
+        assertEquals(second, vm.tasks.value.lastRefreshedAt)
+        assertEquals(setOf("t2"), vm.tasks.value.pinned)
     }
 }
