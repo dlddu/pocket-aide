@@ -41,7 +41,7 @@ class ChatTaskTurnsTest {
     private val migrated = """
         {"task_id":"t1","task_version":3,
          "task":{"id":"t1","title":"옮겨 온 작업","description":null,
-                 "completion_criteria":null,"status":"blocked","version":3,
+                 "completion_criteria":null,"status":"review","version":3,
                  "session_id":"worker-now","created_at":null,"updated_at":null},
          "turns":[
            {"id":1,"request":"이거 먼저 해 줘","instruction":"저장소를 읽고 패치를 만들어라",
@@ -101,7 +101,7 @@ class ChatTaskTurnsTest {
         assertEquals("코멘트 전부 반영해 줘", two.choices[0].requestText)
         assertTrue("an unanswered turn is still open", two.isOpen)
         assertFalse("a turn written here is not carried over", two.isCarriedOver)
-        assertEquals(ChatTaskTurn.ORIGIN_APP, two.origin)
+        assertEquals(ChatTaskTurn.ORIGIN_LEGACY_APP, two.origin)
     }
 
     @Test

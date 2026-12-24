@@ -12,6 +12,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.TextToolbar
 import androidx.compose.ui.platform.TextToolbarStatus
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.ForcedSize
@@ -50,7 +51,7 @@ import org.junit.runner.RunWith
 //      기본 상세(제목·무엇을 · 왜·완료 기준)와 펼친 두 섹션(검토 자료·
 //      주고받은 내용)을 모두 본다.
 //  (2) **음성** — 라벨·출처·미기록 문구 같은 **이 판 자신의 말**에는 선택이
-//      서지 않는다. 사람이 그것을 복사해 원장이 말한 것처럼 쓰는 일이 없어야
+//      서지 않는다. 사람이 그것을 복사해 기록이 말한 것처럼 쓰는 일이 없어야
 //      한다.
 //  (3) **회귀** — 선택을 들인 뒤에도 선택지 칩 탭·산출물 줄 탭·섹션 펼침·
 //      요청 입력칸·스크롤이 그대로 동작한다.
@@ -136,6 +137,8 @@ class ChatTaskDetailSelectionTest {
     private val alternative = "본문마다 선택 그릇을 따로 둔다"
     private val pros = "사람이 필요한 부분만 정확히 가져갈 수 있다"
     private val openQuestion = "어느 본문까지 선택을 넓힐까요"
+    private val evidence = "검사가 모두 끝났고 사람이 읽고 고를 것만 남아 있다"
+    private val head = "0123456789abcdef0123456789abcdef01234567"
 
     private val task = ChatTask(
         id = "t-sel",
@@ -150,6 +153,27 @@ class ChatTaskDetailSelectionTest {
             request = sentRequest,
             explanation = explanation,
             question = question,
+        ),
+        observation = TaskObservation(
+            turnId = 7,
+            observedAt = "2026-12-03T09:20:00Z",
+            owner = "부모 세션",
+            evidence = evidence,
+            next = "사람의 답이 오면 이어서 본다",
+        ),
+    )
+
+    private val approval = ChatTaskManualApproval(
+        taskId = "t-sel",
+        inReview = true,
+        readable = true,
+        targets = listOf(
+            ChatManualApprovalTarget(
+                repo = "dlddu/pocket-aide",
+                number = 460,
+                headSha = head,
+                baseRef = "main",
+            ),
         ),
     )
 
@@ -213,7 +237,7 @@ class ChatTaskDetailSelectionTest {
                         draft = draft,
                         onDraftChange = { draft = it },
                         onChoicePicked = { picked = it },
-                        request = ChatTaskRequestUiState(),
+                        request = ChatTaskReviewAnswerUiState(),
                         onStore = {},
                         turns = ChatTaskTurnsUiState(
                             taskId = task.id,
@@ -233,6 +257,16 @@ class ChatTaskDetailSelectionTest {
                         onLoadMaterials = {},
                         onRetryMaterials = {},
                         onOpenArtifact = { opened = it },
+                        // 상세의 한 로딩 상태에는 이 읽기도 든다 — 이 작업의 답이
+                        // 있어야 본문이 선다.
+                        manualApproval = ChatTaskManualApprovalUiState(
+                            taskId = task.id,
+                            approval = approval,
+                            hasLoaded = true,
+                        ),
+                        onLoadManualApproval = {},
+                        onRetryManualApproval = {},
+                        onRequestManualApproval = { _, _ -> },
                         onBack = {},
                     )
                 }
@@ -289,6 +323,16 @@ class ChatTaskDetailSelectionTest {
         assertPartOf(title, selectAndCopy("chat.tasks.detail.title", inScroll = false), "제목")
         assertPartOf(description, selectAndCopy("chat.tasks.detail.description"), "무엇을 · 왜")
         assertPartOf(criteria, selectAndCopy("chat.tasks.detail.criteria"), "완료 기준")
+        assertPartOf(evidence, selectAndCopy("chat.tasks.detail.round.evidence"), "회차 관측의 처리 결과")
+    }
+
+    // (1) 수동 승인 칸의 head — 다른 곳과 **통째로** 대조하라고 전체를 적은 값이고
+    // 한 낱말이라, 길게 누르면 일부가 아니라 그 SHA 전체가 잡혀야 한다.
+    @Test
+    fun theHeadAwaitingApprovalIsTakenWhole() {
+        start()
+
+        assertEquals(head, selectAndCopy("chat.tasks.detail.manualApproval.target.0.head"))
     }
 
     // (1) 펼친 「주고받은 내용」 — 보낸 요청·지시·세션의 답 원문·설명·질문.
@@ -327,66 +371,63 @@ class ChatTaskDetailSelectionTest {
     }
 
     // (2) 음성 — 판 자신의 말에는 선택이 서지 않는다. 출처 줄은 「턴 7」이라는
-    // 이 판의 표기이고, 미기록 문구는 원장이 비었다는 판의 말이다.
+    // 이 판의 표기이고, 미기록 문구는 기록이 비었다는 판의 말이다.
     //
-    // 넷을 한 화면에서 잇따라 보지 않고 **시험마다 하나씩** 본다. 한 화면 안에서
-    // 이어 보면 앞서 세운 선택이 살아 있는 동안 선택 관리자가 툴바를 다시 올려
-    // 판정이 섞인다. 화면은 시험당 한 번만 띄울 수 있으므로(`setContent`) 시험을
-    // 넷으로 나눈다.
+    // 화면은 시험당 한 번만 띄울 수 있고(`setContent`) 앞서 세운 선택이 다음
+    // 판정에 섞이지 않아야 하므로 시험마다 하나씩 본다.
     //
-    // 판정하는 것은 **판의 말이 복사되지 않는다**이고, 「툴바가 서지 않는다」가
-    // 아니다. 둘은 같지 않다 — 기록된 본문 바로 아래 4dp(`Spacing.xs`) 간격으로
-    // 붙어 있는 출처 줄을 길게 누르면, 그 줄이 어느 선택 그릇에도 들어 있지
-    // 않은데도 툴바가 서는 것이 에뮬레이터에서 재현된다(위 본문의 터치 영역이
-    // 번지는 것으로 보인다 — 간격을 넓히는 것은 디자인 결정이라 하지 않았다).
-    // 그때 선택된 것은 **위의 본문**이고 출처 줄의 글자가 아니다. 사람에게 해로운
-    // 것은 「출처 · 턴 7」이 원장의 말처럼 붙여넣어지는 것이므로, 복사까지 눌러
-    // 그 글자가 클립보드에 **들어가지 않는지**를 본다.
+    // 판정하는 것은 「툴바가 서지 않는다」가 아니라 **누른 줄의 글자가 복사되지
+    // 않는다**이다. 출처 줄은 어느 선택 그릇에도 없는데 길게 누르면 에뮬레이터에서
+    // 툴바가 선다(까닭은 밝히지 못했다). 해로운 것은 판의 말이 기록의 말처럼
+    // 붙여넣어지는 것이므로 복사까지 눌러 본다.
     @Test
     fun theTaskIdIsNotCopiedAsARecord() {
         // 작업 id 는 고정된 머리에 있어 스크롤 조상이 없다.
-        assertChromeNeverCopied("chat.tasks.detail.id", "작업 ID", inScroll = false)
+        assertChromeNeverCopied("chat.tasks.detail.id", inScroll = false)
     }
 
     @Test
     fun theSourceLineOfARecordedDecisionIsNotCopiedAsARecord() {
-        assertChromeNeverCopied("chat.tasks.detail.materials.decision.0.source", "출처 · 턴")
+        assertChromeNeverCopied("chat.tasks.detail.materials.decision.0.source")
     }
 
     @Test
     fun theUnrecordedMarkerIsNotCopiedAsARecord() {
-        assertChromeNeverCopied("chat.tasks.detail.materials.tradeoff.0.cons.missing", "미기록")
+        assertChromeNeverCopied("chat.tasks.detail.materials.tradeoff.0.cons.missing")
     }
 
     @Test
     fun theStoreHintIsNotCopiedAsARecord() {
-        assertChromeNeverCopied("chat.tasks.detail.hint", "등록하면")
+        assertChromeNeverCopied("chat.tasks.detail.hint")
     }
 
     /**
-     * 이 노드를 길게 누르고 복사까지 눌러도 [chrome] 이 클립보드에 들어가지
-     * 않음을 본다 — 이 판의 말은 원장의 말처럼 나갈 수 없다.
+     * 이 노드를 길게 누르고 복사까지 눌러도 **이 줄의 글자가 한 조각도** 클립보드에
+     * 들어가지 않음을 본다. 길게 누르기는 낱말 하나를 고르므로 문구 전체를 찾으면
+     * 낱말만 새어 나간 것을 놓친다. 비교할 문구는 화면에서 읽는다 — 여기 적어 두면
+     * 문구가 바뀐 날부터 이 판정이 조용히 비어 버린다.
      */
-    private fun assertChromeNeverCopied(tag: String, chrome: String, inScroll: Boolean = true) {
+    private fun assertChromeNeverCopied(tag: String, inScroll: Boolean = true) {
         emptyClipboard()
         start()
 
         val node = compose.onNodeWithTag(tag)
         if (inScroll) node.performScrollTo()
+        val chrome = node.fetchSemanticsNode().config[SemanticsProperties.Text].joinToString("") { it.text }
+        assertTrue("$tag: 비교할 문구가 없다", chrome.isNotBlank())
         node.performTouchInput { longClick() }
         compose.waitForIdle()
 
-        // 툴바가 섰으면 복사까지 눌러 본다. 서지 않았으면 누를 것이 없고, 그것도
-        // 통과다 — 어느 쪽이든 판의 말이 나가지 않았음을 아래에서 본다.
+        // 툴바가 서지 않았으면 누를 복사가 없고, 그것도 통과다.
         toolbar.copy?.let { copy ->
             compose.runOnUiThread { copy() }
             compose.waitForIdle()
         }
 
-        val copied = clipboardText().orEmpty()
+        val copied = clipboardText().orEmpty().trim()
         assertFalse(
             "$tag: 판 자신의 말이 클립보드에 들어갔다 — `$copied`",
-            copied.contains(chrome),
+            copied.isNotEmpty() && (chrome.contains(copied) || copied.contains(chrome)),
         )
     }
 

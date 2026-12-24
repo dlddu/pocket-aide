@@ -101,13 +101,26 @@ func main() {
 	}
 	approvalStore := approvals.New(conn)
 	commitStatusStore := commitstatus.New(conn)
-	commitStatusDecider := commitstatus.NewDecider(commitStatusStore, commitStatusWriter(cfg))
+	// One App for both directions: the credential that writes an approved status
+	// is the credential that reads what a pull request's head still needs, and a
+	// second client would be a second place for the key to be configured wrong.
+	// Both stay nil interfaces when the App is not configured, so the routes
+	// answer "this server cannot tell" rather than "nothing is needed".
+	var (
+		commitStatusWriter   commitstatus.Writer
+		commitStatusReviewer commitstatus.Reviewer
+	)
+	if app := commitStatusApp(cfg); app != nil {
+		commitStatusWriter, commitStatusReviewer = app, app
+	}
+	commitStatusDecider := commitstatus.NewDecider(commitStatusStore, commitStatusWriter)
 	chatStore := chat.New(conn)
 	chatPlatform, err := tenantPlatformClient(cfg.SessionPlatformURL, cfg.ChatServiceAccount, inClusterPlatformTokens)
 	if err != nil {
 		log.Fatalf("chat session platform tokens: %v", err)
 	}
-	chatEngine := chat.NewEngine(chatStore, chatPlatform, slog.Default())
+	chatAttachments := chat.NewAttachments(conn, cfg.DatabasePath)
+	chatEngine := chat.NewEngine(chatStore, chatPlatform, slog.Default()).WithAttachments(chatAttachments)
 	chatPresence := chat.NewPresence()
 	// Process memory beside presence, for the same reason: these are minutes-old
 	// notes about one gesture, read by their owner while a fault is being
@@ -212,12 +225,37 @@ func main() {
 		p.Get("/api/routines/{id}/history/{day}", handlers.RoutineHistory(routineStore))
 		p.Get("/api/chat", handlers.GetChat(chatStore, chatEngine, chatPresence))
 		p.Get("/api/chat/tasks", handlers.GetChatTasks(chatEngine))
-		p.Post("/api/chat/messages", handlers.SendChatMessage(chatEngine))
+		p.Get("/api/chat/messages", handlers.GetChatMessages(chatStore))
+		p.Post("/api/chat/messages", handlers.SendChatMessage(chatStore, chatEngine))
+		p.Post("/api/chat/attachments", handlers.PostChatAttachment(chatStore, chatEngine))
+		p.Delete("/api/chat/attachments/{id}", handlers.DeleteChatAttachment(chatStore, chatEngine))
 		p.Delete("/api/chat/queue", handlers.CancelQueuedChatMessage(chatEngine))
-		p.Post("/api/chat/tasks/{taskID}/requests", handlers.PostChatTaskRequest(chatEngine))
+		p.Post("/api/chat/tasks/{taskID}/review-answers", handlers.PostChatTaskReviewAnswer(chatEngine))
 		p.Get("/api/chat/tasks/{taskID}/turns", handlers.GetChatTaskTurns(chatEngine))
 		p.Get("/api/chat/tasks/{taskID}/materials", handlers.GetChatTaskMaterials(chatEngine, historyStore))
+		p.Get("/api/chat/tasks/{taskID}/manual-approval",
+			handlers.GetChatTaskManualApproval(chatEngine, commitStatusReviewer, commitStatusStore))
+		p.Post("/api/chat/tasks/{taskID}/manual-approval-requests",
+			handlers.PostChatTaskManualApprovalRequest(chatEngine, commitStatusReviewer, commitStatusStore, approvalStore))
+		// Where the separate monitor stands, and one of its turns. The first is
+		// passive like the task reads beside it; the second reads the monitor's
+		// own conversation and so is a person's explicit gesture, never
+		// something the panel pulls while it is on screen.
+		p.Get("/api/chat/monitor", handlers.GetChatMonitor(chatEngine))
+		// The monitor's regular round — whether it is coming back, and the
+		// switch for it (platform AC-P5). The switch changes a schedule, not a
+		// conversation: it queues the monitor nothing.
+		p.Put("/api/chat/monitor/round", handlers.PutChatMonitorRound(chatEngine))
+		p.Get("/api/chat/monitor/turns/{receipt}", handlers.GetChatMonitorTurn(chatEngine))
+		// Which of this person's own recent requests the session is running, and
+		// an intent to wind down the one of them they name (AC12). The intent is
+		// its own route rather than a send: a send goes on the queue when the
+		// turn will not take it, which for "stop this one" would deliver an
+		// instruction to stop to whatever runs next.
+		p.Get("/api/chat/requests", handlers.GetChatRequests(chatEngine))
+		p.Post("/api/chat/requests/{messageID}/stop", handlers.PostChatStopRequest(chatEngine))
 		p.Post("/api/chat/refresh-plugins", handlers.RefreshChatPlugins(chatEngine))
+		p.Post("/api/chat/archive", handlers.ArchiveChatSession(chatEngine))
 		p.Post("/api/chat/diagnostics", handlers.PostChatDiagnostics(chatDiagnostics))
 		p.Delete("/api/chat/diagnostics", handlers.DeleteChatDiagnostics(chatDiagnostics))
 		p.Get("/api/sessions/config", handlers.SessionConfig(sessionsPlatform))
@@ -463,7 +501,7 @@ func loadConfig() config {
 	return c
 }
 
-func commitStatusWriter(cfg config) commitstatus.Writer {
+func commitStatusApp(cfg config) *commitstatus.App {
 	if cfg.GitHubAppClientID == "" || cfg.GitHubAppPrivateKey == "" {
 		log.Printf("commit status requests: approvals cannot write (GITHUB_APP_CLIENT_ID / GITHUB_APP_PRIVATE_KEY not set)")
 		return nil
