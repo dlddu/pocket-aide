@@ -3,6 +3,7 @@ package com.dlddu.pocketaide.sessions
 import com.dlddu.pocketaide.api.ApiClient
 import com.dlddu.pocketaide.auth.InMemoryTokenStore
 import com.dlddu.pocketaide.auth.TokenBundle
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -22,6 +23,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SessionRestoreTest {
     private class Answer(val response: MockResponse, val gate: CountDownLatch?)
 
@@ -178,6 +180,131 @@ class SessionRestoreTest {
 
         assertEquals(listOf(AgentSessionState.ACTIVE), vm.state.value.sessions.map { it.state })
         assertFalse(vm.state.value.isLoading)
+    }
+
+    @Test
+    fun aRestoreThatFailedSaysWhyAndCanBeTriedAgain() = runTest {
+        val vm = detail()
+        on(SWITCH, status = 500)
+        vm.performRestore()
+
+        assertFalse(vm.state.value.isRestoring)
+        assertEquals(AgentSessionError.RESTORE_FAILED, vm.state.value.restoreError)
+
+        on(GET, json(state = "snapshot"))
+        vm.tick()
+        assertEquals("a poll does not hide the failure", AgentSessionError.RESTORE_FAILED, vm.state.value.restoreError)
+
+        on(SWITCH, """{"error":"x","code":"auth_pool_exhausted"}""", status = 503)
+        vm.performRestore()
+        assertEquals(AgentSessionError.SLOTS_BUSY, vm.state.value.restoreError)
+
+        on(SWITCH, json(state = "active"))
+        vm.performRestore()
+        assertNull(vm.state.value.restoreError)
+        on(READ, read("이전 출력", 13))
+        vm.tickAfter(POLL)
+        assertRestored(vm)
+    }
+
+    @Test
+    fun aRestoreThatNeverLeftThePhoneIsNotFollowed() = runTest {
+        val vm = detail()
+        server.shutdown()
+
+        vm.performRestore()
+
+        assertFalse(vm.state.value.isRestoring)
+        assertEquals(AgentSessionError.UNREACHABLE, vm.state.value.restoreError)
+    }
+
+    @Test
+    fun aRestoreFollowedTooLongOffersAnotherTryAndStillNoticesTheEnd() = runTest {
+        val vm = detail()
+        on(SWITCH, status = 409)
+        vm.performRestore()
+        on(GET, json(state = "snapshot"))
+        vm.tickAfter(SessionDetailViewModel.RESTORE_FOLLOW_MILLIS)
+
+        assertFalse(vm.state.value.isRestoring)
+        assertEquals(AgentSessionError.RESTORE_UNCONFIRMED, vm.state.value.restoreError)
+
+        on(GET, json(state = "active"))
+        on(READ, read("이전 출력", 13))
+        vm.tickAfter(SessionDetailViewModel.STATE_RECHECK_AFTER_MILLIS + 1)
+        assertNull(vm.state.value.restoreError)
+        assertRestored(vm)
+    }
+
+    @Test
+    fun aFailedLookDuringARestoreKeepsFollowingIt() = runTest {
+        val vm = detail()
+        on(SWITCH, status = 409)
+        vm.performRestore()
+        on(GET, status = 502)
+        vm.tick()
+        assertTrue(vm.state.value.isRestoring)
+        assertEquals(AgentSessionError.UNREACHABLE, vm.state.value.error)
+
+        on(GET, status = 404)
+        vm.tickAfter(POLL)
+        assertFalse(vm.state.value.isRestoring)
+        assertEquals(AgentSessionError.NOT_FOUND, vm.state.value.error)
+    }
+
+    @Test
+    fun aRestoreAnsweredAfterALaterArchiveDoesNotUndoTheArchive() = runTest {
+        val vm = detail()
+        val gate = CountDownLatch(1)
+        on(SWITCH, json(state = "active"), gate = gate)
+        val older = launch { vm.performRestore() }
+        runCurrent()
+        assertEquals(SWITCH, next())
+        on(GET, json(state = "active"))
+        on(READ, read("이전 출력", 13))
+        vm.tick()
+        assertRestored(vm)
+        on("POST /api/sessions/a/snapshot", json(state = "snapshot"))
+        vm.performArchive()
+
+        gate.countDown()
+        older.join()
+
+        assertEquals(AgentSessionState.SNAPSHOT, vm.state.value.session.state)
+    }
+
+    @Test
+    fun aRestoreReachesItsOwnRowOnlyAndOutlivesAnOlderList() = runTest {
+        val list = SessionsViewModel(api())
+        val both = """{"sessions":[${json("a", "snapshot")},${json("b", "snapshot")}]}"""
+        on(CONFIG, """{"workloadTypes":[]}""")
+        on(LIST, both)
+        list.reload()
+        repeat(2) { next() }
+        val gate = CountDownLatch(1)
+        on(LIST, both, gate = gate)
+        val older = launch { list.reload() }
+        runCurrent()
+        assertEquals(LIST, next())
+
+        val session = list.state.value.sessions.first()
+        val a = SessionDetailViewModel(session, null, api(), clock = { clockMillis }, onObserved = list::observe)
+        val b = detail("b")
+        on(SWITCH, json(state = "active"))
+        a.performRestore()
+        val states = { list.state.value.sessions.map { it.id to it.state } }
+        val expected = listOf("a" to AgentSessionState.ACTIVE, "b" to AgentSessionState.SNAPSHOT)
+        assertEquals(expected, states())
+
+        gate.countDown()
+        older.join()
+        assertEquals("the older list does not undo it", expected, states())
+        assertEquals(AgentSessionState.SNAPSHOT, b.state.value.session.state)
+        assertFalse(b.state.value.isRestoring)
+
+        on(LIST, both)
+        list.reload()
+        assertEquals("a list asked for later is believed", AgentSessionState.SNAPSHOT, states().first().second)
     }
 
     private companion object {

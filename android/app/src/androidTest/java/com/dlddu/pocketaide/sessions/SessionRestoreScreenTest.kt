@@ -152,6 +152,21 @@ class SessionRestoreScreenTest {
         waitForRow("b", ARCHIVED)
     }
 
+    @Test
+    fun aFailedRestoreSaysWhyAndItsRetryRestores() {
+        switchStatus = 500
+        open()
+        enter("a", ARCHIVED)
+        waitFor { shown(RESTORE) }
+        compose.onNodeWithTag(RESTORE).performClick()
+        waitForText(AgentSessionError.RESTORE_FAILED.message)
+
+        switchStatus = 200
+        compose.onNodeWithTag("sessions.error.retry").performClick()
+
+        waitUntilRestored("a")
+    }
+
     private companion object {
         const val RESTORE = "sessions.detail.restore.button"
         const val ARCHIVED = "환경 반납됨"
