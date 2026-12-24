@@ -106,7 +106,7 @@ stateDiagram-v2
   자체는 승인 게이트(PRD-12 AC18~AC21, `test-approval-gate.md`)가 소유하고, 여기서는 **그것을 재사용하는 쪽**만 고정한다.
 - AC10: 작업 패널 — 보는 방식과, 기록에 남기는 요청 (PRD-1: `prd-ai-chat.md`)
   — 이 문서는 AC10 중 **작업 기록의 상태와 그 표시**만 다룬다. 같은 AC의 선택지(기록이 쓴 문장)·작업 이력(턴)·요청
-  저장의 세부는 아직 시나리오가 없다(기존 공백 — 아래 「이 문서가 다루지 않는 것」).
+  저장의 세부는 아직 시나리오가 없다(기존 공백 — 아래 「이 문서가 다루지 않는 것」). **모니터 관측**(작업 상세의 다섯 칸) — 은 아래 시나리오 15 이 다룬다.
 
 ## 달성 가치
 - V9: 개발 워크플로우 인지 부하 감소 (「파악」) — 맡긴 일이 지금 어디에 서 있는지를 대화를 되짚지 않고 본다.
@@ -369,7 +369,7 @@ stateDiagram-v2
 ## 이 문서가 다루지 않는 것
 
 AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초안 출처), 작업 **이력**(턴 펼침·조회 0건 규칙),
-**요청 저장**(`POST /api/chat/tasks/{작업}/review-answers`·요청 번호 재전송)·상세 칸의 세부 — 는 아직 시나리오가 없다.
+**요청 저장**(`POST /api/chat/tasks/{작업}/review-answers`·요청 번호 재전송)·상세 칸의 나머지 세부(「무엇을 · 왜」·「완료 기준」·검토 자료) — 는 아직 시나리오가 없다.
 사용자가 요청을 남기는 흐름의 관점은 `user-journeys/JRN-chat-task-request.md` 에 있고, 그 요청이 status 를 바꾸지
 않는다는 것만 이 문서의 시나리오 7 이 잡는다.
 
@@ -888,3 +888,28 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskPanelInteractionTest.kt` —
   `theTaskListSaysWhenItWasRead`, `beforeAnyReadThereIsNoTimeOnScreen`, `anUnreadableLedgerShowsNoTimeEither`,
   `anEmptyListStillSaysWhenItWasRead`
+### 시나리오 15: 모니터가 남긴 관측은 상세 위쪽에 다섯 칸으로 보인다
+- **사전 조건**: 그 대화를 맡은 세션의 기록에 **모니터가 적어 둔** 작업이 있다. 그중 하나는 **관측이 실린** 작업
+  (`observed_at`·`owner`·`evidence`·`next` 가 있고 `requested_at` 도 있음), 하나는 **관측이 실렸지만 `requested_at` 가 없는**
+  작업, 하나는 **관측이 아예 없는** 작업이다. 또 **관측이 실렸지만 `evidence` 가 빈** 작업이 따로 있다.
+- **실행 단계**:
+  1. 사용자가 패널에서 관측이 실린 작업을 열어 상세를 본다.
+  2. 「무엇을 · 왜」·「완료 기준」 바로 아래를 본다.
+  3. `requested_at` 가 없는 작업을 열어 상세를 본다.
+  4. 관측이 없는 작업을 열어 상세를 본다.
+  5. `evidence` 가 빈 작업을 열어 상세를 본다.
+- **기대 결과**:
+  - 1·2단계: **요청 접수**·**관측 시각**·**관측 당시 담당**·**처리 결과 · 대기 이유**·**다음 확인 조건** 다섯 칸이 「완료 기준」
+    바로 아래에 그 순서로 보인다. 값은 기록에 있는 것이 그대로 쓰이고, 이 다섯 칸을 보기 위해 **따로 읽는 요청이 없다**
+    (작업 목록 응답 한 번에 실려 온 값이다).
+  - 3단계: **요청 접수** 칸만 없고 나머지 넷은 보인다 — 접수 시각을 모르는 관측에 접수 시각을 지어내지 않는다.
+  - 4단계: 다섯 칸이 **아예 없다** — 관측이 없는 작업에 빈 칸을 그리지 않는다.
+  - 5단계: 「처리 결과 · 대기 이유」 칸만 「기록에 적혀 있지 않아요」로 말한다 — 값을 지어내지 않는다.
+- **검증 AC**: AC10
+- **구현 상태**: 구현됨 (앱·백엔드) — 관측은 `ChatTaskDetail.kt` 의 `task.observation?.let`(그 안에서 **요청 접수**만
+  `requestedAt?.let`), 빈 값은 같은 파일의 `Field` 가 「기록에 적혀 있지 않아요」로 말하는 곳, 백엔드는
+  `backend/internal/chat/tasks.go` 의 `TaskObservation`(`turn_id`·`requested_at`·`observed_at`·`owner`·`evidence`·`next`)과
+  `workTaskPage` 가 플랫폼의 `monitor_observation` 을 읽어 `GET /api/chat/tasks` 응답에 싣는 곳.
+- **관련 코드 테스트**: `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskTurnsRenderTest.kt`
+  (`existingTaskShowsRoundObservationBesideItsOwnHistory`), `backend/internal/chat/tasks_test.go`
+  (`TestTasks_CarryTheAgreedModelAndWalkEveryPage` — 관측이 실린 작업과 실리지 않은 작업의 구분 단언)
