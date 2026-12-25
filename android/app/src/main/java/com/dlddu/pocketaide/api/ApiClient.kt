@@ -100,9 +100,34 @@ class ApiClient(
         authenticated: Boolean = true,
     ): O = decode(response, send("PATCH", path, encode(request, body), authenticated))
 
+    // PUT states what the caller wants, so repeating it is safe. It is here for
+    // switches whose press must not toggle on a retry (the monitor's regular
+    // round), where POST would make a second press a second change.
+    suspend fun <I, O> put(
+        path: String,
+        body: I,
+        request: KSerializer<I>,
+        response: KSerializer<O>,
+        authenticated: Boolean = true,
+    ): O = decode(response, send("PUT", path, encode(request, body), authenticated))
+
     suspend fun delete(path: String, authenticated: Boolean = true) {
         send("DELETE", path, null, authenticated)
     }
+
+    /**
+     * POSTs raw bytes — one chat photo — and decodes the answer.
+     *
+     * Separate from [post] because that one serializes a body to JSON. The
+     * bytes go up as an octet-stream, which is what the backend's attachment
+     * route reads, and the answer is metadata rather than the file.
+     */
+    suspend fun <O> postBytes(
+        path: String,
+        bytes: ByteArray,
+        response: KSerializer<O>,
+        authenticated: Boolean = true,
+    ): O = decode(response, send("POST", path, bytes.toRequestBody(OCTET_STREAM_MEDIA_TYPE), authenticated))
 
     suspend inline fun <reified T> get(path: String, authenticated: Boolean = true): T =
         get(path, serializer<T>(), authenticated)
@@ -203,6 +228,7 @@ class ApiClient(
     companion object {
         private const val REFRESH_LEEWAY_MILLIS = 30_000L
         private val JSON_MEDIA_TYPE = "application/json".toMediaType()
+        private val OCTET_STREAM_MEDIA_TYPE = "application/octet-stream".toMediaType()
 
         val json = Json {
             ignoreUnknownKeys = true
