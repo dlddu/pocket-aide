@@ -256,6 +256,7 @@ func main() {
 		p.Post("/api/chat/requests/{messageID}/stop", handlers.PostChatStopRequest(chatEngine))
 		p.Post("/api/chat/refresh-plugins", handlers.RefreshChatPlugins(chatEngine))
 		p.Post("/api/chat/archive", handlers.ArchiveChatSession(chatEngine))
+		p.Post("/api/chat/delete-session", handlers.DeleteChatSession(chatEngine))
 		p.Post("/api/chat/diagnostics", handlers.PostChatDiagnostics(chatDiagnostics))
 		p.Delete("/api/chat/diagnostics", handlers.DeleteChatDiagnostics(chatDiagnostics))
 		p.Get("/api/sessions/config", handlers.SessionConfig(sessionsPlatform))

@@ -71,6 +71,10 @@ type chatPlatform struct {
 	// archived is which sessions read as archived now, which is what the
 	// engine re-reads rather than assuming from its own request.
 	archived map[string]bool
+	// deleted is which sessions a DELETE removed: every later call for one is
+	// a 404. deleteStatus forces the answer and removes nothing.
+	deleted      map[string]bool
+	deleteStatus int
 }
 
 // seq of a receipt this fake issued, or 0 when it issued no such receipt.
@@ -149,6 +153,15 @@ func (p *chatPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.transcript[id] = ""
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]string{"id": id, "workloadType": body["workloadType"].(string)})
+	case strings.HasPrefix(path, "/sessions/") && p.deleted[strings.Split(path, "/")[2]]:
+		w.WriteHeader(http.StatusNotFound)
+	case r.Method == http.MethodDelete && strings.Count(path, "/") == 2:
+		if p.deleteStatus != 0 {
+			w.WriteHeader(p.deleteStatus)
+			return
+		}
+		p.deleted[strings.Split(path, "/")[2]] = true
+		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodGet && strings.Count(path, "/") == 2 && strings.HasPrefix(path, "/sessions/"):
 		id := strings.Split(path, "/")[2]
 		if _, ok := p.transcript[id]; !ok {
@@ -265,7 +278,7 @@ func newChatRouter(t *testing.T) (http.Handler, *chatPlatform, *chat.Engine) {
 	}
 	platform := &chatPlatform{
 		transcript: map[string]string{}, work: `{"tasks":[],"next_cursor":""}`,
-		running: map[string]bool{}, archived: map[string]bool{},
+		running: map[string]bool{}, archived: map[string]bool{}, deleted: map[string]bool{},
 	}
 	srv := httptest.NewServer(platform)
 	t.Cleanup(srv.Close)
@@ -282,6 +295,7 @@ func newChatRouter(t *testing.T) (http.Handler, *chatPlatform, *chat.Engine) {
 	r.Delete("/api/chat/queue", handlers.CancelQueuedChatMessage(engine))
 	r.Post("/api/chat/refresh-plugins", handlers.RefreshChatPlugins(engine))
 	r.Post("/api/chat/archive", handlers.ArchiveChatSession(engine))
+	r.Post("/api/chat/delete-session", handlers.DeleteChatSession(engine))
 	r.Get("/api/chat/requests", handlers.GetChatRequests(engine))
 	r.Post("/api/chat/requests/{messageID}/stop", handlers.PostChatStopRequest(engine))
 	return r, platform, engine
@@ -659,5 +673,73 @@ func TestChat_ArchiveStaysWithTheSignedInUser(t *testing.T) {
 	}
 	if v := getChat(t, router, 1); len(v.Messages) != 2 || v.Conversation.SessionID != first {
 		t.Fatalf("user 1's chat = %+v, want it untouched", v)
+	}
+}
+
+func deleteChatSession(t *testing.T, router http.Handler, sessionID string, userID int64) *httptest.ResponseRecorder {
+	t.Helper()
+	return chatDo(t, router, http.MethodPost, "/api/chat/delete-session", map[string]string{"session_id": sessionID}, userID)
+}
+
+// PRD-1 AC17: only the caller's session goes; every stored message stays and
+// the next one is answered by another session.
+func TestChat_DeleteSession(t *testing.T) {
+	router, platform, engine := newChatRouter(t)
+	for user, content := range map[int64]string{1: "mine", 2: "theirs"} {
+		chatDo(t, router, http.MethodPost, "/api/chat/messages", map[string]string{"content": content}, user)
+		engine.Wait()
+	}
+	mine, theirs := getChat(t, router, 1), getChat(t, router, 2)
+
+	rec := deleteChatSession(t, router, mine.Conversation.SessionID, 1)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"already_gone":false`) {
+		t.Fatalf("delete = %d %s", rec.Code, rec.Body)
+	}
+	after := getChat(t, router, 1)
+	if len(after.Messages) != 2 || after.Conversation.ID != mine.Conversation.ID || after.Conversation.SessionID != "" {
+		t.Fatalf("chat after the delete = %+v", after)
+	}
+	if v := getChat(t, router, 2); len(v.Messages) != 2 || v.Conversation.SessionID != theirs.Conversation.SessionID {
+		t.Fatalf("user 2's chat = %+v", v)
+	}
+	platform.mu.Lock()
+	deleted := len(platform.deleted)
+	platform.mu.Unlock()
+	if deleted != 1 {
+		t.Fatalf("%d sessions deleted, want 1", deleted)
+	}
+
+	chatDo(t, router, http.MethodPost, "/api/chat/messages", map[string]string{"content": "again"}, 1)
+	engine.Wait()
+	next := getChat(t, router, 1)
+	if len(next.Messages) != 4 || next.Conversation.SessionID == "" || next.Conversation.SessionID == mine.Conversation.SessionID {
+		t.Fatalf("chat after the next message = %+v", next)
+	}
+}
+
+func TestChat_DeleteSessionRefusals(t *testing.T) {
+	router, platform, engine := newChatRouter(t)
+	expect := func(rec *httptest.ResponseRecorder, status int, code string) {
+		t.Helper()
+		if rec.Code != status || !strings.Contains(rec.Body.String(), code) {
+			t.Fatalf("got %d %s, want %d %s", rec.Code, rec.Body, status, code)
+		}
+	}
+	expect(deleteChatSession(t, router, "cx1", 1), http.StatusConflict, `"chat_delete_session_none"`)
+	chatDo(t, router, http.MethodPost, "/api/chat/messages", map[string]string{"content": "hi"}, 1)
+	engine.Wait()
+	session := getChat(t, router, 1).Conversation.SessionID
+	expect(deleteChatSession(t, router, " ", 1), http.StatusBadRequest, `"chat_delete_session_unnamed"`)
+	expect(chatDo(t, router, http.MethodPost, "/api/chat/delete-session", nil, 1), http.StatusBadRequest, `"chat_delete_session_unnamed"`)
+	expect(deleteChatSession(t, router, "stale", 1), http.StatusConflict, `"chat_delete_session_changed"`)
+
+	for platformStatus, want := range map[int]int{http.StatusConflict: http.StatusConflict, http.StatusForbidden: http.StatusBadGateway, http.StatusServiceUnavailable: http.StatusServiceUnavailable} {
+		platform.mu.Lock()
+		platform.deleteStatus = platformStatus
+		platform.mu.Unlock()
+		expect(deleteChatSession(t, router, session, 1), want, `"error"`)
+	}
+	if v := getChat(t, router, 1); len(v.Messages) != 2 || v.Conversation.SessionID != session {
+		t.Fatalf("chat after refused deletes = %+v", v)
 	}
 }

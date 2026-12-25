@@ -88,6 +88,14 @@ type fakePlatform struct {
 	gets      []string
 	// stateReads counts GET /sessions/{id}, the passive look at a session.
 	stateReads int
+	// deletes is every session a DELETE named, in order. deleteStatus forces
+	// the answer (0 = 204) and leaves the session; deleteLate removes it all
+	// the same, as a gateway timing out on a slow teardown does. deleteLingers
+	// answers 204 with the session still listed and readable.
+	deletes       []string
+	deleteStatus  int
+	deleteLate    bool
+	deleteLingers bool
 }
 
 type fakeSession struct {
@@ -188,6 +196,18 @@ func (f *fakePlatform) Do(ctx context.Context, method, path string, body []byte)
 		}
 		raw, _ := json.Marshal(map[string]any{"sessions": list})
 		return http.StatusOK, raw, nil
+	case method == http.MethodDelete && len(parts) == 2 && parts[1] != "":
+		f.deletes = append(f.deletes, parts[1])
+		if _, ok := f.sessions[parts[1]]; !ok {
+			return http.StatusNotFound, nil, nil
+		}
+		if (f.deleteStatus == 0 || f.deleteLate) && !f.deleteLingers {
+			delete(f.sessions, parts[1])
+		}
+		if f.deleteStatus != 0 {
+			return f.deleteStatus, nil, nil
+		}
+		return http.StatusNoContent, nil, nil
 	case method == http.MethodGet && len(parts) == 2 && parts[1] != "":
 		s, ok := f.sessions[parts[1]]
 		if !ok {

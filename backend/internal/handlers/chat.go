@@ -414,6 +414,49 @@ func writeChatArchiveError(w http.ResponseWriter, err error) {
 	}
 }
 
+// DeleteChatSession handles POST /api/chat/delete-session: deletes the codex
+// session answering the caller's own conversation and nothing else (PRD-1
+// AC17). The history and a waiting message stay; the next message opens a new
+// session. The body names the session the person confirmed, as for the archive.
+func DeleteChatSession(engine *chat.Engine) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		u, ok := auth.FromContext(r.Context())
+		if !ok {
+			http.Error(w, "no user in context", http.StatusInternalServerError)
+			return
+		}
+		var body chatArchivePayload
+		if err := json.NewDecoder(io.LimitReader(r.Body, chatArchiveBodyLimit)).Decode(&body); err != nil {
+			writeChatDeleteSessionError(w, chat.ErrDeleteSessionUnnamed)
+			return
+		}
+		result, err := engine.DeleteSession(r.Context(), u.ID, body.SessionID)
+		if err != nil {
+			writeChatDeleteSessionError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+	}
+}
+
+func writeChatDeleteSessionError(w http.ResponseWriter, err error) {
+	status, code := http.StatusConflict, ""
+	switch {
+	case errors.Is(err, chat.ErrDeleteSessionUnnamed):
+		status, code = http.StatusBadRequest, "chat_delete_session_unnamed"
+	case errors.Is(err, chat.ErrNoConversation):
+		code = "chat_delete_session_none"
+	case errors.Is(err, chat.ErrDeleteSessionChanged):
+		code = "chat_delete_session_changed"
+	case errors.Is(err, chat.ErrBusy):
+		code = "chat_delete_session_busy"
+	default:
+		writeChatError(w, err)
+		return
+	}
+	writeJSON(w, status, map[string]string{"error": err.Error(), "code": code})
+}
+
 func writeChatError(w http.ResponseWriter, err error) {
 	var platformErr *chat.PlatformError
 	switch {

@@ -35,9 +35,11 @@ final class ChatViewModel: ObservableObject {
     /// of `messages`; the view takes it with `consumePrependAnchor()`.
     @Published private(set) var prependAnchor: Int64?
     @Published private(set) var isArchiving = false
+    @Published private(set) var isDeletingSession = false
     @Published var notice: String?
     @Published private(set) var error: ChatError?
     @Published var archiveError: ChatArchiveError?
+    @Published var deleteSessionError: ChatDeleteSessionError?
     // The composer's unsent words, which the field writes straight into. They
     // live here, not in the tab's view, because this view model outlives the
     // view (PRD-AI채팅.AC14). Only `text` is writable — which conversation the
@@ -101,7 +103,12 @@ final class ChatViewModel: ObservableObject {
     /// progress or a message waiting, either of which would restore the session
     /// right after it was archived (PRD-1 AC15).
     var canArchive: Bool {
-        hasLoaded && !sessionID.isEmpty && !isArchiving && !isSending && !isReplying && queued == nil
+        hasLoaded && !sessionID.isEmpty && !isArchiving && !isDeletingSession && !isSending && !isReplying && queued == nil
+    }
+    // A waiting message does not hold it back, unlike the archive: it stays and
+    // goes to the next session (AC17).
+    var canDeleteSession: Bool {
+        hasLoaded && !sessionID.isEmpty && !isArchiving && !isDeletingSession && !isSending && !isReplying && !isRefreshing
     }
 
     func pollWhileVisible() async {
@@ -495,6 +502,28 @@ final class ChatViewModel: ObservableObject {
         } catch {
             let failure = ChatArchiveError(error)
             archiveError = failure
+            if failure.rereadsConversation { await load() }
+            return false
+        }
+    }
+
+    /// Deletes the confirmed session (PRD-1 AC17). The conversation on screen,
+    /// the waiting message and the draft are left alone.
+    @discardableResult
+    func deleteSession(sessionID: String) async -> Bool {
+        guard let api, !sessionID.isEmpty, canDeleteSession else { return false }
+        isDeletingSession = true
+        error = nil
+        notice = nil
+        deleteSessionError = nil
+        defer { isDeletingSession = false }
+        do {
+            notice = try await api.deleteChatSession(sessionID: sessionID).notice
+            await load()
+            return true
+        } catch {
+            let failure = ChatDeleteSessionError(error)
+            deleteSessionError = failure
             if failure.rereadsConversation { await load() }
             return false
         }

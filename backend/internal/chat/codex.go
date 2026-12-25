@@ -177,7 +177,11 @@ type Engine struct {
 	// intent for the same receipt.
 	stops     map[stopKey]stopRecord
 	stopOrder []stopKey
-	running   sync.WaitGroup
+	// deleted is the platform sessions DeleteSession removed, never adopted
+	// again even if the platform still lists one. In memory only: the
+	// platform drops the record before it answers, so this guards a stale list.
+	deleted map[string]bool
+	running sync.WaitGroup
 }
 
 func NewEngine(store *Store, platform Platform, logger *slog.Logger) *Engine {
@@ -189,6 +193,7 @@ func NewEngine(store *Store, platform Platform, logger *slog.Logger) *Engine {
 		poll: defaultPoll, now: time.Now, followOutage: defaultFollowOutage,
 		turns: map[int64]*Pending{}, retryAfter: map[int64]time.Time{},
 		caughtUp: map[int64]time.Time{}, catchUpEvery: defaultCatchUpEvery,
+		deleted: map[string]bool{},
 	}
 }
 
@@ -1141,6 +1146,9 @@ func (e *Engine) adoptSession(ctx context.Context, userID int64) (string, int64,
 	}
 	id, newest := "", time.Time{}
 	for _, s := range list.Sessions {
+		if e.wasDeleted(s.ID) {
+			continue
+		}
 		created, _ := time.Parse(time.RFC3339Nano, s.CreatedAt)
 		if s.Name == sessionName(userID) && chatWorkload(s.WorkloadType) && (id == "" || created.After(newest)) {
 			id, newest = s.ID, created

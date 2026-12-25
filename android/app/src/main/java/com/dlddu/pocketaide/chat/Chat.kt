@@ -223,6 +223,39 @@ enum class ChatArchiveError(val message: String) {
     }
 }
 
+@Serializable
+data class ChatDeleteSessionResult(
+    @SerialName("session_id") val sessionId: String = "",
+    @SerialName("already_gone") val alreadyGone: Boolean = false,
+)
+
+/** Why the session was not deleted (PRD-1 AC17). None of them costs the conversation. */
+enum class ChatDeleteSessionError(val message: String) {
+    NO_SESSION("이 대화를 맡은 세션이 없어요. 저장된 대화는 그대로예요."),
+    SESSION_CHANGED("그 사이 다른 세션이 이 대화를 맡아 삭제하지 않았어요. 지금 담당 세션을 다시 읽었으니 확인하고 다시 해 주세요."),
+    BUSY("세션이 답을 쓰는 중이라 삭제하지 않았어요. 답이 끝난 뒤에 다시 해 주세요."),
+    UNREACHABLE("세션 플랫폼에 연결하지 못해 삭제를 확인하지 못했어요. 대화는 그대로예요. 잠시 뒤 다시 시도해 주세요."),
+    FAILED("세션을 삭제하지 못했어요. 대화는 그대로예요."),
+    ;
+
+    /** The screen's idea of the session is stale, so it reads the conversation again. */
+    val rereadsConversation: Boolean get() = this == SESSION_CHANGED || this == NO_SESSION
+
+    companion object {
+        fun from(e: Exception): ChatDeleteSessionError = when (e) {
+            is ApiException.BadStatus -> when {
+                e.body.contains("\"chat_delete_session_none\"") -> NO_SESSION
+                e.body.contains("\"chat_delete_session_changed\"") -> SESSION_CHANGED
+                e.body.contains("\"chat_delete_session_busy\"") -> BUSY
+                e.status == 502 || e.status == 503 || e.status == 504 -> UNREACHABLE
+                else -> FAILED
+            }
+            is ApiException.Transport -> UNREACHABLE
+            else -> FAILED
+        }
+    }
+}
+
 const val CHAT_MAX_MESSAGE_BYTES = 16 * 1024
 
 private val CHAT_URL = Regex("""https?://[^\s<>"'`]+""")
@@ -394,3 +427,15 @@ suspend fun ApiClient.uploadChatAttachment(filename: String, bytes: ByteArray): 
 suspend fun ApiClient.deleteChatAttachment(id: String) {
     delete("/api/chat/attachments/$id")
 }
+
+/**
+ * Deletes [sessionId], the session the person confirmed, and nothing else: the
+ * history and a waiting message stay. Refused if another session took over.
+ */
+suspend fun ApiClient.deleteChatSession(sessionId: String): ChatDeleteSessionResult =
+    post(
+        "/api/chat/delete-session",
+        ChatArchivePayload(sessionId),
+        ChatArchivePayload.serializer(),
+        ChatDeleteSessionResult.serializer(),
+    )

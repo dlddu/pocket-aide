@@ -54,9 +54,11 @@ data class ChatUiState(
     val isLoadingOlder: Boolean = false,
     val olderError: ChatError? = null,
     val isArchiving: Boolean = false,
+    val isDeletingSession: Boolean = false,
     val notice: String? = null,
     val error: ChatError? = null,
     val archiveError: ChatArchiveError? = null,
+    val deleteSessionError: ChatDeleteSessionError? = null,
 ) {
     val isReplying: Boolean get() = pending != null
 
@@ -89,8 +91,16 @@ data class ChatUiState(
      * right after it was archived (PRD-1 AC15).
      */
     val canArchive: Boolean
-        get() = hasLoaded && sessionId.isNotEmpty() && !isArchiving &&
+        get() = hasLoaded && sessionId.isNotEmpty() && !isArchiving && !isDeletingSession &&
             !isSending && !isReplying && queued == null
+
+    /**
+     * Whether there is a session to delete. A waiting message does not hold it
+     * back, unlike the archive: it stays and goes to the next session (AC17).
+     */
+    val canDeleteSession: Boolean
+        get() = hasLoaded && sessionId.isNotEmpty() && !isArchiving && !isDeletingSession &&
+            !isSending && !isReplying && !isRefreshing
 }
 
 /**
@@ -770,6 +780,14 @@ class ChatViewModel(
 
     fun dismissNotice() {
         _state.update { it.copy(notice = null) }
+    }
+
+    fun deleteSession(sessionId: String) {
+        viewModelScope.launch { performDeleteSession(sessionId) }
+    }
+
+    fun dismissDeleteSessionError() {
+        _state.update { it.copy(deleteSessionError = null) }
     }
 
     fun dismissArchiveError() {
@@ -1773,7 +1791,37 @@ class ChatViewModel(
         }
     }
 
+    /**
+     * Deletes the confirmed session (PRD-1 AC17). The conversation on screen,
+     * the waiting message and the draft are left alone; only the task panel is
+     * emptied, because its list lived in the session that went.
+     */
+    internal suspend fun performDeleteSession(sessionId: String): Boolean {
+        if (sessionId.isEmpty() || !_state.value.canDeleteSession) return false
+        _state.update { it.copy(isDeletingSession = true, deleteSessionError = null, notice = null, error = null) }
+        try {
+            val result = api.deleteChatSession(sessionId)
+            _state.update { it.copy(notice = if (result.alreadyGone) SESSION_GONE_NOTICE else SESSION_DELETED_NOTICE) }
+            ++taskReadSeq
+            _tasks.value = ChatTasksUiState(hasLoaded = true)
+            load()
+            return true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val failure = ChatDeleteSessionError.from(e)
+            _state.update { it.copy(deleteSessionError = failure) }
+            if (failure.rereadsConversation) load()
+            return false
+        } finally {
+            _state.update { it.copy(isDeletingSession = false) }
+        }
+    }
+
     companion object {
+        const val SESSION_DELETED_NOTICE = "세션을 삭제했어요. 저장된 대화는 그대로이고, 다음 메시지는 새 세션이 받아요."
+        const val SESSION_GONE_NOTICE = "세션이 이미 없어서 연결만 끊었어요. 저장된 대화는 그대로이고, 다음 메시지는 새 세션이 받아요."
+
         // What one stored request may carry. The backend and the ledger bound
         // it too; this is the app saying so before the hop.
         const val CHAT_TASK_REVIEW_ANSWER_MAX_BYTES = 4_000

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Refresh
@@ -96,9 +97,9 @@ import com.dlddu.pocketaide.designsystem.components.Sheet
 import com.dlddu.pocketaide.designsystem.components.PlainTextField
 
 // docs/mockups/screen-chat-text.html — header, bubbles, composer. The header's
-// three actions sync the conversation on demand, refresh plugin skills (one
-// conversation, no "new chat") and archive the session answering it, and the
-// composer's round button sends (voice mode is not built yet).
+// actions sync the conversation on demand, refresh plugin skills (one
+// conversation, no "new chat") and archive or delete the session answering it,
+// and the composer's round button sends (voice mode is not built yet).
 private val CHAT_AREA = Area.AiChat
 private val HEADER_BUTTON_SIZE = 36.dp
 private val HEADER_ICON_SIZE = 16.dp
@@ -189,6 +190,7 @@ fun ChatScreen(api: ApiClient) {
     // Not saved across a fold or a rotation — a confirmation nobody is looking
     // at any more is one the person should be shown again.
     var archiveTarget by remember { mutableStateOf<String?>(null) }
+    var deleteTarget by remember { mutableStateOf<String?>(null) }
 
     // The monitor panel's own reading position and its open/closed choice, held
     // here for the same reason the task panel's are: opening one turn's log on
@@ -272,6 +274,8 @@ fun ChatScreen(api: ApiClient) {
         // The tap only asks; nothing is handed back until the confirmation is
         // answered. The session it names is the one on screen right now.
         onArchiveRequested = { state.sessionId.takeIf { it.isNotEmpty() }?.let { archiveTarget = it } },
+        onDeleteSessionRequested = { state.sessionId.takeIf { it.isNotEmpty() }?.let { deleteTarget = it } },
+        onDismissDeleteSessionError = viewModel::dismissDeleteSessionError,
         onDismissNotice = viewModel::dismissNotice,
         onDismissArchiveError = viewModel::dismissArchiveError,
         onCancelQueued = viewModel::cancelQueued,
@@ -476,6 +480,48 @@ fun ChatScreen(api: ApiClient) {
             },
         )
     }
+    deleteTarget?.let { target ->
+        DeleteSessionConfirmDialog(
+            onDismiss = { deleteTarget = null },
+            onConfirm = {
+                deleteTarget = null
+                viewModel.deleteSession(target)
+            },
+        )
+    }
+}
+
+/**
+ * Asks before deleting the session (PRD-1 AC17), saying what goes for good and
+ * that the conversation does not.
+ */
+@Composable
+internal fun DeleteSessionConfirmDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    val ink = DesignTokens.Colors.ink(CHAT_AREA)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = DesignTokens.Colors.surface(CHAT_AREA),
+        titleContentColor = ink,
+        textContentColor = ink.copy(alpha = CHIP_TEXT_OPACITY),
+        title = { Text("이 대화를 맡은 세션을 삭제할까요?") },
+        text = {
+            Text(
+                "세션과 그 안의 작업 목록·모니터·파일이 사라지고 되돌릴 수 없어요. 저장된 대화와 기다리는 메시지는 그대로 남아요. " +
+                    "다음 메시지나 기다리던 메시지는 새 세션이 받고, 새 세션은 이전 맥락을 모르고 시작해요.",
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm, modifier = Modifier.testTag("chat.session.delete.confirm")) {
+                Text("삭제", color = DesignTokens.StatusColors.failure())
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.testTag("chat.session.delete.cancel")) {
+                Text("취소", color = ink.copy(alpha = CHIP_TEXT_OPACITY))
+            }
+        },
+        modifier = Modifier.testTag("chat.session.delete.dialog"),
+    )
 }
 
 /**
@@ -538,6 +584,8 @@ internal fun ChatPanes(
     // Asks for the confirmation; the archive itself happens only once it is
     // answered (PRD-1 AC15).
     onArchiveRequested: () -> Unit,
+    onDeleteSessionRequested: () -> Unit = {},
+    onDismissDeleteSessionError: () -> Unit = {},
     onDismissNotice: () -> Unit,
     onDismissArchiveError: () -> Unit,
     onCancelQueued: () -> Unit,
@@ -691,6 +739,8 @@ internal fun ChatPanes(
                         onSync = onSync,
                         onRefresh = onRefresh,
                         onArchiveRequested = onArchiveRequested,
+                        onDeleteSessionRequested = onDeleteSessionRequested,
+                        onDismissDeleteSessionError = onDismissDeleteSessionError,
                         onDismissNotice = onDismissNotice,
                         onDismissArchiveError = onDismissArchiveError,
                         onCancelQueued = onCancelQueued,
@@ -774,6 +824,8 @@ internal fun ChatPanes(
                 onSync = onSync,
                 onRefresh = onRefresh,
                 onArchiveRequested = onArchiveRequested,
+                onDeleteSessionRequested = onDeleteSessionRequested,
+                onDismissDeleteSessionError = onDismissDeleteSessionError,
                 onDismissNotice = onDismissNotice,
                 onDismissArchiveError = onDismissArchiveError,
                 onCancelQueued = onCancelQueued,
@@ -885,6 +937,8 @@ private fun Conversation(
     onSync: () -> Unit,
     onRefresh: () -> Unit,
     onArchiveRequested: () -> Unit,
+    onDeleteSessionRequested: () -> Unit,
+    onDismissDeleteSessionError: () -> Unit,
     onDismissNotice: () -> Unit,
     onDismissArchiveError: () -> Unit,
     onCancelQueued: () -> Unit,
@@ -910,6 +964,7 @@ private fun Conversation(
             onSync = onSync,
             onRefresh = onRefresh,
             onArchiveRequested = onArchiveRequested,
+            onDeleteSessionRequested = onDeleteSessionRequested,
             panelOpen = panelOpen,
             onOpenList = onOpenList,
             onOpenDetail = onOpenDetail,
@@ -930,6 +985,14 @@ private fun Conversation(
                 if (it == ChatArchiveError.DISABLED) DesignTokens.Colors.ink(CHAT_AREA) else DesignTokens.StatusColors.failure(),
                 tag = "chat.archive.error",
                 onDismiss = onDismissArchiveError,
+            )
+        }
+        state.deleteSessionError?.let {
+            Banner(
+                it.message,
+                DesignTokens.StatusColors.failure(),
+                tag = "chat.session.delete.error",
+                onDismiss = onDismissDeleteSessionError,
             )
         }
         Messages(
@@ -959,6 +1022,7 @@ private fun Header(
     onSync: () -> Unit,
     onRefresh: () -> Unit,
     onArchiveRequested: () -> Unit,
+    onDeleteSessionRequested: () -> Unit,
     // panelOpen is null in a narrow window, which has no second pane to open,
     // so no toggle is drawn there at all.
     panelOpen: Boolean? = null,
@@ -1064,6 +1128,14 @@ private fun Header(
                 description = "이 대화를 맡은 세션 아카이브",
                 tag = "chat.archive.button",
                 onClick = onArchiveRequested,
+            )
+            HeaderIconButton(
+                enabled = state.canDeleteSession,
+                isLoading = state.isDeletingSession,
+                icon = Icons.Outlined.Delete,
+                description = "이 대화를 맡은 세션 삭제",
+                tag = "chat.session.delete.button",
+                onClick = onDeleteSessionRequested,
             )
         }
     }
