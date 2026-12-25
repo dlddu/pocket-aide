@@ -1,6 +1,6 @@
 ---
 type: mockup-impl-map
-last_updated: 2026-12-13
+last_updated: 2026-12-14
 ---
 
 # 구현 ↔ 목업 매핑
@@ -68,6 +68,7 @@ last_updated: 2026-12-13
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScroll.kt` | 비렌더링 | — | AI 채팅 메시지 목록의 자리 — 답이 길어지는 동안 목록 끝을 화면 아래에 붙이고, 사용자가 올려 읽는 중에는 자리를 지키며, 탭을 떠났다 돌아오면 읽던 메시지로 되돌리고, 「맨 아래로」를 띄울지 판정한다. 뷰를 그리지 않는다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatStop.kt` | 비렌더링 | — | AI 채팅 그만두기(진행 중인 요청 한 건을 골라 그 요청에 전할 말을 전하기) 도메인·상태 모델(내 최근 요청 목록·요청별 상태·지목 키·멱등 키·레인 구분·전달 결과·거절 사유) · `/api/chat/requests`·`/api/chat/requests/$key/stop` 호출, 오류 분류(사용자노출 한국어 문구 31건) · 화면을 그리지 않는다 — 대응 화면 목업이 없다(`_deviations.md` S19) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatStopSheet.kt` | 목업 없음 | — | 진행 중인 요청 그만두기 시트(내 최근 요청 목록·요청 고르기·그 요청에 전할 말 입력·전달·다시 시도·닫기) · 사용자노출 한국어 문구 7건 · 대응 화면 목업이 없다(`_deviations.md` S19) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTaskDetail.kt` | 목업 없음 | — | 넓은 레이아웃(창의 가용 폭 600dp 이상) 오른쪽 창의 작업 상세 — `ChatTaskDetailPane`·`DetailHeader`(뒤로)·`Field`(상세 필드)·`ReviewMaterials`·`Artifacts`·`Tradeoffs`·`Decisions`·`OpenPoints`·`Choices`·`RequestField`·`Turns`(이력 턴)·`ManualApproval`(수동 승인). `docs/design-system/tokens.md` §6.1·§6.2(2026-11-18 추가)의 분기점·좌우 분할 값을 그대로 따르고 나머지 값도 토큰에서 가져온다. 대응 화면 목업이 없다(`_deviations.md` S15) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatViewModel.kt` | 비렌더링 | — | AI 채팅 상태 — 대화 조회·답 대기 중 폴링·보내기·스킬 새로고침 |
 | `android/app/src/main/java/com/dlddu/pocketaide/commitstatus/CommitStatus.kt` | 비렌더링 | — | 커밋 상태 요청 도메인 — 요청 항목·상태(`CommitStatusRequestStatus`)·결정 결과(`CommitStatusDecisionOutcome`)·표시 형식(`CommitStatusFormatting`)·알림 액션(`CommitStatusNotificationAction`) 모델. 화면을 그리지 않는다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/commitstatus/CommitStatusActionReceiver.kt` | 비렌더링 | — | 시스템 알림 액션 수신기(`BroadcastReceiver`) — 커밋 상태 요청 알림의 승인·거절 인텐트를 처리한다. 화면을 그리지 않는다 |
