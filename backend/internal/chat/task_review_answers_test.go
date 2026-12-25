@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -57,6 +58,13 @@ func newRequestPlatform() *requestPlatform {
 		latestTurn: map[string]int64{}, picked: map[string]int64{},
 		notice: map[string]map[string]any{},
 	}
+}
+
+// Upload is unused by these tests: they drive paths that carry no photo.
+// It is here because chat.Platform has it, and a fake that answers 501
+// makes an accidental upload from one of these paths visible.
+func (p *requestPlatform) Upload(context.Context, string, io.Reader) (int, []byte, error) {
+	return 501, nil, nil
 }
 
 func (p *requestPlatform) Do(_ context.Context, method, path string, body []byte) (int, []byte, error) {

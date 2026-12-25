@@ -86,6 +86,84 @@ func TestDiagnosticsKeepTheNewestUpToTheCap(t *testing.T) {
 	}
 }
 
+// A saturated window says so. Losing the beginning of a trial silently is what
+// made the first round of this instrumentation unreadable, so the count of
+// what the cap pushed out is kept beside the events and goes when they go.
+func TestDiagnosticsCountWhatTheCapPushedOut(t *testing.T) {
+	base := time.Unix(1_800_000_000, 0)
+	d := chat.NewDiagnosticsWithClock(func() time.Time { return base })
+
+	if d.Dropped(1) != 0 {
+		t.Fatal("nothing recorded yet, so nothing was dropped")
+	}
+	for i := 0; i < chat.DiagnosticsPerUserCap+30; i++ {
+		d.Record(1, []chat.DiagnosticEvent{{At: at(base, time.Duration(i)*time.Millisecond), Kind: "pointer_down", Surface: "text"}})
+	}
+	if got := d.Dropped(1); got != 30 {
+		t.Fatalf("dropped = %d, want the 30 past the cap", got)
+	}
+	if d.Dropped(2) != 0 {
+		t.Fatal("another user's count must not move")
+	}
+
+	d.Clear(1)
+	if d.Dropped(1) != 0 {
+		t.Fatal("clearing a user forgets what was dropped from it too")
+	}
+}
+
+// Ageing out is not dropping: those events had their two hours. Counting them
+// would make every long-open screen look like a saturated one.
+func TestDiagnosticsDoNotCountAgeingOutAsDropped(t *testing.T) {
+	base := time.Unix(1_800_000_000, 0)
+	now := base
+	d := chat.NewDiagnosticsWithClock(func() time.Time { return now })
+
+	d.Record(1, []chat.DiagnosticEvent{{At: at(base, 0), Kind: "pointer_down", Surface: "text"}})
+	now = base.Add(2 * chat.DiagnosticsRetention)
+	if len(d.Events(1)) != 0 {
+		t.Fatal("the event is past the window")
+	}
+	if got := d.Dropped(1); got != 0 {
+		t.Fatalf("dropped = %d, want 0 — it aged out rather than being pushed out", got)
+	}
+}
+
+// The zone bucket and the surfaces added for the second round are part of the
+// closed vocabulary too — a coordinate or a free word in either is refused.
+func TestDiagnosticsZonesAndSurfacesAreClosed(t *testing.T) {
+	base := time.Unix(1_800_000_000, 0)
+	d := chat.NewDiagnosticsWithClock(func() time.Time { return base })
+	stamp := base.UnixMilli()
+
+	for _, e := range []chat.DiagnosticEvent{
+		{At: stamp, Kind: "pointer_down", Surface: "text", Zone: "x=412,y=908"},
+		{At: stamp, Kind: "pointer_down", Surface: "text", Zone: "below_12dp"},
+		{At: stamp, Kind: "pointer_down", Surface: "composer"},
+	} {
+		if e.Valid() {
+			t.Fatalf("%+v was accepted, want refused", e)
+		}
+		if kept := d.Record(1, []chat.DiagnosticEvent{e}); kept != 0 {
+			t.Fatalf("%+v stored %d, want 0", e, kept)
+		}
+	}
+
+	for _, e := range []chat.DiagnosticEvent{
+		{At: stamp, Kind: "pointer_down", Surface: "my_bubble", Zone: "text"},
+		{At: stamp, Kind: "pointer_down", Surface: "queued_bubble", Zone: "inside"},
+		{At: stamp, Kind: "pointer_down", Surface: "avatar", Zone: "outside"},
+		{At: stamp, Kind: "pointer_down", Surface: "list_end_button", Zone: "chip"},
+		{At: stamp, Kind: "pointer_down", Surface: "list", Zone: "below_8dp"},
+		{At: stamp, Kind: "pointer_down", Surface: "bubble", Zone: "rule"},
+		{At: stamp, Kind: "pointer_down", Surface: "link", Zone: "below_24dp", Target: "0123abcd"},
+	} {
+		if !e.Valid() {
+			t.Fatalf("%+v was refused, want accepted", e)
+		}
+	}
+}
+
 // The vocabulary is closed. A field that could carry a message, an address or
 // a clipboard is either an enum the server owns or a hex digest — so there is
 // nowhere for content to land.
