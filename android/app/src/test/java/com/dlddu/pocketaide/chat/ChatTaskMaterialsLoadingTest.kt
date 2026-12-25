@@ -192,4 +192,31 @@ class ChatTaskMaterialsLoadingTest {
         assertNull(cleared.error)
         assertTrue(cleared.materials.artifacts.isEmpty())
     }
+
+    // 목록으로 물러났다가 같은 작업을 다시 누르면 상세가 들고 있던 답이 그대로
+    // 있다. 창 밖의 상세 칸은 조립된 채라 읽기를 다시 시작하지 않으므로, 여기서
+    // 잊으면 끝나지 않는 로딩이 된다. 다른 작업을 누르면 잊는다.
+    @Test
+    fun steppingBackIntoTheSameTaskKeepsItsAnswers() = runTest {
+        val vm = ChatViewModel(api())
+        vm.openTask("t1")
+        server.enqueue(materials("t1", 440))
+        assertTrue(vm.openTaskMaterials(task()))
+        server.enqueue(json("""{"task_id":"t1","readable":true}"""))
+        assertTrue(vm.openTaskManualApproval(task()))
+
+        vm.stepRail(ChatRailStage.List)
+        vm.openTask("t1")
+
+        assertEquals(ChatRailStage.Detail, vm.panel.value.railStage)
+        assertEquals("t1", vm.taskMaterials.value.taskId)
+        assertTrue(vm.taskMaterials.value.hasLoaded)
+        assertEquals("t1", vm.taskManualApproval.value.taskId)
+        assertTrue(vm.taskManualApproval.value.hasLoaded)
+
+        vm.openTask("t2")
+
+        assertEquals(ChatTaskMaterialsUiState(), vm.taskMaterials.value)
+        assertEquals(ChatTaskManualApprovalUiState(), vm.taskManualApproval.value)
+    }
 }

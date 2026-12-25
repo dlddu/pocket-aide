@@ -790,6 +790,8 @@ class ChatViewModel(
      * screen is what decides which reads that position asks for.
      */
     fun openTask(taskId: String) {
+        clearTaskMaterials()
+        clearTaskManualApproval()
         // 상세로 들어가는 것은 레일에서 상세 칸으로 가는 것이기도 하다. 둘이 따로
         // 움직이면 탭을 다녀왔을 때 「열어 둔 상세」가 열린 채로 창 밖에 서 있다.
         _panel.update { it.copy(openTaskId = taskId, railStage = ChatRailStage.Detail) }

@@ -382,8 +382,6 @@ fun ChatScreen(api: ApiClient) {
             turnsOpen = false
             viewModel.dismissTaskReviewAnswer()
             viewModel.clearTaskTurns()
-            viewModel.clearTaskMaterials()
-            viewModel.clearTaskManualApproval()
         },
         onCloseTask = {
             viewModel.closeTask()
