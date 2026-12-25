@@ -77,7 +77,9 @@ class ChatMonitorPanelRenderTest {
                     onSend = {},
                     onSync = {},
                     onRefresh = {},
+                    onArchiveRequested = {},
                     onDismissNotice = {},
+                    onDismissArchiveError = {},
                     onCancelQueued = {},
                     listState = rememberLazyListState(),
                     panelOpen = true,
@@ -97,6 +99,8 @@ class ChatMonitorPanelRenderTest {
                     onRetryMonitorLog = {},
                     filter = ChatTaskFilter(),
                     onFilterChange = {},
+                    // 고정은 자기 테스트가 본다. 여기서는 모니터 영역만 본다.
+                    onTogglePin = {},
                     openTask = null,
                     onOpenTask = {},
                     onCloseTask = {},
@@ -113,6 +117,10 @@ class ChatMonitorPanelRenderTest {
                     materials = ChatTaskMaterialsUiState(),
                     onLoadMaterials = {},
                     onRetryMaterials = {},
+                    manualApproval = ChatTaskManualApprovalUiState(),
+                    onLoadManualApproval = {},
+                    onRetryManualApproval = {},
+                    onRequestManualApproval = { _, _ -> },
                     onStoreRequest = {},
                 )
             }
