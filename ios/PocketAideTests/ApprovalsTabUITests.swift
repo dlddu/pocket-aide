@@ -127,7 +127,8 @@ struct ApprovalsScreen {
         }
         let headerMatched = RoutinesScreen.eventually(timeout: 15) { pendingCount.label == "\(expected)" }
         let header = pendingCount.label
-        app.tabBars.firstMatch.buttons["다짐"].tap()
+        // 배지를 읽으려면 승인 탭을 떠나 있어야 한다 — 하단에 직접 선 첫 칸으로 간다(tokens.md §7).
+        app.tabBars.firstMatch.buttons["채팅"].tap()
         var reading = TabBadgeReading.unreadable
         let badgeMatched = RoutinesScreen.eventually(timeout: 15) {
             reading = TabBadgeReader.read(ApprovalSeed.tab(in: app), in: app, tint: .accent)
