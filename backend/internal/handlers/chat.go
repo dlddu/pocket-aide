@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,6 +17,10 @@ import (
 )
 
 const maxChatMessageBytes = 16 * 1024
+
+// chatArchiveBodyLimit bounds the archive request's body. It carries one
+// session id, so anything larger is not a body this route has to read.
+const chatArchiveBodyLimit = 4 << 10
 
 // catchUpBudget bounds the platform calls a chat re-read makes before it
 // answers (Engine.CatchUp): a slow platform delays the poll by at most this
@@ -35,6 +40,14 @@ const catchUpBudget = 5 * time.Second
 // and the apps poll it every 1.5 s during a reply, so a full read per poll
 // cost gigabytes a day of mobile data (PRD-1 AC1, 2026-11-27 개정).
 //
+// Without ?after this is the conversation's *newest page* — ?limit=<n> names
+// its size — and never the whole conversation (PRD-1 AC1, 2026-11-28 개정).
+// `has_more`/`prev_cursor` then say whether there is a page before it and what
+// to ask for it by, which GET /api/chat/messages answers. An ?after read
+// leaves both out: it is about what arrived since the last read and says
+// nothing about the far past, so a reader must not take its silence there for
+// "the conversation starts here".
+//
 // Before the store is read, the session's own turns — a scheduled loop's
 // report, say — are brought into it (Engine.CatchUp), so a re-read shows what
 // the session did since and not only replies to sends (PRD-1 AC1, 2026-12-03
@@ -48,11 +61,26 @@ func GetChat(store *chat.Store, engine *chat.Engine, presence *chat.Presence) ht
 			return
 		}
 		presence.Touch(u.ID)
-		after, ok := chatAfterParam(r)
+		// The 24-hour ceiling on a transfer copy (chat.AttachmentRetention) is
+		// held by sweeping on upload and here. The poll is what makes it hold
+		// for somebody who attached a photo once and never came back: an upload
+		// may not happen again for days, and this runs about once a second
+		// while the screen is open.
+		if attachments := engine.Attachments(); attachments != nil {
+			_ = attachments.Prune(r.Context())
+		}
+		after, ok := chatIDParam(r, "after")
 		if !ok {
 			http.Error(w, "after must be a non-negative message id", http.StatusBadRequest)
 			return
 		}
+		limit, ok := chatLimitParam(r)
+		if !ok {
+			http.Error(w, chatLimitError, http.StatusBadRequest)
+			return
+		}
+		// After the arguments are checked, so a malformed ?limit answers 400
+		// without spending the catch-up budget first.
 		catchUpCtx, cancel := context.WithTimeout(r.Context(), catchUpBudget)
 		engine.CatchUp(catchUpCtx, u.ID)
 		cancel()
@@ -61,11 +89,11 @@ func GetChat(store *chat.Store, engine *chat.Engine, presence *chat.Presence) ht
 			http.Error(w, "get failed", http.StatusInternalServerError)
 			return
 		}
-		var messages []chat.Message
+		var page chat.MessagePage
 		if after > 0 {
-			messages, err = store.MessagesAfter(r.Context(), u.ID, conv.ID, after)
+			page.Messages, err = store.MessagesAfter(r.Context(), u.ID, conv.ID, after, limit)
 		} else {
-			messages, err = store.Messages(r.Context(), u.ID, conv.ID, 0)
+			page, err = store.LatestMessages(r.Context(), u.ID, conv.ID, limit)
 		}
 		if err != nil {
 			http.Error(w, "get failed", http.StatusInternalServerError)
@@ -81,22 +109,90 @@ func GetChat(store *chat.Store, engine *chat.Engine, presence *chat.Presence) ht
 		if queued != nil {
 			engine.ResumeQueued(r.Context(), u.ID, conv.ID)
 		}
-		writeJSONWithETag(w, r, map[string]any{
+		view := map[string]any{
 			"conversation": conv,
-			"messages":     messages,
+			"messages":     page.Messages,
 			"pending":      engine.Pending(u.ID),
 			"queued":       queued,
-		})
+		}
+		if page.HasMore {
+			view["has_more"] = true
+			view["prev_cursor"] = page.PrevCursor
+		}
+		writeJSONWithETag(w, r, view)
 	}
 }
 
-func chatAfterParam(r *http.Request) (int64, bool) {
-	raw := r.URL.Query().Get("after")
+// GetChatMessages handles GET /api/chat/messages?before=<id>: the page of the
+// current conversation right before <id>, oldest first, ?limit=<n> long
+// (PRD-1 AC1, 2026-11-28 개정).
+//
+// Apart from GET /api/chat on purpose. That route is the conversation as it
+// stands — its newest page, the reply being written, the message waiting — and
+// reading it is itself the signal that the user is looking (AC8). This one is
+// the past, fetched because somebody scrolled back to it. Keeping them apart
+// means a page of the past carries no pending/queued to overwrite what the
+// screen is showing, cannot nudge the waiting message the way a poll does, and
+// a read of it is not mistaken for presence. It does not catch the session's
+// own turns up either (Engine.CatchUp, which GET /api/chat does): catching up
+// only ever appends messages newer than everything stored, and a page bounded
+// by `before=<id>` cannot contain one — the work would change nothing.
+//
+// The conversation is the caller's own, so no reader can name someone else's.
+func GetChatMessages(store *chat.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		u, ok := auth.FromContext(r.Context())
+		if !ok {
+			http.Error(w, "no user in context", http.StatusInternalServerError)
+			return
+		}
+		before, ok := chatIDParam(r, "before")
+		if !ok || before <= 0 {
+			http.Error(w, "before must be a message id", http.StatusBadRequest)
+			return
+		}
+		limit, ok := chatLimitParam(r)
+		if !ok {
+			http.Error(w, chatLimitError, http.StatusBadRequest)
+			return
+		}
+		conv, err := store.Conversation(r.Context(), u.ID)
+		if err != nil {
+			http.Error(w, "get failed", http.StatusInternalServerError)
+			return
+		}
+		page, err := store.MessagesBefore(r.Context(), u.ID, conv.ID, before, limit)
+		if err != nil {
+			http.Error(w, "get failed", http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusOK, page)
+	}
+}
+
+func chatIDParam(r *http.Request, name string) (int64, bool) {
+	raw := r.URL.Query().Get(name)
 	if raw == "" {
 		return 0, true
 	}
 	n, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || n < 0 {
+		return 0, false
+	}
+	return n, true
+}
+
+const chatLimitError = "limit must be a number from 1 to 200"
+
+// chatLimitParam reads the page size a read asks for. Absent is not an error
+// and not "everything": the store's own page is what an unnamed size gets.
+func chatLimitParam(r *http.Request) (int, bool) {
+	raw := strings.TrimSpace(r.URL.Query().Get("limit"))
+	if raw == "" {
+		return 0, true
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > chat.MessagePageLimitMax {
 		return 0, false
 	}
 	return n, true
@@ -137,6 +233,10 @@ func etagMatches(header, etag string) bool {
 
 type chatMessagePayload struct {
 	Content string `json:"content"`
+	// AttachmentIDs are photos already uploaded to POST /api/chat/attachments
+	// that this message carries. Raw so an app that predates attachments, which
+	// sends no such field, is told apart from one that sends an empty list.
+	AttachmentIDs json.RawMessage `json:"attachment_ids"`
 }
 
 // SendChatMessage handles POST /api/chat/messages. It stores the message and
@@ -145,7 +245,7 @@ type chatMessagePayload struct {
 // answering 202 either way; the reply arrives through GET /api/chat. The
 // first message of a codex session asks for a ChatGPT sign-in, and that
 // request is the reply.
-func SendChatMessage(engine *chat.Engine) http.HandlerFunc {
+func SendChatMessage(store *chat.Store, engine *chat.Engine) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		u, ok := auth.FromContext(r.Context())
 		if !ok {
@@ -159,7 +259,15 @@ func SendChatMessage(engine *chat.Engine) http.HandlerFunc {
 			return
 		}
 		content := strings.TrimSpace(body.Content)
-		if content == "" {
+		ids, idErr := decodeAttachmentIDs(body.AttachmentIDs)
+		if idErr != nil {
+			http.Error(w, "invalid attachment ids", http.StatusBadRequest)
+			return
+		}
+		// A message may be photos with no words — the composer allows sending
+		// an attachment on its own — so empty text is only an error when there
+		// is nothing attached either.
+		if content == "" && len(ids) == 0 {
 			http.Error(w, "content is required", http.StatusBadRequest)
 			return
 		}
@@ -167,7 +275,12 @@ func SendChatMessage(engine *chat.Engine) http.HandlerFunc {
 			http.Error(w, "content too long", http.StatusRequestEntityTooLarge)
 			return
 		}
-		msg, queued, err := engine.Queue(r.Context(), u.ID, content)
+		attachments, aErr := resolveSendAttachments(r.Context(), store, engine, u.ID, ids)
+		if aErr != nil {
+			writeAttachmentError(w, aErr)
+			return
+		}
+		msg, queued, err := engine.Queue(r.Context(), u.ID, content, attachments...)
 		if err != nil {
 			writeChatError(w, err)
 			return
@@ -222,29 +335,126 @@ func RefreshChatPlugins(engine *chat.Engine) http.HandlerFunc {
 	}
 }
 
-// ResetChat handles POST /api/chat/reset: the conversation starts over — its
-// codex session is deleted on the platform and its history cleared, and the
-// answer is the same shape as GET /api/chat so the apps can show the empty
-// conversation without waiting for the next poll (PRD-1 AC14).
-func ResetChat(engine *chat.Engine) http.HandlerFunc {
+// chatArchivePayload names the session the person confirmed. There is no user
+// field: the server derives whose conversation it is from the signed in user,
+// and the session from that conversation's own row.
+type chatArchivePayload struct {
+	SessionID string `json:"session_id"`
+}
+
+// ArchiveChatSession handles POST /api/chat/archive: hands back the
+// environment of the codex session answering the caller's own conversation and
+// has the platform keep its work (PRD-1 AC15).
+//
+// The chat history is not touched — it is this server's, not the session's —
+// and the conversation keeps pointing at the same session, so the next message
+// restores it and carries on. The body names the session so an archive cannot
+// land on one that took over between the confirmation and the tap; that
+// refusal is its own code, told apart from the others the app explains
+// differently: no session yet, a reply in progress, a message already waiting,
+// a session already gone, and archiving turned off on the platform — which is
+// not a failure and loses nothing.
+func ArchiveChatSession(engine *chat.Engine) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		u, ok := auth.FromContext(r.Context())
 		if !ok {
 			http.Error(w, "no user in context", http.StatusInternalServerError)
 			return
 		}
-		conv, err := engine.Reset(r.Context(), u.ID)
-		if err != nil {
-			writeChatError(w, err)
+		var body chatArchivePayload
+		if err := json.NewDecoder(io.LimitReader(r.Body, chatArchiveBodyLimit)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": "body must be {session_id}", "code": "chat_archive_session_unnamed",
+			})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"conversation": conv,
-			"messages":     []chat.Message{},
-			"pending":      nil,
-			"queued":       nil,
-		})
+		result, err := engine.ArchiveSession(r.Context(), u.ID, body.SessionID)
+		if err != nil {
+			writeChatArchiveError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
 	}
+}
+
+func writeChatArchiveError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, chat.ErrArchiveSessionUnnamed):
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"error": err.Error(), "code": "chat_archive_session_unnamed",
+		})
+	case errors.Is(err, chat.ErrNoConversation):
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"error": "send a message first", "code": "chat_archive_no_session",
+		})
+	case errors.Is(err, chat.ErrArchiveSessionChanged):
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"error": err.Error(), "code": "chat_archive_session_changed",
+		})
+	case errors.Is(err, chat.ErrArchiveQueued):
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"error": err.Error(), "code": "chat_archive_queued",
+		})
+	case errors.Is(err, chat.ErrBusy):
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"error": err.Error(), "code": "chat_archive_busy",
+		})
+	case errors.Is(err, chat.ErrArchiveSessionGone):
+		writeJSON(w, http.StatusNotFound, map[string]string{
+			"error": err.Error(), "code": "chat_archive_session_gone",
+		})
+	case errors.Is(err, chat.ErrArchiveDisabled):
+		// Its own 503 code, so the app reads it as "this environment does not
+		// archive" and not as the platform being out of login slots.
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"error": err.Error(), "code": "chat_archive_disabled",
+		})
+	default:
+		writeChatError(w, err)
+	}
+}
+
+// DeleteChatSession handles POST /api/chat/delete-session: deletes the codex
+// session answering the caller's own conversation and nothing else (PRD-1
+// AC17). The history and a waiting message stay; the next message opens a new
+// session. The body names the session the person confirmed, as for the archive.
+func DeleteChatSession(engine *chat.Engine) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		u, ok := auth.FromContext(r.Context())
+		if !ok {
+			http.Error(w, "no user in context", http.StatusInternalServerError)
+			return
+		}
+		var body chatArchivePayload
+		if err := json.NewDecoder(io.LimitReader(r.Body, chatArchiveBodyLimit)).Decode(&body); err != nil {
+			writeChatDeleteSessionError(w, chat.ErrDeleteSessionUnnamed)
+			return
+		}
+		result, err := engine.DeleteSession(r.Context(), u.ID, body.SessionID)
+		if err != nil {
+			writeChatDeleteSessionError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+	}
+}
+
+func writeChatDeleteSessionError(w http.ResponseWriter, err error) {
+	status, code := http.StatusConflict, ""
+	switch {
+	case errors.Is(err, chat.ErrDeleteSessionUnnamed):
+		status, code = http.StatusBadRequest, "chat_delete_session_unnamed"
+	case errors.Is(err, chat.ErrNoConversation):
+		code = "chat_delete_session_none"
+	case errors.Is(err, chat.ErrDeleteSessionChanged):
+		code = "chat_delete_session_changed"
+	case errors.Is(err, chat.ErrBusy):
+		code = "chat_delete_session_busy"
+	default:
+		writeChatError(w, err)
+		return
+	}
+	writeJSON(w, status, map[string]string{"error": err.Error(), "code": code})
 }
 
 func writeChatError(w http.ResponseWriter, err error) {

@@ -1,6 +1,6 @@
 ---
 type: mockup-copy-map
-last_updated: 2026-12-10
+last_updated: 2026-12-13
 ---
 
 # 카피 ↔ 구현 대응표
@@ -36,13 +36,15 @@ last_updated: 2026-12-10
 
 ## 집계
 
+> **2026-12-17 탭 개정 drift**: `tokens.md` §7 하단 노출이 채팅 · 승인 · 세션 · 알림 기록 · 더 보기로 바뀌면서 탭바가 있는 12장의 탭 라벨 텍스트 노드가 함께 바뀌었다(`다짐`·`PR 모니터` 가 빠지고 `채팅`·`알림 기록` 이 들어왔다). 표 A 의 `PR 모니터` 근거만 이 PR 에서 고쳤고, 표 B 의 탭 라벨 행과 행 수는 이 표를 기계로 다시 세우는 reconciler 패스의 몫으로 남겼다 — 이 단락이 지워질 때까지 표 B 탭 라벨 행은 낡은 것으로 읽는다.
+
 남은 카피 drift: 표 A `구현 대기` 5행 · `목업 대기` 22행, 표 B `구현 대기` 23행. (같은 차이가 양쪽 표에 한 행씩 나올 수 있다.)
 
 | 표 | 판정 | 행 수 |
 |---|---|---|
-| A | 일치 | 211 |
-| A | 데이터 | 14 |
-| A | 비표시 | 44 |
+| A | 일치 | 212 |
+| A | 데이터 | 13 |
+| A | 비표시 | 46 |
 | A | 기준 4 | 5 |
 | A | 구현 대기 | 5 |
 | A | 목업 대기 | 22 |
@@ -54,7 +56,7 @@ last_updated: 2026-12-10
 | B | 기준 4 | 4 |
 | B | 구현 대기 | 23 |
 
-## 표 A — 정방향 (구현 리터럴 → 목업) · 301행
+## 표 A — 정방향 (구현 리터럴 → 목업) · 303행
 
 | 구현 파일 | 리터럴 | 판정 | 근거 |
 |---|---|---|---|
@@ -157,10 +159,6 @@ last_updated: 2026-12-10
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `새 대화` | 목업 대기 | 제목이 아직 없는 첫 대화(목업은 제목이 정해진 「목요일 오후」만 그린다) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `${state.messages.size}개의 메시지` | 일치 | `screen-chat-text` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `스킬 새로고침` | 비표시 | 헤더 원형 버튼의 `contentDescription` — 목업의 「+」 자리(`_deviations.md` S10) |
-| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `대화 초기화` | 비표시 | 헤더 원형 버튼의 `contentDescription` — 목업이 그리지 않는 네 번째 동작(`_deviations.md` S13) |
-| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `대화를 초기화할까요?` | 목업 대기 | 초기화 확인 대화상자의 제목 — 목업이 그리지 않는 상태(`_deviations.md` S13) |
-| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `이 대화의 기록과 이어 온 Codex 세션을 지워요. 다음 메시지부터 맥락 없이 새로 시작해요.` | 목업 대기 | 초기화 확인 대화상자의 본문 — 목업이 그리지 않는 상태(`_deviations.md` S13) |
-| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `초기화` | 목업 대기 | 초기화 확인 대화상자의 파괴적 동작 버튼 — 목업이 그리지 않는 상태(`_deviations.md` S13) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `무엇이든 물어보세요. 첫 메시지를 보내면 ChatGPT 로그인 안내가 이 대화에 나와요.` | 목업 대기 | 빈 대화 상태 — 목업이 그리지 않는다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `PA` | 일치 | `screen-chat-text` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `입력 중` | 일치 | `screen-chat-text` 에 같은 텍스트 |
@@ -173,6 +171,8 @@ last_updated: 2026-12-10
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `대기 중인 메시지가 있어요 — 답이 끝나면 보낼게요` | 목업 대기 | 대기 중인 메시지가 있을 때의 안내 줄 — 목업이 그리지 않는 상태 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `답을 쓰는 중이에요 — 보내면 끝난 뒤 바로 전달돼요` | 목업 대기 | 답을 기다리는 동안의 안내 줄 — 목업이 그리지 않는 상태 |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `ChatGPT 계정의 Codex가 답해요` | 목업 대기 | 입력창 아래 안내 줄 — 목업의 음성 안내 자리(`_deviations.md` S11) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `stop-` | 비표시 | 그만두기 의사의 멱등 키 접두사(`newStopIntentKey()`) — 화면에 글자로 그려지지 않는다(PRD-1 AC12 「같은 의사를 두 번 전하지 않는다」) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `진행 중인 요청 그만두기` | 비표시 | 헤더 정지 버튼의 접근성 설명(`description =`) — 글자로 그려지지 않는다(헤더 원형 버튼 개수 차이는 `_deviations.md` S13) |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationDetailSheet.kt` | `닫기` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationDetailSheet.kt` | `보낸 호출자` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationDetailSheet.kt` | `caller` | 비표시 | `MetaRow`·`CallerChip` 의 태그 인자 — 테스트 식별자 접미사 |
@@ -348,7 +348,7 @@ last_updated: 2026-12-10
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/DeviceNameSheet.kt` | `저장` | 일치 | `screen-device-name` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/DeviceNameSheet.kt` | `건너뛰기` | 일치 | `screen-device-name` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | `다짐` | 일치 | `screen-affirmations` 에 같은 텍스트 |
-| `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | `PR 모니터` | 일치 | `screen-scratchpad` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | `PR 모니터` | 일치 | `screen-scratchpad` 「더 보기」 목록에 같은 텍스트 (2026-12-17 탭 개정으로 `screen-affirmations` 탭바에서는 빠졌다) |
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | `승인` | 일치 | `screen-affirmations` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | `세션` | 일치 | `screen-affirmations` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | `더 보기` | 일치 | `screen-affirmations` 에 같은 텍스트 |
@@ -358,8 +358,8 @@ last_updated: 2026-12-10
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | `회사` | 일치 | `screen-scratchpad` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | `루틴` | 일치 | `screen-routines` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | `알림 기록` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
-| `android/app/src/main/java/com/dlddu/pocketaide/ui/RootScreen.kt` | `$approvalBadge` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
-| `android/app/src/main/java/com/dlddu/pocketaide/ui/RootScreen.kt` | `$scratchpadBadge` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | `커밋 상태` | 일치 | `screen-scratchpad` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/ui/RootScreen.kt` | `$badge` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/ui/RootScreen.kt` | `알림 권한이 꺼져 있어 PR 푸시가 도착하지 않습니다. 설정에서 켜기` | 일치 | `screen-pr-monitor-history` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/widget/PocketAideWidget.kt` | `${UpcomingEvents.startLabel(event, entry.date)} ${event.title}` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/widget/WidgetHeaderLayout.kt` | `${UpcomingEvents.startLabel(event, now)} ${event.title}` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |

@@ -2,9 +2,12 @@ package chat_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -31,6 +34,14 @@ type fakePlatform struct {
 	// onCreate runs once a create has made its session and before it answers.
 	onCreate    func()
 	writeStatus int // forced status for writes; 0 = normal
+	// uploaded is every attachment this platform stored, by digest, so a test
+	// can compare byte counts and hashes with what it sent.
+	uploaded     map[string][]byte
+	uploadPaths  []string
+	uploadStatus int // forced status for uploads; 0 = 200
+	// writeAttachments is the attachments list of each write, in order, so a
+	// test can check the digests a message named.
+	writeAttachments [][]string
 	// steerApplies makes /sessions/{id}/steer take the message into the
 	// running turn. Off by default: a platform that refuses is the case the
 	// queue tests exercise.
@@ -61,13 +72,30 @@ type fakePlatform struct {
 	// nothing but read, so a limit on the follow is a deadline on its reads.
 	boundedReads int
 	firstBound   time.Duration
+	// snapshotStatus is the status an archive request answers; 0 = 200. Its
+	// body is snapshotBody, which the 503 cases need — the platform tells
+	// "archiving is off" and "no login slots left" apart by body alone.
+	snapshotStatus int
+	snapshotBody   string
+	// snapshots is every session the engine asked to archive, in order, so a
+	// test can show whose session an archive reached.
+	snapshots []string
+	// snapshotHold, when set, makes an archive wait for it before answering.
+	snapshotHold chan struct{}
+	// getStatus is the status a session record read answers; 0 = 200. gets is
+	// every session whose record was read.
+	getStatus int
+	gets      []string
 	// stateReads counts GET /sessions/{id}, the passive look at a session.
 	stateReads int
-	// deleted is every session DELETE asked for, in order, and deleteStatus a
-	// forced answer for them (0 = 204 and the session goes; a forced status
-	// leaves it listed, as a platform still terminating it does).
-	deleted      []string
-	deleteStatus int
+	// deletes is every session a DELETE named, in order. deleteStatus forces
+	// the answer (0 = 204) and leaves the session; deleteLate removes it all
+	// the same, as a gateway timing out on a slow teardown does. deleteLingers
+	// answers 204 with the session still listed and readable.
+	deletes       []string
+	deleteStatus  int
+	deleteLate    bool
+	deleteLingers bool
 }
 
 type fakeSession struct {
@@ -82,6 +110,9 @@ type fakeSession struct {
 	prompts    []string
 	// state is what GET /sessions/{id} reports; empty reads as active.
 	state string
+	// archived is the platform's own state after a snapshot. There is no
+	// in-between: the record reads snapshot or it does not.
+	archived bool
 }
 
 func newFakePlatform() *fakePlatform {
@@ -99,6 +130,30 @@ func (f *fakePlatform) endMarker(seq int) string {
 
 func marker(kind string, seq int, extra string) string {
 	return fmt.Sprintf("\x1esession-platform %s seq=%d%s\n", kind, seq, extra)
+}
+
+// Upload is the platform's attachment endpoint (session-platform AC-J5): it
+// stores what it is given and answers with the digest of those bytes, so a test
+// can check the backend uploaded the photo it meant to and nothing else.
+func (f *fakePlatform) Upload(ctx context.Context, path string, body io.Reader) (int, []byte, error) {
+	raw, err := io.ReadAll(body)
+	if err != nil {
+		return 0, nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.uploadStatus != 0 {
+		return f.uploadStatus, []byte(`{"error":"refused"}`), nil
+	}
+	sum := sha256.Sum256(raw)
+	digest := hex.EncodeToString(sum[:])
+	if f.uploaded == nil {
+		f.uploaded = map[string][]byte{}
+	}
+	// Content-addressed, as the real pod is: the same bytes twice is one file.
+	f.uploaded[digest] = raw
+	f.uploadPaths = append(f.uploadPaths, path)
+	return 200, []byte(fmt.Sprintf(`{"attachment":{"digest":%q,"bytes":%d,"kind":"png","stored":true}}`, digest, len(raw))), nil
 }
 
 func (f *fakePlatform) Do(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
@@ -141,27 +196,43 @@ func (f *fakePlatform) Do(ctx context.Context, method, path string, body []byte)
 		}
 		raw, _ := json.Marshal(map[string]any{"sessions": list})
 		return http.StatusOK, raw, nil
-	case method == http.MethodDelete && len(parts) == 2:
-		f.deleted = append(f.deleted, parts[1])
-		if f.deleteStatus != 0 {
-			return f.deleteStatus, nil, nil
-		}
+	case method == http.MethodDelete && len(parts) == 2 && parts[1] != "":
+		f.deletes = append(f.deletes, parts[1])
 		if _, ok := f.sessions[parts[1]]; !ok {
 			return http.StatusNotFound, nil, nil
 		}
-		delete(f.sessions, parts[1])
+		if (f.deleteStatus == 0 || f.deleteLate) && !f.deleteLingers {
+			delete(f.sessions, parts[1])
+		}
+		if f.deleteStatus != 0 {
+			return f.deleteStatus, nil, nil
+		}
 		return http.StatusNoContent, nil, nil
-	case method == http.MethodGet && len(parts) == 2:
+	case method == http.MethodGet && len(parts) == 2 && parts[1] != "":
 		s, ok := f.sessions[parts[1]]
 		if !ok {
 			return http.StatusNotFound, nil, nil
 		}
 		f.stateReads++
+		f.gets = append(f.gets, parts[1])
+		if f.getStatus != 0 {
+			return f.getStatus, nil, nil
+		}
 		state := s.state
 		if state == "" {
 			state = "active"
 		}
-		raw, _ := json.Marshal(map[string]string{"id": parts[1], "name": s.name, "workloadType": s.workload, "state": state})
+		out := map[string]any{
+			"id": parts[1], "name": s.name, "workloadType": s.workload,
+			"createdAt": s.createdAt, "state": state,
+		}
+		// An archive taken through this fake is what the record reports, and it
+		// carries the checkpoint the chat tab shows (PRD-11 AC5).
+		if s.archived {
+			out["state"] = "snapshot"
+			out["checkpoint"] = map[string]any{"createdAt": "2026-11-28T06:00:00Z", "sizeBytes": 2048}
+		}
+		raw, _ := json.Marshal(out)
 		return http.StatusOK, raw, nil
 	case len(parts) == 3 && parts[2] == "steer":
 		if _, ok := f.sessions[parts[1]]; !ok {
@@ -188,9 +259,16 @@ func (f *fakePlatform) Do(ctx context.Context, method, path string, body []byte)
 		}
 		var req map[string]string
 		_ = json.Unmarshal(body, &req)
+		// The attachments key is a list, so it is read separately from the
+		// string map the payload comes out of.
+		var withAttachments struct {
+			Attachments []string `json:"attachments"`
+		}
+		_ = json.Unmarshal(body, &withAttachments)
 		s.turns++
 		seq := s.turns
 		s.prompts = append(s.prompts, req["payload"])
+		f.writeAttachments = append(f.writeAttachments, withAttachments.Attachments)
 		s.transcript = append(s.transcript, marker("input", seq, " at=x")+req["payload"]+"\n"+marker("output", seq, "")...)
 		reply := func() {
 			f.mu.Lock()
@@ -236,6 +314,26 @@ func (f *fakePlatform) Do(ctx context.Context, method, path string, body []byte)
 		}
 		raw, _ := json.Marshal(map[string]any{"payload": string(s.transcript[req.Offset:]), "nextOffset": len(s.transcript)})
 		return http.StatusOK, raw, nil
+	case method == http.MethodPost && len(parts) == 3 && parts[2] == "snapshot":
+		s, ok := f.sessions[parts[1]]
+		if !ok {
+			return http.StatusNotFound, nil, nil
+		}
+		f.snapshots = append(f.snapshots, parts[1])
+		// Held with the lock dropped, so a test can look at the engine while
+		// the archive is still in flight — which is the only moment the hold
+		// it took is observable.
+		if f.snapshotHold != nil {
+			hold := f.snapshotHold
+			f.mu.Unlock()
+			<-hold
+			f.mu.Lock()
+		}
+		if f.snapshotStatus != 0 {
+			return f.snapshotStatus, []byte(f.snapshotBody), nil
+		}
+		s.archived = true
+		return http.StatusOK, []byte(`{}`), nil
 	case len(parts) == 4 && parts[2] == "plugins" && parts[3] == "refresh":
 		if _, ok := f.sessions[parts[1]]; !ok {
 			return http.StatusNotFound, nil, nil
@@ -255,34 +353,21 @@ func (f *fakePlatform) session(id string) *fakeSession {
 	return f.sessions[id]
 }
 
-func (f *fakePlatform) deletedSessions() []string {
+// archiveCalls is the sessions asked to archive so far, copied under the lock
+// so a test can watch it while an archive is in flight.
+func (f *fakePlatform) archiveCalls() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]string(nil), f.deleted...)
+	return append([]string(nil), f.snapshots...)
 }
 
-func (f *fakePlatform) setDeleteStatus(status int) {
-	f.mu.Lock()
-	f.deleteStatus = status
-	f.mu.Unlock()
-}
-
-func (f *fakePlatform) dropSession(id string) {
-	f.mu.Lock()
-	delete(f.sessions, id)
-	f.mu.Unlock()
-}
-
-func (f *fakePlatform) createdCount() int {
+// readCount is how many transcript reads happened. An archive must add none:
+// the platform's read restores a session that was just archived (PRD-11
+// 「출력 전송 방식」).
+func (f *fakePlatform) readCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.created
-}
-
-func (f *fakePlatform) holdReplies(hold chan struct{}) {
-	f.mu.Lock()
-	f.hold = hold
-	f.mu.Unlock()
+	return f.reads
 }
 
 func newEngine(t *testing.T) (*chat.Store, *chat.Engine, *fakePlatform) {
@@ -310,11 +395,11 @@ func messages(t *testing.T, store *chat.Store, userID int64) []chat.Message {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := store.Messages(context.Background(), userID, conv.ID, 0)
+	page, err := store.LatestMessages(context.Background(), userID, conv.ID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return out
+	return page.Messages
 }
 
 func transcriptOf(msgs []chat.Message) string {
@@ -1598,4 +1683,49 @@ func TestEngine_FollowingAResumedQueuedTurnHasNoOverallLimit(t *testing.T) {
 	if n := countReplies(msgs, "re: left over"); n != 1 {
 		t.Fatalf("the answer was stored %d times: %v", n, transcriptOf(msgs))
 	}
+}
+
+// uploadedBytes is what the platform stored for one digest, or nil.
+func (f *fakePlatform) uploadedBytes(digest string) []byte {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.uploaded[digest]
+}
+
+func (f *fakePlatform) uploadCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.uploadPaths)
+}
+
+// lastWriteAttachments is the digests the most recent write named, or nil when
+// it named none — which is what a text-only message must look like.
+func (f *fakePlatform) lastWriteAttachments() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.writeAttachments) == 0 {
+		return nil
+	}
+	return f.writeAttachments[len(f.writeAttachments)-1]
+}
+
+// lastWritePayload is the text of the most recent write, so an attachment-only
+// message can be checked to carry no words.
+func (f *fakePlatform) lastWritePayload() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, s := range f.sessions {
+		if len(s.prompts) > 0 {
+			return s.prompts[len(s.prompts)-1]
+		}
+	}
+	return ""
+}
+
+// refuseUploads makes the attachment endpoint answer status, or go back to
+// storing when status is 0.
+func (f *fakePlatform) refuseUploads(status int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.uploadStatus = status
 }

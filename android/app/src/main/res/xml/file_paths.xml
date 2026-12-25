@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The one directory the chat composer's camera capture writes into. Scoped to
+     that subdirectory rather than the whole cache so the provider cannot hand
+     out anything else the app happens to cache. -->
+<paths>
+    <cache-path name="chat-captures" path="chat-captures/" />
+</paths>
