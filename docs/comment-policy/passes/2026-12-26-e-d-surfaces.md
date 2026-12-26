@@ -1,14 +1,10 @@
 # 주석 필요성 판정 — E·D 표면 (2026-12-26)
 
 - task: `rct_20261224-0002` (모델 `tbm_pocket-aide-comment-necessity`)
-- 범위: 원장 **E 표면** 미판정 행 6건(45줄) + **D 표면** 미판정 행 1건(20줄) — 총 10건 / 65줄
-- 열린 PR과 파일이 겹치는 E 표면 5건(`backend/internal/chat/codex.go` · `codex_test.go` · `stop_test.go` · `task_review_answers_test.go` · `backend/internal/handlers/sessions_test.go`)은 이번 판정에서 뺀다.
+- 범위: 원장 **E 표면** 미판정 행 5건(43줄) + **D 표면** 미판정 행 1건(19줄) — 총 6건 / 62줄
+- 제거 14줄 · 유지 48줄
 
 ## 제거 목록 — 사유를 한 문장으로 댈 수 없는 주석(코드 재진술)
-
-### `backend/internal/chat/attachments.go` (E 표면) — 2줄 제거
-- `MaxAttachmentBytes = 10 * 1024 * 1024 // 10,485,760` — 상수 옆에 그 상수의 십진값을 다시 적은 것. 값은 코드에 있다.
-- `MaxMessageAttachmentBytes = 20 * 1024 * 1024 // 20,971,520` — 같은 유형.
 
 ### `backend/internal/chat/diagnostics.go` (E 표면) — 12줄 제거
 표의 값 이름이 이미 말하는 것을 다시 말한 것:
@@ -22,7 +18,7 @@
 - `"copy_handler": true, // the copy chip's handler ran`
 - `"list": true, // the LazyColumn`
 - `"bubble": true, // the AI bubble's own box`
-- `"chip": true, // the copy chip`
+- "chip": true, // the copy chip`
 - `"le_1vp": true, // bubble no taller than the viewport`
 
 ### `backend/internal/handlers/chat_test.go` (E 표면) — 1줄 제거
@@ -63,13 +59,3 @@
 
 ### `scripts/doc-contract/check_task_state_contract.py` (D 표면) — 19줄 유지
 - 모듈 docstring — 게이트가 **정식 값 목록을 베끼지 않고** 서버·앱 선언에서 읽어 비교하는 이유, `blocked` 퇴역(dlddu/session-platform#385)과 `cancelled` ≠ `completed` 구분, `review` 출구가 공식 제출 접수 하나라는 규칙, 「읽어 표시하는 것」과 「보장하는 전이」의 구분. 이 docstring을 지우면 다음 수정이 정식 값 집합을 복사·하드코딩하는 실수를 한다.
-
-## 원장 되돌림 — 판정 칸 `완료` → `—`
-
-결과 칸이 「재측정 … 판정하지 않았다 — 판정 칸 `—`」 였는데 판정 칸이 `완료` 로 남아 있던 행. 「유지는 기록으로 끝난다」 규칙상 유지 사유가 `passes/` 에 남아 있지 않으므로 `—` 로 되돌린다(원장 형식 「판정하지 않은 주석을 들이는 PR」 규칙과 같다).
-
-- `backend/internal/notificationhistory/store.go` (39줄)
-- `ios/PocketAide/AppAuthCoordinator.swift`, `ios/PocketAide/AppDelegate.swift`, `ios/PocketAide/DeepLinkRouter.swift`, `ios/PocketAide/RootView.swift` (38줄)
-- `tools/journey-mockup-harness/check.mjs` (10줄)
-
-이 세 행은 **이번 PR에서 주석을 고치지 않는다** — 판정 칸만 `—` 로 되돌리고, 필요성 판정과 유지 사유 기록은 다음 판정 슬라이스가 맡는다.
