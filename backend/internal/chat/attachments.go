@@ -41,10 +41,10 @@ const (
 	// MaxAttachmentBytes is one photo's ceiling, matching the platform's
 	// per-file limit (session-platform AC-J5). Exactly this many bytes is
 	// accepted; one more is refused.
-	MaxAttachmentBytes = 10 * 1024 * 1024 // 10,485,760
+	MaxAttachmentBytes = 10 * 1024 * 1024
 	// MaxMessageAttachmentBytes is the ceiling on one message's photos
 	// together, matching the platform's per-message limit.
-	MaxMessageAttachmentBytes = 20 * 1024 * 1024 // 20,971,520
+	MaxMessageAttachmentBytes = 20 * 1024 * 1024
 	// MaxAttachmentsPerMessage matches the platform's cap on how many one
 	// message may name.
 	MaxAttachmentsPerMessage = 20

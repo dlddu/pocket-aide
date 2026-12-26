@@ -147,7 +147,6 @@ def edges(block):
 
 
 def status_table(text):
-    """「값 | 패널 라벨 | …」 표에서 값→라벨을 읽는다."""
     head = re.search(r"^\| 값 \| 패널 라벨 \|.*$", text, re.M)
     if not head:
         bad(f"{DOC} 에 상태표(「값 | 패널 라벨 | …」)가 없다")

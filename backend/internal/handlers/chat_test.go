@@ -35,7 +35,7 @@ type chatPlatform struct {
 	mu         sync.Mutex
 	transcript map[string]string
 	status     int    // forced status for every call when non-zero
-	statusBody string // body sent with the forced status
+	statusBody string
 	refresh    int
 	// workStatus forces the read-only work task route's status; work is the
 	// page it answers otherwise.

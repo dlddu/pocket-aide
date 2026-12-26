@@ -61,21 +61,21 @@ type DiagnosticEvent struct {
 // accident, so the server keeps the list and the app can only pick from it.
 var (
 	DiagnosticKinds = map[string]bool{
-		"pointer_down":    true, // a pointer went down on this surface
-		"pointer_up":      true, // it came up on this surface
-		"pointer_cancel":  true, // the gesture was cancelled before the up
-		"selection_shown": true, // the text selection toolbar appeared
-		"selection_gone":  true, // the selection was cleared
-		"link_handler":    true, // the link's handler ran
-		"system_open":     true, // the system was asked to open the address
-		"copy_handler":    true, // the copy chip's handler ran
+		"pointer_down":    true,
+		"pointer_up":      true,
+		"pointer_cancel":  true,
+		"selection_shown": true,
+		"selection_gone":  true,
+		"link_handler":    true,
+		"system_open":     true,
+		"copy_handler":    true,
 	}
 	DiagnosticSurfaces = map[string]bool{
-		"list":            true, // the LazyColumn
-		"bubble":          true, // the AI bubble's own box
+		"list":            true,
+		"bubble":          true,
 		"text":            true, // the selectable text inside it
 		"link":            true, // a link box over that text
-		"chip":            true, // the copy chip
+		"chip":            true,
 		"my_bubble":       true, // a message of the user's own — the control case
 		"queued_bubble":   true, // a message held for after the reply
 		"avatar":          true, // the circle beside the bubble's bottom-left
@@ -96,7 +96,7 @@ var (
 	}
 	DiagnosticBuckets = map[string]bool{
 		"none":      true,
-		"le_1vp":    true, // bubble no taller than the viewport
+		"le_1vp":    true,
 		"1_2vp":     true,
 		"gt_2vp":    true,
 		"le_8dp":    true, // travel under the touch slop
