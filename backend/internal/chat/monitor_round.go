@@ -12,13 +12,11 @@ import (
 
 // The separate monitor's regular round, as the chat tab shows and switches it
 // (platform AC-P5).
-//
 // The monitor view beside this answers what the lane is doing *now* — working
 // or resting, and its recent turns. That cannot tell a monitor resting between
 // rounds from one with no rounds left, and of those two readings the wrong one
 // is the reassuring one. So this is about the schedule instead: is it on, how
 // often, when next.
-//
 // Why it is a second hop rather than a field the platform already sends: the
 // platform keeps the two apart for the same reason (AC-N16 is the lane, AC-P5
 // is the schedule), and folding them here would make one unreachable half hide
@@ -26,7 +24,6 @@ import (
 // round is **unobserved** — not off. "Off" is a fact a person acts on by
 // pressing the switch, and showing it for "nobody could ask" would have them
 // turn on a round that was already running.
-//
 // Nothing here is derived from the request: the session comes from the
 // authenticated user's own conversation row, exactly as the monitor view's read
 // does.
@@ -42,7 +39,6 @@ var ErrMonitorRoundUnavailable = errors.New("this conversation's session runs no
 var ErrMonitorRoundInvalid = errors.New("that interval is not one the monitor's round can run on")
 
 // MonitorRound is the round as the panel draws it.
-//
 // Observed false means nobody could ask, and Unobserved says why. It is
 // deliberately not folded into Enabled: a round nobody could ask about is not a
 // round that is off.
@@ -76,7 +72,6 @@ type platformRound struct {
 }
 
 // monitorRoundOf reads the round for one platform session.
-//
 // It never returns an error for a round it could not read: the panel is drawn
 // from the monitor view, and a round half that failed is a line on that panel
 // rather than a page that will not load. The errors the caller does care about
@@ -115,12 +110,10 @@ func roundUnobserved(err error) string {
 }
 
 // SetMonitorRound turns this user's monitor's regular round on or off.
-//
 // interval is optional and only read when on; the platform picks its own
 // default when it is empty. The answer is the platform's read-back, so what the
 // panel draws after a press is what the scheduler actually holds — including an
 // interval the platform chose.
-//
 // This writes no prompt and starts no turn. What it changes is the schedule;
 // the round's first pass is queued by the platform's own timer, in the monitor's
 // conversation, so turning the round on never puts anything in the person's

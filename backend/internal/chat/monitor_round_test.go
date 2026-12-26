@@ -17,7 +17,6 @@ import (
 
 // The separate monitor's regular round, as the chat tab reads and switches it
 // (platform AC-P5).
-//
 // The property every test here is about is the one the switch exists for: what
 // the panel shows is what the platform actually holds. So none of them assert
 // on a value the app remembered — each reads the panel back after the platform's
@@ -33,8 +32,7 @@ type roundPlatform struct {
 	roundStatus map[string]int
 	roundBody   map[string]string
 	calls       []string
-	// puts is every switch body the platform was sent.
-	puts []string
+	puts        []string
 }
 
 func newRoundPlatform() *roundPlatform {
