@@ -56,7 +56,6 @@ data class ChatTaskManualApproval(
     val readable: Boolean = false,
     val error: String = "",
 ) {
-    /** Whether the screen has anything to say about this task at all. */
     val hasAny: Boolean get() = targets.any { it.contexts.isNotEmpty() || it.error.isNotEmpty() }
 }
 
@@ -124,7 +123,6 @@ data class ChatManualApprovalContext(
     val stale: List<ChatManualApprovalPending> = emptyList(),
 )
 
-/** One request waiting on the owner, and the commit it is about. */
 @Serializable
 data class ChatManualApprovalPending(
     val id: String = "",
@@ -135,7 +133,6 @@ data class ChatManualApprovalPending(
     val shortSha: String get() = sha.take(SHORT_SHA)
 }
 
-/** What the backend filed, as the request route answers it. */
 @Serializable
 data class ChatManualApprovalFiled(
     val request: ChatManualApprovalPending = ChatManualApprovalPending(),
@@ -261,11 +258,9 @@ fun chatManualApprovalFiledNote(duplicate: Boolean): String =
         "승인 요청을 올렸어요 · 승인함에서 승인해야 이 커밋에 status 가 붙어요"
     }
 
-/** What the button promises before it is pressed. */
 fun chatManualApprovalHint(): String =
     "승인함에 요청만 올려요. 승인·머지는 하지 않고, 승인하는 사람이 결정해요."
 
-/** What this task's pull requests are waiting on. One read, for the one open task. */
 suspend fun ApiClient.chatTaskManualApproval(taskId: String): ChatTaskManualApproval =
     get("/api/chat/tasks/$taskId/manual-approval", ChatTaskManualApproval.serializer())
 
