@@ -122,8 +122,8 @@ stateDiagram-v2
   안드로이드에서 관찰한다. 백엔드 경로(`GET /api/chat/tasks`)는 두 앱과 무관하게 돌아간다.
   아래에서 파일명만 적은 안드로이드 코드(`ChatTasks.kt`·`ChatTaskPanel.kt`·`ChatTaskDetail.kt`·`ChatViewModel.kt`)는
   모두 `android/app/src/main/java/com/dlddu/pocketaide/chat/` 아래에 있다.
-- **상태 값과 라벨은 실제 값이다** — `planned`·`running`·`review`·`completed`·`unknown` 과 「예정」·「진행」·
-  「검토」·「완료」·「알 수 없음」, 그리고 「…」로 인용한 화면 문구는 코드·계약에서 그대로 옮긴 것이다. 퇴역한
+- **상태 값과 라벨은 실제 값이다** — `planned`·`running`·`review`·`completed`·`cancelled`·`unknown` 과 「예정」·「진행」·
+  「검토」·「완료」·「취소」·「알 수 없음」, 그리고 「…」로 인용한 화면 문구는 코드·계약에서 그대로 옮긴 것이다. 퇴역한
   `blocked`·「차단」은 위 「현행 구현과 상위 계약 호환」에만 나온다.
   반면 작업 제목·ID(`예시-권한` …)와 건수는 시나리오를 돌리기 위한 **fixture** 이고 제품의 값이 아니다.
   fixture 는 **실 사용자의 대화나 운영 기록에 적용하지 않는다** — 읽는 사람이 상황을 재구성하기 위한 가정이다.
