@@ -223,17 +223,17 @@
 
 | 판정일 | 범위 | 주석 줄 | 지문 | 판정 | 결과 |
 | --- | --- | ---: | --- | :-: | --- |
-| 2026-12-17 | `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskManualApprovalTest.kt` | 2 | `034400439aff` | — | 등재 — 2026-12-17 신규 파일의 줄 끝 주석(화면을 그린 읽기와 그 뒤 요청을 가르는 표시). 필요성 기준 판정 대기 |
+| 2026-12-17 | `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskManualApprovalTest.kt` | 2 | `034400439aff` | 완료 | 필요성 판정 — 제거 0줄 · 유지 2줄 — [상세](passes/2026-12-26-e-d-surfaces.md) |
 | 2026-12-17 | `backend/internal/chat/attachments.go` | 2 | `511d126f7088` | — | 등록 — 필요성 기준 판정 대기. 2026-12-17 채팅 사진 첨부(카메라·갤러리·파일 3경로, 업로드 후 digest 로 전달, PRD-AI채팅 AC1)가 새로 둔 파일. |
 | 2026-11-06 | `backend/internal/chat/codex.go` | 7 | `40e99a6a7d84` | — | 등록 — 필요성 판정 대기. 2026-11-06 AI 채팅 codex 전환이 새로 둔 주석 · 2026-11-16 대기 메시지 ID·재시작 복구·전달 실패 보존에서 이 범위의 주석이 바뀌었다 — 재측정만, 판정하지 않았다 *2026-12-03 재측정(세션이 스스로 한 턴을 다시 읽기에 옮겨 적는다 — `Engine.CatchUp`, PRD-1 AC1 2026-12-03 개정): 6→7줄. 판정하지 않았다 — 판정 칸 `—`.* |
 | 2026-11-06 | `backend/internal/chat/codex_test.go` | 8 | `b0b006a2d37c` | — | 등록 — 필요성 판정 대기. 2026-11-06 AI 채팅 codex 전환이 새로 둔 주석 · 2026-11-06 AI 채팅 링크·세션 이어받기에서 이 범위의 주석이 바뀌었다 — 재측정만, 판정하지 않았다 · 2026-11-16 대기 메시지 ID·재시작 복구·전달 실패 보존에서 이 범위의 주석이 바뀌었다 — 재측정만, 판정하지 않았다 *2026-11-26 재측정(중단된 부분 답에 `중단됨` 단락 덧붙이기 — 마지막 독립 단락만 표시로 인정): 이 범위의 주석이 바뀌었다 — 5→7줄. 판정하지 않았다 — 판정 칸 `—`.* *2026-12-17 재측정(채팅 사진 첨부 — 카메라·갤러리·파일 3경로, 업로드 후 digest 로 전달, PRD-AI채팅 AC1): 이 범위의 주석이 바뀌었다 — 7→8줄. 판정하지 않았다 — 판정 칸 `—`.* |
-| 2026-11-30 | `backend/internal/chat/diagnostics.go` | 36 | `7d2b988b6dac` | — | 등재 — 2026-11-30 진단 버퍼의 어휘 표에 붙은 줄 끝 주석(각 enum 값이 화면의 무엇인지). 필요성 판정 대기. *2026-12-18 재측정(main 병합 — 채팅 레일 배치·아카이브 확인과 사진 첨부가 한 브랜치에서 만남): 이 범위의 주석이 바뀌었다 — 24→36줄. 판정하지 않았다 — 판정 칸 `—`.* |
-| 2026-11-30 | `backend/internal/chat/diagnostics_test.go` | 2 | `31a794df8b76` | — | 등재 — 2026-11-30 어휘 거부 시험의 줄 끝 주석(대문자 hex·한 글자 초과가 왜 거부인지). 필요성 판정 대기. |
+| 2026-11-30 | `backend/internal/chat/diagnostics.go` | 24 | 9c510d03d677 | 완료 | 필요성 판정 — 제거 12줄 · 유지 24줄 — [상세](passes/2026-12-26-e-d-surfaces.md) |
+| 2026-11-30 | `backend/internal/chat/diagnostics_test.go` | 2 | `31a794df8b76` | 완료 | 필요성 판정 — 제거 0줄 · 유지 2줄 — [상세](passes/2026-12-26-e-d-surfaces.md) |
 | 2026-12-07 | `backend/internal/chat/stop_test.go` | 2 | `f8f8c44661cc` | — | 등재 — 2026-12-07 신규 파일의 줄 끝 주석(접수 번호 책의 상태 어휘). 필요성 기준 판정 대기. *2026-12-13 재측정(AC12 후속 — 두 레인 합친 지목 피커; 최신 main 통합): 1→2줄. 판정하지 않았다 — 판정 칸 `—`.* |
 | 2026-11-18 | `backend/internal/chat/task_review_answers_test.go` | 4 | `b8bd6ee258f5` | — | 등록 — 2026-11-18 작업 요청 중계 단위 테스트의 줄 끝 주석. 필요성 판정 대기. · 2026-12-12 검토 답변 이름·검토 중에만 받기로 재측정 |
-| 2026-11-18 | `backend/internal/chat/tasks_test.go` | 1 | `273b26a51be2` | — | 등록 — 2026-11-18 넓은 창 작업 패널(채팅 좌/작업 우 1:1, 세션 원장 읽기 전용 조회)이 새로 둔 주석. 필요성 판정 대기. *2026-11-20 재측정(플랫폼 원장 퇴역 AC-N10 — 작업 패널을 합의한 work Task/Turn 모델로 전환, 구 ledger 경로·요청 행·이력 라우트 제거): 이 범위의 주석이 바뀌었다 — 2→1줄. 판정하지 않았다 — 판정 칸 `—`.* *2026-11-30 재측정(판단 상태 통합 + 취소 상태 결합 — 원장의 blocked 를 review 로 읽고, 취소를 완료와 구별해 세며 끝난 두 상태를 한 토글로 숨긴다 · main 36445f35 병합 트리에서 측정): 이 범위의 주석이 바뀌었다 — 1→3줄. 판정하지 않았다 — 판정 칸 `—`.* · 2026-12-14 blocked 접기 제거(플랫폼 퇴역 dlddu/session-platform#385)로 재측정 |
+| 2026-11-18 | `backend/internal/chat/tasks_test.go` | 1 | `273b26a51be2` | 완료 | 필요성 판정 — 제거 0줄 · 유지 1줄 — [상세](passes/2026-12-26-e-d-surfaces.md) |
 | 2026-09-29 | `backend/internal/githubwebhook/consumer.go` | 2 | `fc7742939d4d` | 완료 | 필요성 판정 — 제거 10줄 · 유지 2줄 — [상세](passes/2026-09-29-backend.md) |
-| 2026-11-06 | `backend/internal/handlers/chat_test.go` | 2 | `58ab1c8398c5` | — | 등록 — 필요성 판정 대기. 2026-11-06 AI 채팅 codex 전환이 새로 둔 주석 · 2026-11-09 세션 플랫폼 로그인 슬롯 소진 구분에서 이 범위의 주석이 바뀌었다 — 재측정만, 판정하지 않았다 |
+| 2026-11-06 | `backend/internal/handlers/chat_test.go` | 1 | ad6ea4485848 | 완료 | 필요성 판정 — 제거 1줄 · 유지 1줄 — [상세](passes/2026-12-26-e-d-surfaces.md) |
 | 2026-11-09 | `backend/internal/handlers/sessions_test.go` | 1 | `0aba1f39ec29` | — | 등록 — 필요성 판정 대기. 2026-11-09 세션 플랫폼 로그인 슬롯 소진(503 auth_pool_exhausted) 구분이 새로 둔 주석 |
 | 2026-11-04 | `backend/internal/mail/mail_test.go` | 1 | `c8b6f0684d97` | 완료 | 필요성 판정 — 제거 0줄 · 유지 1줄 — [상세](passes/2026-11-04-mail-api-sessions-detail.md) |
 | 2026-09-29 | `backend/internal/notificationhistory/store.go` | 1 | `85e7bd879f18` | 완료 | 필요성 판정 — 제거 3줄 · 유지 1줄 — [상세](passes/2026-09-29-backend.md) |
@@ -243,4 +243,4 @@
 
 | 판정일 | 범위 | 주석 줄 | 지문 | 판정 | 결과 |
 | --- | --- | ---: | --- | --- | --- |
-| 2026-11-30 | `scripts/doc-contract/check_task_state_contract.py` | 20 | `0750e3ed191c` | — | 등록 — 2026-11-30 신규 파일(작업 상태도가 가르치는 전이를 계약과 대조하는 게이트: `review` 를 떠나는 길은 공식 제출의 접수 하나이고 보류는 제자리라는 것을, 커밋된 Markdown 의 간선을 구문으로 읽어 판정한다). 작성 시 필요성 기준을 적용했으나 정책의 판정 패스를 거치지 않았으므로 판정 칸은 `—` 다.  *2026-11-30 재측정(정식 여섯 상태 도메인 통합 — 문서·서버·앱의 선언을 함께 읽어 취소/완료 구별·칩 순서·끝난 작업 숨김·정식 blocked 없음까지 보도록 게이트를 넓혔다): 이 범위의 주석이 바뀌었다 — 14→19줄. 판정하지 않았다 — 판정 칸 `—`.* · 2026-12-14 blocked 접기 제거(플랫폼 퇴역 dlddu/session-platform#385)로 재측정 |
+| 2026-11-30 | `scripts/doc-contract/check_task_state_contract.py` | 19 | b392afd9a2af | 완료 | 필요성 판정 — 제거 1줄 · 유지 19줄 — [상세](passes/2026-12-26-e-d-surfaces.md) |
