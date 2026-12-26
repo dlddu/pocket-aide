@@ -28,7 +28,6 @@ type requestPlatform struct {
 	// older "relay".
 	notice    map[string]map[string]any
 	noticeKey string
-	// latestTurn is each task's newest turn id. It is the one fact a pick is
 	// checked against: the ledger's (choice id, basis version) pair is gone,
 	// and what makes a pick current is the turn it was offered on still being
 	// the latest.
