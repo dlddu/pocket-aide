@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -25,6 +26,13 @@ type turnPlatform struct {
 
 func newTurnPlatform() *turnPlatform {
 	return &turnPlatform{pages: map[string]string{}}
+}
+
+// Upload is unused by these tests: they drive paths that carry no photo.
+// It is here because chat.Platform has it, and a fake that answers 501
+// makes an accidental upload from one of these paths visible.
+func (p *turnPlatform) Upload(context.Context, string, io.Reader) (int, []byte, error) {
+	return 501, nil, nil
 }
 
 func (p *turnPlatform) Do(_ context.Context, method, path string, _ []byte) (int, []byte, error) {
