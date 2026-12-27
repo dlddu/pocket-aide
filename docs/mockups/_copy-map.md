@@ -1,6 +1,6 @@
 ---
 type: mockup-copy-map
-last_updated: 2026-12-13
+last_updated: 2026-12-27
 ---
 
 # 카피 ↔ 구현 대응표
@@ -48,8 +48,8 @@ last_updated: 2026-12-13
 | A | 기준 4 | 5 |
 | A | 구현 대기 | 5 |
 | A | 목업 대기 | 22 |
-| B | 일치 | 284 |
-| B | 외부 | 126 |
+| B | 일치 | 288 |
+| B | 외부 | 122 |
 | B | 예시 데이터 | 202 |
 | B | 목업 전용 | 172 |
 | B | 미구현 영역 | 12 |
@@ -594,7 +594,7 @@ last_updated: 2026-12-13
 | `screen-chat-text` | `메시지를 입력하거나…` | 미구현 영역 | 「…거나」 는 음성 입력을 함께 가리킨다 — 음성 모드(AC2)가 아직 없다(`_deviations.md` S11) |
 | `screen-chat-text` | `음성 모드로 전환` | 미구현 영역 | 음성 모드(AC2)가 아직 없다 — 그 자리는 보내기 버튼(`_deviations.md` S11) |
 | `screen-chat-text` | `음성 버튼을 눌러 핸즈프리 대화 모드로 전환` | 미구현 영역 | 음성 모드(AC2)가 아직 없다(`_deviations.md` S11) |
-| `screen-chat-text` | `다짐` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
+| `screen-chat-text` | `다짐` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 대응 파일이 아닌 Kotlin 파일 `RootTab.kt` 의 리터럴(탭 라벨) |
 | `screen-chat-text` | `채팅` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-chat-text` | `승인` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-chat-text` | `세션` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
@@ -607,13 +607,13 @@ last_updated: 2026-12-13
 | `screen-device-name` | `17 · 기기 이름 시트` | 목업 전용 | 갤러리 크롬(목업 목록 링크·번호 제목) |
 | `screen-device-name` | `첫 등록 — 기기 모델명 기본값` | 목업 전용 | 프레임 위 캡션(첫 등록 프레임 이름) |
 | `screen-device-name` | `9:41` | 목업 전용 | 상태바 시각 — 안드로이드 시스템이 그린다 |
-| `screen-device-name` | `다짐` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 대응 파일이 아닌 Kotlin 파일 `RootTab.kt` 의 리터럴 — 시트 아래 배경 화면 |
+| `screen-device-name` | `다짐` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 — 시트 아래 배경 화면 |
 | `screen-device-name` | `자주 읽어줘야 할 것` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/affirmations/AffirmationsScreen.kt` | 대응 파일이 아닌 Kotlin 파일 `AffirmationsScreen.kt` 의 리터럴 — 시트 아래 배경 화면 |
 | `screen-device-name` | `완벽보다 완료. 일단 보내고 나중에 다듬자.` | 예시 데이터 | 다짐 문장(사용자 데이터) |
-| `screen-device-name` | `채팅` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 대응 파일이 아닌 Kotlin 파일 `RootTab.kt` 의 리터럴 — 시트 아래 배경 화면 |
-| `screen-device-name` | `승인` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 대응 파일이 아닌 Kotlin 파일 `RootTab.kt` 의 리터럴 — 시트 아래 배경 화면 |
-| `screen-device-name` | `세션` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 대응 파일이 아닌 Kotlin 파일 `RootTab.kt` 의 리터럴 — 시트 아래 배경 화면 |
-| `screen-device-name` | `더 보기` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 대응 파일이 아닌 Kotlin 파일 `RootTab.kt` 의 리터럴 — 시트 아래 배경 화면 |
+| `screen-device-name` | `채팅` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 — 시트 아래 배경 화면 |
+| `screen-device-name` | `승인` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 — 시트 아래 배경 화면 |
+| `screen-device-name` | `세션` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 — 시트 아래 배경 화면 |
+| `screen-device-name` | `더 보기` | 일치 | `RootTab.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 — 시트 아래 배경 화면 |
 | `screen-device-name` | `이 기기 이름` | 일치 | `DeviceNameSheet.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-device-name` | `푸시를 받는 기기를 구분하는 이름이에요.` | 일치 | `DeviceNameSheet.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-device-name` | `Pixel 8` | 예시 데이터 | 기본값 — 구현은 `Build.MODEL`(기기 모델명)을 채운다 |
