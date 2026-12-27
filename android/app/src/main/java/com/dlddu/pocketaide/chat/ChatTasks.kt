@@ -29,7 +29,8 @@ data class ChatTask(
     val description: String = "",
     @SerialName("completion_criteria") val completionCriteria: String = "",
     // How many exchanges this task has had, so the row can say it has history
-    // without being opened.
+    // without being opened — and so the detail pane can tell whether the
+    // exchanges it already read are still current without reading them again.
     @SerialName("turns_total") val turnsTotal: Long = 0,
     // Whether this task was carried over from the retired ledger. The panel
     // uses it to avoid presenting a carried-over task as one written here.
@@ -44,7 +45,49 @@ data class ChatTask(
     // The turn [choices] were offered on. It goes back with a pick, and the
     // platform refuses one from a turn the task has moved past.
     @SerialName("choice_turn_id") val choiceTurnId: Long = 0,
+    // What that same turn said, so the pane can put the words the choices
+    // answer directly above them. Null when the session offers no choices, and
+    // null from a backend that does not send it yet — the pane then falls back
+    // to what it showed before rather than losing the question.
+    @SerialName("choice_turn") val choiceTurn: ChatTaskChoiceTurn? = null,
+    @SerialName("monitor_observation") val observation: TaskObservation? = null,
 )
+
+@Serializable
+data class TaskObservation(
+    @SerialName("turn_id") val turnId: Long = 0,
+    @SerialName("requested_at") val requestedAt: String? = null,
+    @SerialName("observed_at") val observedAt: String,
+    val owner: String,
+    val evidence: String,
+    val next: String,
+)
+
+/**
+ * What the turn that offered [ChatTask.choices] said: the words that were sent,
+ * the parent's account of what came back, and the question those choices are
+ * answers to.
+ *
+ * It comes from the same read of the same turn as the choices and
+ * [ChatTask.choiceTurnId], so the sentences on screen and the words above them
+ * cannot be two different turns. The app never fills a blank one from
+ * elsewhere: a field the records do not have is left out, because a turn that
+ * only asked is the ordinary case and borrowing another turn's words would put
+ * them in this turn's mouth.
+ *
+ * There is no response here on purpose. The session's verbatim answer is the
+ * long part, it is already there when somebody opens the exchanges, and it is
+ * not what a person needs in order to read the question in front of them.
+ */
+@Serializable
+data class ChatTaskChoiceTurn(
+    val request: String = "",
+    val explanation: String = "",
+    val question: String = "",
+) {
+    /** Whether the records gave this turn anything to show above its choices. */
+    val hasAny: Boolean get() = request.isNotBlank() || explanation.isNotBlank() || question.isNotBlank()
+}
 
 /**
  * The open turn on a task: what was asked, what the session is asking back,
@@ -55,6 +98,11 @@ data class ChatTask(
  * next turn now, so "something is waiting" is "its latest turn has not ended"
  * rather than a tally of rows beside the task — and there is no request
  * lifecycle to poll, because the turn ending is what settles it.
+ *
+ * [request] is still what the route answers, and so still read here. The pane
+ * draws the words from the task's exchanges instead — that turn's own request,
+ * read only when somebody opens them — so nothing on screen depends on this
+ * copy. It is kept because the field is the route's shape, not the pane's.
  */
 @Serializable
 data class ChatTaskWaiting(
@@ -94,48 +142,130 @@ data class ChatTaskList(
     // The backend could not walk the whole ledger, so this is a prefix. Saying
     // so keeps a partial list from reading as "this is all the work".
     val truncated: Boolean = false,
-)
+) {
+    /**
+     * The same list with every status one this version draws, and the counts
+     * added up under those names.
+     *
+     * This is for a backend that starts counting a status this build has no
+     * chip for. Left alone, that is a count under a name nothing is drawn for,
+     * which makes the chips disagree with the list and with each other.
+     *
+     * Counts are remapped rather than recounted from [tasks]: they are the
+     * whole ledger's, including the tail a truncated walk never sent, so
+     * counting the rows on hand would quietly shrink them. Keys that fold
+     * together are summed, so the total still matches what the ledger holds.
+     * Every drawn status keeps a key at zero, which is what lets the panel tell
+     * "none of this status" from "no such status".
+     */
+    fun normalised(): ChatTaskList {
+        val folded = ChatTaskStatus.order.associateWith { 0 }.toMutableMap()
+        counts.forEach { (status, count) ->
+            val key = ChatTaskStatus.normalise(status)
+            folded[key] = (folded[key] ?: 0) + count
+        }
+        return copy(
+            tasks = tasks.map { it.copy(status = ChatTaskStatus.normalise(it.status)) },
+            counts = folded,
+        )
+    }
+}
 
 object ChatTaskStatus {
-    const val BLOCKED = "blocked"
     const val REVIEW = "review"
     const val RUNNING = "running"
     const val PLANNED = "planned"
     const val COMPLETED = "completed"
+
+    /**
+     * Work that was called off and will not be finished.
+     *
+     * It is shown apart from [COMPLETED] rather than folded into it, because
+     * the two answer different questions — completed means the completion
+     * criteria were met — and a row that cannot tell them apart presents
+     * abandoned work as delivered.
+     */
+    const val CANCELLED = "cancelled"
     const val UNKNOWN = "unknown"
 
-    /** Display order: what needs a person first, then what waits, then done. */
-    val order = listOf(BLOCKED, REVIEW, RUNNING, PLANNED, COMPLETED, UNKNOWN)
+    /**
+     * Display order: what needs a person first, then what waits, then the two
+     * a task ends at — delivered before called off.
+     */
+    val order = listOf(REVIEW, RUNNING, PLANNED, COMPLETED, CANCELLED, UNKNOWN)
+
+    /**
+     * The statuses a task is finished at, whichever way it went. The panel
+     * hides them together, so the group is named once here instead of being
+     * spelled out at each place that asks "is this done".
+     */
+    val finished = listOf(COMPLETED, CANCELLED)
 
     fun label(status: String): String = when (status) {
-        BLOCKED -> "차단"
         REVIEW -> "검토"
         RUNNING -> "진행"
         PLANNED -> "예정"
         COMPLETED -> "완료"
+        CANCELLED -> "취소"
         else -> "알 수 없음"
     }
 
     /** Whether this status is one a person is expected to act on. */
-    fun needsAttention(status: String): Boolean = status == BLOCKED || status == REVIEW
+    fun needsAttention(status: String): Boolean = status == REVIEW
+
+    /**
+     * One task status as this version draws it. A status this version does not
+     * know — the ledger's retired `blocked` included (dlddu/session-platform#385)
+     * — is [UNKNOWN], never a judgment: telling somebody a decision is theirs on
+     * no evidence is worse than saying the record is not understood here.
+     */
+    fun normalise(status: String): String {
+        val candidate = status.trim().lowercase()
+        return if (candidate in order) candidate else UNKNOWN
+    }
+
+    /**
+     * A saved status to filter by, as this version can draw it: null — 전체 —
+     * for a status this version has no chip for.
+     *
+     * A phone keeps the chip it was last filtering by across a rotation, a
+     * fold and a process death. Left alone, a saved status with no chip — an
+     * older build's `blocked` included — would narrow the list to a status no
+     * chip can be pressed to undo, so the panel would look empty with the work
+     * still there.
+     */
+    fun normaliseFilter(status: String?): String? {
+        val candidate = status?.trim()?.lowercase() ?: return null
+        return candidate.takeIf { it in order }
+    }
+
+    /** Whether the task has stopped here. Not "was delivered" — that is [COMPLETED] alone. */
+    fun isFinished(status: String): Boolean = status in finished
 }
 
 /**
  * What the panel is showing of the ledger. A display choice only: picking a
- * status or hiding completed work changes no ledger row, sends nothing and
+ * status or hiding finished work changes no ledger row, sends nothing and
  * deletes nothing — it narrows what is drawn and nothing else.
  */
 data class ChatTaskFilter(
     // null means every status; the panel's "전체" pill.
     val status: String? = null,
-    val hideCompleted: Boolean = false,
+    /**
+     * Hides the work that has stopped — delivered **and** called off together.
+     * One toggle rather than two, because what a person is clearing away is
+     * "things I no longer have to look at", and a cancelled task is as finished
+     * as a completed one. Why they were hidden is still answerable: the status
+     * pills count them separately and bring either back on its own.
+     */
+    val hideFinished: Boolean = false,
 ) {
     /** The rows this choice draws, in the order the ledger gave them. */
     fun select(tasks: List<ChatTask>): List<ChatTask> = tasks.filter { shows(it) }
 
     fun shows(task: ChatTask): Boolean {
         if (status != null && task.status != status) return false
-        return !(hideCompleted && task.status == ChatTaskStatus.COMPLETED)
+        return !(hideFinished && ChatTaskStatus.isFinished(task.status))
     }
 
     /** Picking the status already picked goes back to 전체, so a pill is its own way out. */
@@ -150,15 +280,53 @@ data class ChatTaskFilter(
     fun emptiness(tasks: List<ChatTask>): ChatTaskEmptiness? {
         if (tasks.isEmpty()) return ChatTaskEmptiness.NO_TASKS
         if (select(tasks).isNotEmpty()) return null
-        // Rows of the chosen status exist, so hiding completed work is what
+        // Rows of the chosen status exist, so hiding finished work is what
         // emptied the list; otherwise the session simply has none of this status.
         val ofStatus = tasks.filter { status == null || it.status == status }
-        return if (ofStatus.isEmpty()) ChatTaskEmptiness.FILTERED else ChatTaskEmptiness.COMPLETED_HIDDEN
+        return if (ofStatus.isEmpty()) ChatTaskEmptiness.FILTERED else ChatTaskEmptiness.FINISHED_HIDDEN
     }
 }
 
 /** Which of the three "nothing to show" answers the panel owes the user. */
-enum class ChatTaskEmptiness { NO_TASKS, FILTERED, COMPLETED_HIDDEN }
+enum class ChatTaskEmptiness { NO_TASKS, FILTERED, FINISHED_HIDDEN }
+
+/**
+ * What the task list already says about a task's exchanges, as one value.
+ *
+ * The detail pane reads the exchanges themselves only when somebody opens
+ * them, so it needs a cheap way to tell "the page I am holding is still the
+ * current one" from "something happened and I should read again". Every field
+ * here is one the panel's own poll already carries, so comparing them costs no
+ * request at all — the panel is the signal, and no second one is invented.
+ *
+ * What each field catches: [turnsTotal] a new exchange, [latestTurnId] and
+ * [running] the open one being taken up, [status] the task moving, and
+ * [choiceTurnId] the session offering different sentences. A turn finishing
+ * drops the open turn, which moves [latestTurnId] too.
+ *
+ * [none] is what a pane holding nothing has. Its [turnsTotal] is -1 so it can
+ * never equal a real task's — a task with no exchanges yet has 0, and reading
+ * "already current" from that would leave the pane empty for good.
+ */
+data class ChatTaskHistorySignal(
+    val turnsTotal: Long = -1,
+    val latestTurnId: Long = 0,
+    val running: Boolean = false,
+    val status: String = "",
+    val choiceTurnId: Long = 0,
+) {
+    companion object {
+        val none = ChatTaskHistorySignal()
+
+        fun of(task: ChatTask): ChatTaskHistorySignal = ChatTaskHistorySignal(
+            turnsTotal = task.turnsTotal,
+            latestTurnId = task.waiting?.turnId ?: 0,
+            running = task.waiting?.running ?: false,
+            status = task.status,
+            choiceTurnId = task.choiceTurnId,
+        )
+    }
+}
 
 /**
  * The turn a stored request became.
@@ -185,9 +353,9 @@ data class ChatTaskTurnRef(
     val settled: Boolean get() = endedAt != null
 }
 
-/** What the backend answers when a request is stored. */
+/** What the backend answers when a review answer is stored. */
 @Serializable
-data class ChatTaskRequestStored(
+data class ChatTaskReviewAnswerStored(
     val turn: ChatTaskTurnRef = ChatTaskTurnRef(),
     // True when this id had already stored the same words: the app's retry of
     // an answer it never saw, not a second request.
@@ -195,29 +363,66 @@ data class ChatTaskRequestStored(
 )
 
 /**
- * Why a request could not be stored. Each is a different sentence because the
- * person's next move differs: wait, retry, or nothing to do here. None of them
- * says the request was stored.
+ * What the pane says in place of the answer box on a finished task. Completed
+ * and cancelled work is kept as it is (session platform AC-N7·N13 보완): it takes
+ * no answer, and a correction or a follow-up is new work started from the chat.
+ * The same sentence answers a store that raced the task finishing.
  */
-enum class ChatTaskRequestError(val message: String) {
+const val CHAT_TASK_CLOSED_NOTE = "끝난 작업이라 답변을 받지 않아요. 고치거나 더 할 일이 있으면 채팅에서 새 작업으로 맡겨요."
+
+/**
+ * What the pane says in place of the answer box on a live task that is not in
+ * review (session platform AC-N7 보완, 2026-12-12): nobody asked the person
+ * anything, so there is nothing to answer, and what they want to add goes to the
+ * manager in the chat. The same sentence answers a store that raced the task
+ * leaving review.
+ */
+const val CHAT_TASK_NOT_IN_REVIEW_NOTE = "검토 중인 작업에만 답변할 수 있어요. 이 작업에 더할 말은 채팅에서 매니저에게 해요."
+
+/**
+ * Whether the pane offers the answer box for a task in [status]. Only review
+ * waits on the person; finished and live work each get their own note instead.
+ */
+fun chatTaskTakesReviewAnswer(status: String): Boolean =
+    ChatTaskStatus.normalise(status) == ChatTaskStatus.REVIEW
+
+/**
+ * Why a review answer could not be sent. Each is a different sentence because
+ * the person's next move differs: wait, retry, or nothing to do here. None of
+ * them says the answer was stored.
+ */
+private fun String.hasCode(suffix: String): Boolean =
+    contains("review_answer_$suffix") || contains("task_request_$suffix")
+
+enum class ChatTaskReviewAnswerError(val message: String) {
     NOT_FOUND("이 작업이 목록에서 사라졌어요. 목록을 다시 불러요."),
-    UNAVAILABLE("채팅 세션이 깨어 있지 않아 저장하지 못했어요. 잠시 뒤 다시 시도해요."),
-    UNSUPPORTED("이 대화의 세션은 작업 요청을 받지 않아요."),
-    CONFLICT("같은 요청 번호로 다른 내용이 이미 저장돼 있어요. 다시 쓰면 새 번호로 저장해요."),
-    STALE_CHOICE("작업이 한 번 더 진행돼 고른 선택지가 지금 묻는 것이 아니에요. 쓴 내용은 그대로 두었으니, 새 선택지를 보거나 그대로 다시 저장해요."),
-    INVALID("요청을 저장할 수 없는 형식이에요."),
-    UNREACHABLE("요청을 저장하지 못했어요. 잠시 뒤 다시 시도해요."),
+    UNAVAILABLE("채팅 세션이 깨어 있지 않아 보내지 못했어요. 잠시 뒤 다시 시도해요."),
+    UNSUPPORTED("이 대화의 세션은 검토 답변을 받지 않아요."),
+    CONFLICT("같은 답변 번호로 다른 내용이 이미 저장돼 있어요. 다시 쓰면 새 번호로 보내요."),
+    STALE_CHOICE("작업이 한 번 더 진행돼 고른 선택지가 지금 묻는 것이 아니에요. 쓴 내용은 그대로 두었으니, 새 선택지를 보거나 그대로 다시 보내요."),
+    CLOSED(CHAT_TASK_CLOSED_NOTE),
+    NOT_IN_REVIEW(CHAT_TASK_NOT_IN_REVIEW_NOTE),
+    INVALID("답변을 보낼 수 없는 형식이에요."),
+    UNREACHABLE("답변을 보내지 못했어요. 잠시 뒤 다시 시도해요."),
     ;
 
     companion object {
-        fun from(e: Exception): ChatTaskRequestError = when (e) {
+        fun from(e: Exception): ChatTaskReviewAnswerError = when (e) {
             is ApiException.BadStatus -> when {
                 e.status == 404 -> NOT_FOUND
                 e.status == 501 -> UNSUPPORTED
-                e.status == 409 && e.body.contains("task_request_unavailable") -> UNAVAILABLE
+                // The review answer route's codes, and the old route's for a
+                // backend that has not rolled yet.
+                e.status == 409 && e.body.hasCode("unavailable") -> UNAVAILABLE
                 // The screen is out of date, not the words: its own sentence,
                 // and the draft is kept.
-                e.status == 409 && e.body.contains("task_request_stale_choice") -> STALE_CHOICE
+                e.status == 409 && e.body.hasCode("stale_choice") -> STALE_CHOICE
+                // A finished task takes no request at all: the next move is a
+                // new task in the chat, not the same words again.
+                e.status == 409 && e.body.hasCode("closed") -> CLOSED
+                // A live task nobody asked anything of: the next move is the
+                // chat, and the draft is kept.
+                e.status == 409 && e.body.hasCode("not_in_review") -> NOT_IN_REVIEW
                 e.status == 409 -> CONFLICT
                 e.status == 400 -> INVALID
                 else -> UNREACHABLE
@@ -232,7 +437,32 @@ enum class ChatTaskRequestError(val message: String) {
  * otherwise untouched — the task is named by the route, not by a line pasted
  * into the message, so nothing is sent that the person did not write.
  */
-fun chatTaskRequestText(request: String): String = request.trim()
+fun chatTaskReviewAnswerText(request: String): String = request.trim()
+
+/**
+ * What the pane says once a request is stored.
+ *
+ * The platform tells the monitor about the answer once and does not report
+ * whether that landed (2026-12-13); an answer it missed is found on the
+ * monitor's next round. So this says the answer is stored and that the monitor
+ * picks it up from here — never that the work is done, which only the turn
+ * ending says.
+ */
+fun chatTaskReviewAnswerNote(replayed: Boolean): String {
+    val stored = if (replayed) "이미 보낸 답변이에요" else "답변 보냄"
+    return "$stored · 모니터가 이어서 확인해요 · 처리됐다는 뜻은 아니에요"
+}
+
+/**
+ * What the pane says before an answer is sent.
+ *
+ * The box is only offered on a task in review, which is one the monitor has
+ * stopped looking at, so sending the answer is the thing that gets it going
+ * again — and the person should know that rather than being told to wait for a
+ * pass that was never going to come on its own.
+ */
+fun chatTaskReviewAnswerHint(): String =
+    "보내면 이 작업의 기록에 남고, 이 작업을 기다리던 모니터에게 바로 알려요. 대화로는 보내지 않아요."
 
 /**
  * Whether a draft still carries the pick it was filled from.
@@ -270,7 +500,14 @@ enum class ChatTaskError(val message: String) {
     }
 }
 
-suspend fun ApiClient.chatTasks(): ChatTaskList = get("/api/chat/tasks", ChatTaskList.serializer())
+/**
+ * The task list, with every status folded to one this version draws
+ * ([ChatTaskList.normalised]). The fold is here rather than in the panel so
+ * there is one door the statuses come through: a screen, a count and a saved
+ * filter cannot then disagree about what a record means.
+ */
+suspend fun ApiClient.chatTasks(): ChatTaskList =
+    get("/api/chat/tasks", ChatTaskList.serializer()).normalised()
 
 /**
  * Stores one request on [taskId], where it becomes that task's next turn. [id]
@@ -278,21 +515,21 @@ suspend fun ApiClient.chatTasks(): ChatTaskList = get("/api/chat/tasks", ChatTas
  * the app never saw stores nothing twice. The backend derives the session and
  * who asked from the signed in user — neither is in this body.
  */
-suspend fun ApiClient.storeChatTaskRequest(
+suspend fun ApiClient.storeChatTaskReviewAnswer(
     taskId: String,
     id: String,
     text: String,
     choiceTurnId: Long = 0,
-): ChatTaskRequestStored =
+): ChatTaskReviewAnswerStored =
     post(
-        "/api/chat/tasks/$taskId/requests",
-        ChatTaskRequestPayload(id = id, text = text, choiceTurnId = choiceTurnId),
-        ChatTaskRequestPayload.serializer(),
-        ChatTaskRequestStored.serializer(),
+        "/api/chat/tasks/$taskId/review-answers",
+        ChatTaskReviewAnswerPayload(id = id, text = text, choiceTurnId = choiceTurnId),
+        ChatTaskReviewAnswerPayload.serializer(),
+        ChatTaskReviewAnswerStored.serializer(),
     )
 
 @Serializable
-private data class ChatTaskRequestPayload(
+private data class ChatTaskReviewAnswerPayload(
     val id: String,
     val text: String,
     // The turn whose offered sentences the person picked from. The platform
