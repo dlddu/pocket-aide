@@ -19,6 +19,7 @@ import com.dlddu.pocketaide.designsystem.PocketAideTheme
 import com.dlddu.pocketaide.push.PushDeepLink
 import com.dlddu.pocketaide.ui.RootScreen
 import com.dlddu.pocketaide.ui.RootTab
+import com.dlddu.pocketaide.mail.MailDeepLink
 import com.dlddu.pocketaide.weather.SharedPreferencesWeatherStorage
 import com.dlddu.pocketaide.weather.WeatherDeepLink
 import com.dlddu.pocketaide.weather.WeatherLocationAccess
@@ -123,6 +124,10 @@ class MainActivity : ComponentActivity() {
         val data = intent.data
         if (data != null && WeatherDeepLink.matches(data.toString())) {
             container.deepLinks.openWeather()
+            return
+        }
+        if (data != null && MailDeepLink.matches(data.toString())) {
+            container.deepLinks.openMail()
             return
         }
         if (data != null) {
