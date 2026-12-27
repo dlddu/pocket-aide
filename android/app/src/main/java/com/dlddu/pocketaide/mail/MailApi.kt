@@ -36,7 +36,7 @@ data class MailMessageItem(
 
 /** One account's health in a list fetch (PRD-8 AC11 · 재연결 필요 표시). */
 @Serializable
-data class MailAccountStatus(
+data class MailAccountHealth(
     @SerialName("account_id") val accountId: Long = 0,
     val status: String = "",
 )
@@ -45,7 +45,7 @@ data class MailAccountStatus(
 @Serializable
 data class MailOverview(
     val items: List<MailMessageItem> = emptyList(),
-    val accounts: List<MailAccountStatus> = emptyList(),
+    val accounts: List<MailAccountHealth> = emptyList(),
 )
 
 @Serializable
