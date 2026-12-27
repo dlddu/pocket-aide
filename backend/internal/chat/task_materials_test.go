@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -30,6 +31,13 @@ func newMaterialsPlatform() *materialsPlatform {
 // page registers the answer for one cursor. after 0 is the first page.
 func (p *materialsPlatform) page(sessionID, taskID string, after int64, body string) {
 	p.pages[fmt.Sprintf("%s/%s/%d", sessionID, taskID, after)] = body
+}
+
+// Upload is unused by these tests: they drive paths that carry no photo.
+// It is here because chat.Platform has it, and a fake that answers 501
+// makes an accidental upload from one of these paths visible.
+func (p *materialsPlatform) Upload(context.Context, string, io.Reader) (int, []byte, error) {
+	return 501, nil, nil
 }
 
 func (p *materialsPlatform) Do(_ context.Context, method, path string, _ []byte) (int, []byte, error) {

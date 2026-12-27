@@ -7,12 +7,14 @@ erDiagram
     approval_caller_keys ||--o{ approval_requests : caller_key_id
     approval_caller_keys ||--o{ commit_status_requests : caller_key_id
     approval_caller_keys ||--o{ external_notifications : caller_key_id
+    chat_sessions ||--o{ chat_attachments : session_id
     chat_sessions ||--o{ chat_messages : session_id
     routine_steps ||--o{ routine_step_checks : step_id
     routines ||--o{ routine_steps : routine_id
     users ||--o{ affirmations : user_id
     users ||--o{ approval_caller_keys : user_id
     users ||--o{ approval_requests : user_id
+    users ||--o{ chat_attachments : user_id
     users ||--o{ chat_sessions : user_id
     users ||--o{ commit_status_requests : user_id
     users ||--o{ device_tokens : user_id
@@ -112,11 +114,28 @@ erDiagram
 | `platform_ticket` | TEXT | NO |  |
 | `platform_seq` | INTEGER | NO |  |
 
-`platform_ticket`·`platform_seq` 는 그 요청이 된 턴에 대해 플랫폼의 쓰기가 돌려준 접수 번호(세션 플랫폼 AC-N11 의 `<run>-<n>`)다 — 나중의 중단 의사가 **그 요청**을 지목하는 이름이다(AC12). 빈 문자열·0 은 「지목할 수 없는 요청」이고, 그것은 「접수 번호가 가리키는 run 이 사라졌다」와 다른 답이다. 열이 **아니라** 메모리에 두면 재시작 뒤에도 돌고 있는 턴을 지목할 수 없어서 행에 둔다.
-
 | 인덱스 | 컬럼 | UNIQUE | 조건 |
 | --- | --- | --- | --- |
 | `idx_chat_messages_session` | `session_id`, `id` | NO | - |
+
+### `chat_attachments`
+
+의미: [`chat.Attachment`](../../backend/internal/chat/attachments.go)
+
+| 컬럼 | 타입 | NULL | 키 |
+| --- | --- | --- | --- |
+| `id` | TEXT | YES | PK |
+| `user_id` | INTEGER | NO | FK → users.id |
+| `session_id` | INTEGER | NO | FK → chat_sessions.id |
+| `filename` | TEXT | NO |  |
+| `kind` | TEXT | NO |  |
+| `bytes` | INTEGER | NO |  |
+| `sha256` | TEXT | NO |  |
+| `created_at` | INTEGER | NO |  |
+
+| 인덱스 | 컬럼 | UNIQUE | 조건 |
+| --- | --- | --- | --- |
+| `idx_chat_attachments_created` | `created_at` | NO | - |
 
 ### `chat_sessions`
 
@@ -135,6 +154,7 @@ erDiagram
 | `queued_content` | TEXT | YES |  |
 | `queued_at` | INTEGER | YES |  |
 | `queued_id` | TEXT | YES |  |
+| `queued_attachments` | TEXT | YES |  |
 
 | 인덱스 | 컬럼 | UNIQUE | 조건 |
 | --- | --- | --- | --- |

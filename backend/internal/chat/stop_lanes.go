@@ -156,7 +156,7 @@ func (e *Engine) resolveStopTarget(ctx context.Context, userID int64, conv Sessi
 	if len(digest) != monitorKeyDigestLen {
 		return stopTarget{}, fmt.Errorf("%w: that is not a request key", ErrStopInvalid)
 	}
-	monitor, err := e.monitorOf(ctx, conv.platformSessionID)
+	monitor, err := e.monitorOf(ctx, conv.PlatformSessionID)
 	if err != nil {
 		return stopTarget{}, err
 	}
