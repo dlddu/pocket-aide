@@ -9,7 +9,8 @@ struct PocketAideApp: App {
     @StateObject private var auth = AppAuthCoordinator()
     @StateObject private var deepLinkRouter = DeepLinkRouter.shared
     @Environment(\.scenePhase) private var scenePhase
-    @State private var selectedTab: RootTab = .affirmations
+    // 하단 첫 칸 (tokens.md §7, 2026-12-17 개정).
+    @State private var selectedTab: RootTab = .chat
     @State private var highlightedEventID: Int64?
     @State private var openedApprovalID: String?
     @State private var openedCommitStatusID: String?

@@ -18,6 +18,12 @@ data class ChatConversation(
     val title: String = "",
     @SerialName("created_at") val createdAt: Long = 0,
     @SerialName("updated_at") val updatedAt: Long = 0,
+    /**
+     * The codex session answering this conversation, empty until the first
+     * message opens one. The screen names it when it archives (PRD-1 AC15),
+     * so the archive cannot land on a session that took over since.
+     */
+    @SerialName("session_id") val sessionId: String = "",
 )
 
 @Serializable
@@ -47,12 +53,31 @@ data class ChatQueued(
     @SerialName("queued_at") val queuedAt: Long = 0,
 )
 
+/**
+ * The conversation as the server answers it — one page of it, never all of it.
+ *
+ * [hasMore] and [prevCursor] belong to the newest page only: they say that the
+ * conversation goes on before this page and what to ask for it by. An
+ * incremental read (`?after=`) leaves them out, because what came after the
+ * last read says nothing about the far past — so they are read on a first page
+ * and ignored on a merge.
+ */
 @Serializable
 data class ChatView(
     val conversation: ChatConversation,
     val messages: List<ChatMessage> = emptyList(),
     val pending: ChatPending? = null,
     val queued: ChatQueued? = null,
+    @SerialName("has_more") val hasMore: Boolean = false,
+    @SerialName("prev_cursor") val prevCursor: Long = 0,
+)
+
+/** One page of the conversation's past, oldest first. */
+@Serializable
+data class ChatMessagePage(
+    val messages: List<ChatMessage> = emptyList(),
+    @SerialName("has_more") val hasMore: Boolean = false,
+    @SerialName("prev_cursor") val prevCursor: Long = 0,
 )
 
 /**
@@ -96,8 +121,34 @@ data class ChatPluginRefresh(
     val changedCount: Int get() = added.size + updated.size + removed.size
 }
 
+/**
+ * What became of the session, as the server read it back from the platform
+ * (PRD-1 AC15). [archived] is false when the platform took the request without
+ * the record reading archived yet — the request was accepted, and saying the
+ * environment is already handed back would be more than we know.
+ */
 @Serializable
-internal data class ChatSendPayload(val content: String)
+data class ChatArchiveResult(
+    @SerialName("session_id") val sessionId: String = "",
+    val state: String = "",
+    val archived: Boolean = false,
+    val checkpoint: ChatArchiveCheckpoint? = null,
+)
+
+@Serializable
+data class ChatArchiveCheckpoint(
+    val createdAt: String = "",
+    val sizeBytes: Long? = null,
+)
+
+@Serializable
+internal data class ChatArchivePayload(@SerialName("session_id") val sessionId: String)
+
+@Serializable
+internal data class ChatSendPayload(
+    val content: String,
+    @SerialName("attachment_ids") val attachmentIds: List<String>? = null,
+)
 
 @Serializable
 internal data class ChatSendResponse(val message: ChatMessage? = null, val queued: ChatQueued? = null)
@@ -126,6 +177,49 @@ enum class ChatError(val message: String) {
             is ApiException.Transport -> UNREACHABLE
             else -> FAILED
         }
+    }
+}
+
+/**
+ * Why an archive did not happen (PRD-1 AC15). The server gives each refusal
+ * its own code because each is a different thing to say — and [DISABLED] is
+ * not a failure at all: the session stays up and nothing is lost.
+ */
+enum class ChatArchiveError(val message: String) {
+    NO_SESSION("아직 이 대화를 맡은 세션이 없어요. 먼저 메시지를 한 번 보내 주세요."),
+    SESSION_CHANGED("그 사이 다른 세션이 이 대화를 맡았어요. 지금 담당 세션을 다시 읽었으니 확인하고 다시 해 주세요."),
+    QUEUED("보낼 메시지가 기다리고 있어요. 그 메시지가 나간 뒤에 다시 해 주세요."),
+    BUSY("답을 쓰는 중이에요. 답이 끝난 뒤에 다시 해 주세요."),
+    GONE("이 대화를 맡았던 세션은 이미 사라졌어요. 대화 기록은 그대로이고, 다음 메시지가 새 세션을 열어요."),
+    DISABLED("이 환경에서는 아카이브가 꺼져 있어요. 세션은 그대로 유지되고 데이터는 사라지지 않아요."),
+    SLOTS_BUSY("로그인 슬롯이 모두 사용 중이에요. 다른 세션이 끝난 뒤 다시 시도해 주세요."),
+    UNREACHABLE("세션 플랫폼에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요."),
+    FAILED("아카이브하지 못했어요."),
+    ;
+
+    /** The refusal that means the screen's idea of the session is stale, so it reads the conversation again. */
+    val rereadsConversation: Boolean get() = this == SESSION_CHANGED || this == GONE
+
+    companion object {
+        fun from(e: Exception): ChatArchiveError = when (e) {
+            is ApiException.BadStatus -> when {
+                // Read by code, not by status: two of these share 409 and two
+                // share 503, and the app says something different for each.
+                e.hasCode("chat_archive_no_session") -> NO_SESSION
+                e.hasCode("chat_archive_session_changed") -> SESSION_CHANGED
+                e.hasCode("chat_archive_queued") -> QUEUED
+                e.hasCode("chat_archive_busy") -> BUSY
+                e.hasCode("chat_archive_session_gone") -> GONE
+                e.hasCode("chat_archive_disabled") -> DISABLED
+                e.isAuthPoolExhausted() -> SLOTS_BUSY
+                e.status == 502 || e.status == 503 || e.status == 504 -> UNREACHABLE
+                else -> FAILED
+            }
+            is ApiException.Transport -> UNREACHABLE
+            else -> FAILED
+        }
+
+        private fun ApiException.BadStatus.hasCode(code: String): Boolean = body.contains("\"$code\"")
     }
 }
 
@@ -168,11 +262,28 @@ private fun chatLinkEnd(text: String, match: IntRange): Int {
     return end
 }
 
-suspend fun ApiClient.chat(): ChatView = get("/api/chat", ChatView.serializer())
+/**
+ * The newest [limit] messages of the conversation, with what is in progress on
+ * it. This is what opening the screen reads — one page, not the conversation,
+ * which on a long one was megabytes (PRD-AI채팅.AC1, 2026-11-28 개정).
+ */
+suspend fun ApiClient.chatLatest(limit: Int): ChatView =
+    get("/api/chat?limit=$limit", ChatView.serializer())
 
 /** Only the messages after [afterId], or [Conditional.NotModified] when nothing changed since [etag]. */
-suspend fun ApiClient.chat(afterId: Long, etag: String?): Conditional<ChatView> =
+suspend fun ApiClient.chatAfter(afterId: Long, etag: String?): Conditional<ChatView> =
     getConditional("/api/chat?after=$afterId", ChatView.serializer(), etag)
+
+/**
+ * The page of the conversation right before [beforeId], oldest first — what
+ * «이전 대화 더 보기» reads.
+ *
+ * Its own route, so a page of the past carries no reply in progress and no
+ * waiting message: prepending history must not touch what the screen is
+ * showing of either.
+ */
+suspend fun ApiClient.chatMessagesBefore(beforeId: Long, limit: Int): ChatMessagePage =
+    get("/api/chat/messages?before=$beforeId&limit=$limit", ChatMessagePage.serializer())
 
 /** These messages and [newer] together, each id once, oldest first. */
 fun List<ChatMessage>.merging(newer: List<ChatMessage>): List<ChatMessage> =
@@ -181,10 +292,13 @@ fun List<ChatMessage>.merging(newer: List<ChatMessage>): List<ChatMessage> =
 /** Always safe to call whether or not a reply is in progress: the server
  * sends at once when it can, and otherwise holds the message to send right
  * after (PRD-1 AC1, 2026-11-09 개정). */
-suspend fun ApiClient.sendChatMessage(content: String): ChatSendOutcome {
+suspend fun ApiClient.sendChatMessage(
+    content: String,
+    attachmentIds: List<String> = emptyList(),
+): ChatSendOutcome {
     val response = post(
         "/api/chat/messages",
-        ChatSendPayload(content),
+        ChatSendPayload(content, attachmentIds.takeIf { it.isNotEmpty() }),
         ChatSendPayload.serializer(),
         ChatSendResponse.serializer(),
     )
@@ -199,6 +313,20 @@ suspend fun ApiClient.cancelQueuedChatMessage(id: String) {
     delete("/api/chat/queue?id=" + URLEncoder.encode(id, "UTF-8"))
 }
 
+/**
+ * Hands back the environment of [sessionId] — the session the person was
+ * shown and confirmed (PRD-1 AC15). The server refuses if that is no longer
+ * the session answering this conversation, so a confirmation the screen drew
+ * before a handover cannot archive the one that took over.
+ */
+suspend fun ApiClient.archiveChatSession(sessionId: String): ChatArchiveResult =
+    post(
+        "/api/chat/archive",
+        ChatArchivePayload(sessionId),
+        ChatArchivePayload.serializer(),
+        ChatArchiveResult.serializer(),
+    )
+
 suspend fun ApiClient.refreshChatPlugins(): ChatPluginRefresh =
     post(
         "/api/chat/refresh-plugins",
@@ -206,3 +334,63 @@ suspend fun ApiClient.refreshChatPlugins(): ChatPluginRefresh =
         ChatEmptyPayload.serializer(),
         ChatPluginRefresh.serializer(),
     )
+
+/**
+ * One photo the composer is holding for the next message.
+ *
+ * The bytes live on the server once this exists; the app keeps only what a chip
+ * needs to show — a name, a format and a size — plus the id a send names and the
+ * hash, which is what makes "the photo that arrived is the photo I picked"
+ * checkable without reading the file back.
+ */
+@Serializable
+data class ChatAttachment(
+    val id: String,
+    val filename: String,
+    val kind: String,
+    val bytes: Long,
+    @SerialName("sha256") val sha256: String,
+    @SerialName("created_at") val createdAt: Long = 0,
+)
+
+@Serializable
+internal data class ChatAttachmentResponse(val attachment: ChatAttachment)
+
+/** Why one photo could not be attached, in the words the composer shows. */
+enum class ChatAttachmentError(val message: String) {
+    UNSUPPORTED("보낼 수 없는 형식이에요. 사진(JPEG·PNG)과 문서(PDF·텍스트)만 보낼 수 있어요."),
+    TOO_LARGE("파일이 너무 커요. 10 MiB 이하만 보낼 수 있어요."),
+    TOO_MANY("한 메시지에 넣을 수 있는 첨부 수를 넘었어요."),
+    TOO_LARGE_TOGETHER("첨부 용량 합계가 너무 커요. 20 MiB 이하로 줄여 주세요."),
+    UNREADABLE("파일을 읽지 못했어요."),
+    CAMERA_DENIED("카메라 권한이 없어 촬영할 수 없어요. 설정에서 허용하면 촬영할 수 있어요."),
+    NETWORK("첨부를 보내지 못했어요. 잠시 뒤 다시 시도해 주세요."),
+    ;
+
+    companion object {
+        fun from(e: Exception): ChatAttachmentError = when ((e as? ApiException.BadStatus)?.status) {
+            415 -> UNSUPPORTED
+            413 -> TOO_LARGE
+            422 -> TOO_LARGE_TOGETHER
+            else -> NETWORK
+        }
+    }
+}
+
+/** Per-file and per-message ceilings, matching the backend and the platform. */
+const val CHAT_MAX_ATTACHMENT_BYTES = 10L * 1024 * 1024
+const val CHAT_MAX_MESSAGE_ATTACHMENT_BYTES = 20L * 1024 * 1024
+const val CHAT_MAX_ATTACHMENTS_PER_MESSAGE = 20
+
+/** Uploads one photo for the next message and returns what the server stored. */
+suspend fun ApiClient.uploadChatAttachment(filename: String, bytes: ByteArray): ChatAttachment =
+    postBytes(
+        "/api/chat/attachments?filename=" + java.net.URLEncoder.encode(filename, "UTF-8"),
+        bytes,
+        ChatAttachmentResponse.serializer(),
+    ).attachment
+
+/** Removes a photo the person took off the message before sending it. */
+suspend fun ApiClient.deleteChatAttachment(id: String) {
+    delete("/api/chat/attachments/$id")
+}

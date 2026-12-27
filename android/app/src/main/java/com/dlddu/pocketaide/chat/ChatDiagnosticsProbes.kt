@@ -1,15 +1,26 @@
 package com.dlddu.pocketaide.chat
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.TextToolbar
 import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.toSize
 
 /**
  * Watches a pointer without taking it.
@@ -29,6 +40,12 @@ import androidx.compose.ui.unit.Dp
  * `pointer_cancel` is inferred from another node consuming the gesture, which
  * is what a scroll taking over looks like from here. It is a reading of the
  * stream, not a report from the handler that gave up.
+ *
+ * The zone of the press is recorded alongside the layer, because the layer
+ * alone could not say whether a tap meant for the copy chip landed on the
+ * chip, on the rule above it, in the bubble's padding, or in the gap under
+ * the bubble. The press zone is carried on the up and the cancel too, so one
+ * gesture's events can be read as one gesture.
  */
 fun Modifier.chatDiagnosticPointer(
     surface: String,
@@ -38,46 +55,145 @@ fun Modifier.chatDiagnosticPointer(
 ): Modifier = composed {
     val diagnostics = LocalChatDiagnostics.current
     val density = LocalDensity.current
-    pointerInput(surface) {
-        awaitPointerEventScope {
-            while (true) {
-                var event = awaitPointerEvent(PointerEventPass.Initial)
-                val start = event.changes.firstOrNull { it.pressed } ?: continue
-                val startedAt = System.currentTimeMillis()
-                val from = start.position
-                var travelPx = 0f
-                var taken = false
-                diagnostics.record(
-                    ChatDiagnosticEvent(
-                        at = startedAt,
-                        kind = ChatDiagnosticKind.POINTER_DOWN,
-                        surface = surface,
-                        bubbleHeight = bubbleHeight(),
-                        scrolling = scrolling(),
-                        streaming = streaming(),
-                    ),
-                )
-                while (event.changes.any { it.pressed }) {
-                    event = awaitPointerEvent(PointerEventPass.Initial)
-                    val change = event.changes.firstOrNull() ?: break
-                    travelPx = maxOf(travelPx, (change.position - from).getDistance())
-                    if (change.isConsumed) taken = true
+    val zones = LocalChatBubbleZones.current
+    val nearPx = with(density) { ChatZoneNear.toPx() }
+    val farPx = with(density) { ChatZoneFar.toPx() }
+    // A pointer's position is this node's own and the registry's rects are the
+    // window's, so the node's own origin is what joins the two.
+    var origin by remember { mutableStateOf(Offset.Unspecified) }
+    Modifier
+        .onGloballyPositioned { origin = it.positionInRoot() }
+        .pointerInput(surface) {
+            awaitPointerEventScope {
+                while (true) {
+                    var event = awaitPointerEvent(PointerEventPass.Initial)
+                    val start = event.changes.firstOrNull { it.pressed } ?: continue
+                    val startedAt = System.currentTimeMillis()
+                    val from = start.position
+                    val nodeOrigin = origin
+                    val zone =
+                        if (nodeOrigin.isSpecified) zones.zoneAt(nodeOrigin + from, nearPx, farPx) else null
+                    var travelPx = 0f
+                    var taken = false
+                    diagnostics.record(
+                        ChatDiagnosticEvent(
+                            at = startedAt,
+                            kind = ChatDiagnosticKind.POINTER_DOWN,
+                            surface = surface,
+                            bubbleHeight = bubbleHeight(),
+                            zone = zone,
+                            scrolling = scrolling(),
+                            streaming = streaming(),
+                        ),
+                    )
+                    while (event.changes.any { it.pressed }) {
+                        event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull() ?: break
+                        travelPx = maxOf(travelPx, (change.position - from).getDistance())
+                        if (change.isConsumed) taken = true
+                    }
+                    val travel = with(density) { travelPx.toDp() }
+                    diagnostics.record(
+                        ChatDiagnosticEvent(
+                            at = System.currentTimeMillis(),
+                            kind = if (taken) ChatDiagnosticKind.POINTER_CANCEL else ChatDiagnosticKind.POINTER_UP,
+                            surface = surface,
+                            bubbleHeight = bubbleHeight(),
+                            travel = chatTravelBucket(travel),
+                            duration = chatDurationBucket(System.currentTimeMillis() - startedAt),
+                            zone = zone,
+                        ),
+                    )
                 }
-                val travel = with(density) { travelPx.toDp() }
-                diagnostics.record(
-                    ChatDiagnosticEvent(
-                        at = System.currentTimeMillis(),
-                        kind = if (taken) ChatDiagnosticKind.POINTER_CANCEL else ChatDiagnosticKind.POINTER_UP,
-                        surface = surface,
-                        bubbleHeight = bubbleHeight(),
-                        travel = chatTravelBucket(travel),
-                        duration = chatDurationBucket(System.currentTimeMillis() - startedAt),
-                    ),
-                )
             }
         }
-    }
 }
+
+/**
+ * Notes that a pointer went down on a link, before any handler runs.
+ *
+ * `link_handler` says the link's handler ran, and its absence used to be two
+ * answers at once: the tap missed the link's glyphs, or it hit them and the
+ * gesture was taken from the link on its way. This probe separates them by
+ * writing the press down where it happened. The address is recorded only as
+ * the same salted digest `link_handler` uses, so one trial's press and its
+ * handler can be matched without the address being stored.
+ */
+fun Modifier.chatDiagnosticLinkPointer(
+    layout: () -> TextLayoutResult?,
+    ranges: () -> List<IntRange>,
+    digestOf: (IntRange) -> String,
+    bubbleHeight: () -> String? = { null },
+): Modifier = composed {
+    val diagnostics = LocalChatDiagnostics.current
+    val density = LocalDensity.current
+    val zones = LocalChatBubbleZones.current
+    val nearPx = with(density) { ChatZoneNear.toPx() }
+    val farPx = with(density) { ChatZoneFar.toPx() }
+    var origin by remember { mutableStateOf(Offset.Unspecified) }
+    Modifier
+        .onGloballyPositioned { origin = it.positionInRoot() }
+        .pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val down = event.changes.firstOrNull { it.pressed && !it.previousPressed } ?: continue
+                    val result = layout() ?: continue
+                    val hit = chatLinkHitAt(ranges(), result.layoutInput.text.length, down.position) { offset ->
+                        result.getBoundingBox(offset)
+                    } ?: continue
+                    val nodeOrigin = origin
+                    diagnostics.record(
+                        ChatDiagnosticEvent(
+                            at = System.currentTimeMillis(),
+                            kind = ChatDiagnosticKind.POINTER_DOWN,
+                            surface = ChatDiagnosticSurface.LINK,
+                            bubbleHeight = bubbleHeight(),
+                            zone = if (nodeOrigin.isSpecified) {
+                                zones.zoneAt(nodeOrigin + down.position, nearPx, farPx)
+                            } else {
+                                null
+                            },
+                            target = digestOf(hit),
+                        ),
+                    )
+                }
+            }
+        }
+}
+
+/**
+ * The link range whose own glyphs [position] is on, or null.
+ *
+ * Each character's box is tested rather than the offset the position maps to:
+ * a text layout maps every position to its nearest insertion offset, so a tap
+ * below the last line or past the end of a line maps into the final word and
+ * would be read as a press on a link that is nowhere near the finger.
+ */
+internal fun chatLinkHitAt(
+    ranges: List<IntRange>,
+    length: Int,
+    position: Offset,
+    boxAt: (Int) -> Rect,
+): IntRange? {
+    for (range in ranges) {
+        var at = range.first
+        while (at <= range.last && at < length) {
+            if (boxAt(at).contains(position)) return range
+            at++
+        }
+    }
+    return null
+}
+
+/**
+ * The window-space rect of a laid-out node, clipping ignored.
+ *
+ * `boundsInRoot` would clip to the list's viewport, which would shrink the
+ * bubble being scrolled past and move the bottom edge a near miss is measured
+ * against.
+ */
+internal fun LayoutCoordinates.chatRootRect(): Rect = Rect(positionInRoot(), size.toSize())
 
 /**
  * Notes that the selection toolbar appeared or went away.

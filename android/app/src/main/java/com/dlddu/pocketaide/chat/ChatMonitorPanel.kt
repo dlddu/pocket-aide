@@ -148,6 +148,10 @@ fun ChatMonitorPanel(
     listState: LazyListState,
     onOpenLog: (String) -> Unit,
     onRetry: () -> Unit,
+    // Turns the monitor's regular round on or off (platform AC-P5). The panel
+    // never decides the next state from what it is drawing — it names the state
+    // it wants — so a stale screen cannot toggle the round the wrong way.
+    onSetRound: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val ink = DesignTokens.Colors.ink(MONITOR_AREA)
@@ -205,6 +209,7 @@ fun ChatMonitorPanel(
                 ),
                 verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.cardGap),
             ) {
+                item { RoundRow(view, state.roundBusy, state.roundError, onSetRound) }
                 item { LaneNote(view, state.error) }
                 item {
                     SectionLabel(
@@ -219,6 +224,62 @@ fun ChatMonitorPanel(
                     ActivityRow(turn, onOpenLog)
                 }
             }
+        }
+    }
+}
+
+/**
+ * The monitor's regular round, and the switch for it.
+ *
+ * The switch is offered only when the platform actually answered what the round
+ * is. For the unobserved case it is withheld on purpose: offering "켜기" over a
+ * round that might already be running would make the button a guess.
+ */
+@Composable
+private fun RoundRow(
+    view: ChatMonitor,
+    busy: Boolean,
+    error: ChatMonitorRoundError?,
+    onSetRound: (Boolean) -> Unit,
+) {
+    val ink = DesignTokens.Colors.ink(MONITOR_AREA)
+    val state = view.roundState()
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = DesignTokens.Spacing.xs)
+            .testTag("chat.monitor.round"),
+        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
+    ) {
+        Text(
+            monitorRoundText(state),
+            style = DesignTokens.Typography.style(DesignTokens.Typography.body),
+            color = if (state is ChatMonitorRoundState.On) ink else ink.copy(alpha = MUTED_OPACITY),
+            modifier = Modifier.testTag("chat.monitor.round.state"),
+        )
+        when (state) {
+            is ChatMonitorRoundState.On -> TextButton(
+                onClick = { onSetRound(false) },
+                enabled = !busy,
+                modifier = Modifier.testTag("chat.monitor.round.off"),
+            ) { Text("정기 확인 끄기") }
+
+            ChatMonitorRoundState.Off -> TextButton(
+                onClick = { onSetRound(true) },
+                enabled = !busy,
+                modifier = Modifier.testTag("chat.monitor.round.on"),
+            ) { Text("정기 확인 켜기") }
+
+            // No monitor, or nobody could ask: there is no state to switch to.
+            else -> Unit
+        }
+        if (error != null) {
+            Text(
+                error.message,
+                style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
+                color = DesignTokens.StatusColors.failure(),
+                modifier = Modifier.testTag("chat.monitor.round.error"),
+            )
         }
     }
 }

@@ -8,7 +8,7 @@
 | 최종 수정일 | 2026-11-02 |
 | 결정 출처 | 사용자 본인(단독 소유자), 2026-10-31 — 「iOS 앱을 안드로이드로 마이그레이션, Kotlin + Compose 네이티브, 골격·핵심 탭부터 단계 이식, 백엔드 FCM 경로 함께 추가, 패리티 도달 후 iOS 제거」 |
 | 관련 PRD | PRD-3(개인/회사 투두) · PRD-4(임시공간) · PRD-10(PR 모니터 푸시) · PRD-12(승인 푸시) |
-| 구현 상태 | 2단계 — 골격·인증·API·푸시 수신과 탭 전부(다짐·PR 모니터·승인·세션·임시공간·개인·회사·루틴·알림 기록, 날씨 화면). AI 채팅은 2026-11-06 텍스트 화면(`chat/` — session-platform codex 세션, PRD-1 AC1·AC4·AC6·AC7)까지, 음성 모드는 아직 없다. 홈 화면 위젯(Glance)·키보드 뼈대(iOS와 같은 범위)까지 |
+| 구현 상태 | 2단계 — 골격·인증·API·푸시 수신과 탭 전부(채팅·승인·세션·알림 기록·다짐·PR 모니터·임시공간·개인·회사·루틴·커밋 상태, 날씨 화면). AI 채팅은 2026-11-06 텍스트 화면(`chat/` — session-platform codex 세션, PRD-1 AC1·AC4·AC6·AC7)까지, 음성 모드는 아직 없다. 홈 화면 위젯(Glance)·키보드 뼈대(iOS와 같은 범위)까지 |
 
 ## 1. 결정
 
@@ -16,7 +16,7 @@
 - **스택**: Kotlin, Jetpack Compose(Material3), kotlinx.serialization, OkHttp, coroutines/StateFlow. DI 프레임워크 없이 `AppContainer` 하나가 의존을 묶는다.
 - **iOS와의 대응**: 화면·뷰모델·API 확장은 iOS 파일 단위로 옮긴다(`ios/PocketAide/Todos/*` → `android/.../todos/*`). 한국어 카피·API 경로·JSON 형태·접근성 식별자(`testTag`)는 iOS와 같다.
 - **디자인 시스템**: 색은 iOS 에셋 카탈로그(`ios/Shared/Sources/DesignSystem/Resources/Colors.xcassets`)에서 생성한 `designsystem/GeneratedPalettes.kt`를 쓴다. 스페이싱·라운드·타이포 크기는 `DesignTokens.kt`가 iOS `Tokens.swift`와 같은 값으로 노출한다. 토큰 변경은 `../design-system/tokens.md` → iOS 에셋 → 생성 파일 순서로 반영한다.
-- **탭 구성**: `../design-system/tokens.md` §7의 하단 노출(다짐 · 채팅 · 승인 · 세션 · 더 보기)과 「더 보기」 안 순서(PR 모니터 · 임시공간 · 개인 · 회사 · 루틴 · 알림 기록 · 커밋 상태)를 따른다.
+- **탭 구성**: `../design-system/tokens.md` §7의 하단 노출(채팅 · 승인 · 세션 · 알림 기록 · 더 보기)과 「더 보기」 안 순서(다짐 · PR 모니터 · 임시공간 · 개인 · 회사 · 루틴 · 커밋 상태)를 따른다 — 정본은 `ui/RootTab.kt` 의 `BOTTOM_TABS`·`MORE_TABS` 다. 2026-11-09(#397)이 정한 채팅 ↔ PR 모니터 자리 바꿈은 유지하고, 2026-12-17 개정이 다짐을 「더 보기」로 내리고 알림 기록을 넷째 칸에 올렸다.
 
 ## 2. 인증
 

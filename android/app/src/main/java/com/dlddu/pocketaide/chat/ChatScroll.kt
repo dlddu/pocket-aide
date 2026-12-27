@@ -116,6 +116,12 @@ internal fun KeepReadingPosition(
     messages: List<ChatMessage>,
     memory: ChatScrollMemory,
     follows: MutableState<Boolean>,
+    // How many items the list draws in front of the messages — the handle that
+    // reads the conversation's past is one of them when it is on screen
+    // (AC1 2026-11-28 개정). The anchor is a message, so this is what turns a
+    // list index into a message index and back; at 0 this is exactly the
+    // behaviour every other caller had.
+    leading: Int = 0,
 ) {
     val current by rememberUpdatedState(messages)
     val restored = remember(listState) { mutableStateOf(false) }
@@ -126,7 +132,7 @@ internal fun KeepReadingPosition(
             val index = anchoredIndex(current, anchor)
             // The message being read is gone, so there is no position to go
             // back to and the end is the one place that still means something.
-            if (index < 0) follows.value = true else listState.scrollToItem(index, anchor.offset)
+            if (index < 0) follows.value = true else listState.scrollToItem(index + leading, anchor.offset)
         }
         restored.value = true
     }
@@ -140,7 +146,7 @@ internal fun KeepReadingPosition(
         }
         snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
             .collect { (index, offset) ->
-                memory.anchor = current.getOrNull(index)?.let { ChatScrollAnchor(it.id, offset) }
+                memory.anchor = current.getOrNull(index - leading)?.let { ChatScrollAnchor(it.id, offset) }
             }
     }
 }

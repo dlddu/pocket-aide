@@ -1,5 +1,6 @@
 package com.dlddu.pocketaide.designsystem
 
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
@@ -102,6 +103,14 @@ object DesignTokens {
     // unfolded foldable gets the wide one even in portrait.
     object Breakpoints {
         val wide = 600.dp
+    }
+
+    // docs/design-system/tokens.md §9 — motion. The only animated values the
+    // system has; the chat rail's one-column slide is what introduced them.
+    // The OS's own "remove animations" setting outranks these (see ChatRail).
+    object Motion {
+        const val slideDurationMillis = 240
+        val slideEasing = CubicBezierEasing(0.2f, 0.7f, 0.2f, 1f)
     }
 
     // docs/design-system/tokens.md §6.2 — a wide layout's two panes.

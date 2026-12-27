@@ -49,9 +49,9 @@ final class PRMonitorUITests: XCTestCase {
         if allow.waitForExistence(timeout: 10) {
             allow.tap()
         }
-        let tab = app.tabBars.firstMatch.buttons["다짐"]
-        XCTAssertTrue(tab.waitForExistence(timeout: 15), "다짐 should be a direct tab")
-        XCTAssertTrue(tab.isSelected, "Launch should land on 다짐")
+        let tab = app.tabBars.firstMatch.buttons["채팅"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 15), "채팅 should be a direct tab")
+        XCTAssertTrue(tab.isSelected, "Launch should land on 채팅")
 
         XCUIDevice.shared.press(.home)
         // The workflow pushes only after this line; the UUID tells a retry apart.

@@ -159,7 +159,7 @@ func (e *Engine) MonitorLog(ctx context.Context, userID int64, receipt string) (
 	if err != nil {
 		return MonitorLog{}, err
 	}
-	if conv.platformSessionID == "" {
+	if conv.PlatformSessionID == "" {
 		// No session, so no monitor and no turn of one. This is the same answer
 		// the panel gives for "not paired" rather than an error.
 		return MonitorLog{}, ErrMonitorTurnUnknown
@@ -167,7 +167,7 @@ func (e *Engine) MonitorLog(ctx context.Context, userID int64, receipt string) (
 	body, _ := json.Marshal(map[string]any{
 		"lane": "monitor", "ticket": receipt, "offset": 0,
 	})
-	path := "/sessions/" + url.PathEscape(conv.platformSessionID) + "/read"
+	path := "/sessions/" + url.PathEscape(conv.PlatformSessionID) + "/read"
 	status, raw, err := e.platform.Do(ctx, http.MethodPost, path, body)
 	if err != nil {
 		return MonitorLog{}, fmt.Errorf("read a monitor turn: %w", err)
@@ -202,7 +202,7 @@ func (e *Engine) MonitorLog(ctx context.Context, userID int64, receipt string) (
 	}
 	ended := strings.TrimSpace(turn.EndedAt) != "" || turn.State == "done"
 	out := MonitorLog{
-		SessionID: conv.platformSessionID,
+		SessionID: conv.PlatformSessionID,
 		Receipt:   turn.Ticket,
 		Run:       turn.Epoch,
 		Turn:      turn.Seq,
