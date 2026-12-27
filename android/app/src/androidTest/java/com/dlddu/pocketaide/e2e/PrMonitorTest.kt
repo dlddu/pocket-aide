@@ -30,7 +30,8 @@ class PrMonitorTest : E2eTest() {
         assertTrue("The push should carry the history row id", Fcm.data(push!!)["event_id"]?.toLongOrNull() != null)
 
         val scenario = launchSignedIn()
-        assertTrue("Launch should land on 다짐", compose.isSelected("tab.Affirmations"))
+        // 첫 진입 탭은 하단 첫 칸이다 (tokens.md §7 — 2026-12-17 개정 뒤로는 채팅).
+        assertTrue("Launch should land on the first bottom tab", compose.isSelected(Tags.SHELL))
         scenario.close()
 
         Shade.clearAppNotifications()

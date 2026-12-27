@@ -21,19 +21,30 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.dlddu.pocketaide.designsystem.Area
 import com.dlddu.pocketaide.designsystem.DesignTokens
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 // docs/design-system/tokens.md §6.2 — the wide layout's right pane. No mockup
 // exists for this pane (user decision, 2026-11-18: build it from the design
@@ -41,6 +52,7 @@ import com.dlddu.pocketaide.designsystem.DesignTokens
 private val PANEL_AREA = Area.AiChat
 private val SPINNER_SIZE = 18.dp
 private val SPINNER_STROKE = 2.dp
+private val PIN_ICON_SIZE = 14.dp
 private const val MUTED_OPACITY = 0.55f
 private const val CHIP_OPACITY = 0.12f
 private const val CHIP_SELECTED_OPACITY = 0.22f
@@ -49,10 +61,10 @@ private val CHIP_BORDER = 1.dp
 /**
  * The task ledger of the session answering this conversation.
  *
- * The panel reads the ledger and never writes it: picking a status pill or
- * hiding completed work changes what is drawn, not what the ledger says, and
- * choosing a task opens a detail pane whose only outward action is a message
- * sent into this same conversation.
+ * The panel reads the ledger and never writes it: picking a status pill,
+ * hiding completed work or pinning a task changes what is drawn, not what the
+ * ledger says, and choosing a task opens a detail pane whose only outward
+ * action is a message sent into this same conversation.
  */
 @Composable
 fun ChatTaskPanel(
@@ -60,6 +72,7 @@ fun ChatTaskPanel(
     filter: ChatTaskFilter,
     onFilterChange: (ChatTaskFilter) -> Unit,
     onSelect: (ChatTask) -> Unit,
+    onTogglePin: (ChatTask) -> Unit,
     // Held by the caller so the reading position survives collapsing the panel
     // and stepping into a task's detail and back.
     listState: LazyListState,
@@ -97,8 +110,18 @@ fun ChatTaskPanel(
                 )
             }
 
+            // Pinning is an order on top of the filter, not a way past it: the
+            // pills and the completed hide decide the rows, and the pins decide
+            // which of those rows is read first.
             else -> when (val empty = filter.emptiness(state.tasks)) {
-                null -> TaskList(filter.select(state.tasks), listState, onSelect)
+                null -> TaskList(
+                    chatTasksPinnedFirst(filter.select(state.tasks), state.pinned),
+                    state.pinned,
+                    listState,
+                    onSelect,
+                    onTogglePin,
+                )
+
                 else -> EmptyNote(empty, filter, onFilterChange)
             }
         }
@@ -124,12 +147,15 @@ private fun EmptyNote(empty: ChatTaskEmptiness, filter: ChatTaskFilter, onFilter
             "전체 보기" to filter.copy(status = null),
         )
 
-        // The rows are completed and hidden — they are still in the ledger, so
+        // The rows are finished and hidden — they are still in the ledger, so
         // this says so and offers to show them rather than looking like none.
-        ChatTaskEmptiness.COMPLETED_HIDDEN -> Triple(
-            "chat.tasks.empty.completedHidden",
-            "완료한 작업을 숨기고 있어요. 지워진 것은 아니에요.",
-            "완료 표시하기" to filter.copy(hideCompleted = false),
+        // "끝난" rather than "완료한", because cancelled rows are hidden by the
+        // same toggle and calling them completed would be the one claim the
+        // panel must not make.
+        ChatTaskEmptiness.FINISHED_HIDDEN -> Triple(
+            "chat.tasks.empty.finishedHidden",
+            "끝난 작업을 숨기고 있어요. 지워진 것은 아니에요.",
+            "끝난 작업 표시하기" to filter.copy(hideFinished = false),
         )
     }
     PanelCentre {
@@ -214,11 +240,12 @@ private fun PanelHeader(
                 }
             }
         }
-        // Offered while the ledger has completed work, and while the hide is on
-        // even if it has none — a choice the user cannot see is a choice they
-        // cannot undo.
-        if ((state.counts[ChatTaskStatus.COMPLETED] ?: 0) > 0 || filter.hideCompleted) {
-            HideCompletedToggle(filter.hideCompleted) { onFilterChange(filter.copy(hideCompleted = it)) }
+        // Offered while the ledger has work that has ended either way, and while
+        // the hide is on even if it has none — a choice the user cannot see is a
+        // choice they cannot undo.
+        val finishedCount = ChatTaskStatus.finished.sumOf { state.counts[it] ?: 0 }
+        if (finishedCount > 0 || filter.hideFinished) {
+            HideFinishedToggle(filter.hideFinished) { onFilterChange(filter.copy(hideFinished = it)) }
         }
         if (state.truncated) {
             // A prefix must not read as the whole ledger.
@@ -229,12 +256,44 @@ private fun PanelHeader(
                 modifier = Modifier.testTag("chat.tasks.truncated"),
             )
         }
+        // Only once a read has actually delivered rows. Before the first one
+        // there is no time to tell, and a failed read clears this along with the
+        // list it dated (ChatViewModel.loadTasks).
+        state.lastRefreshedAt?.let { LastRefreshed(it) }
     }
     Box(
         Modifier
             .fillMaxWidth()
             .height(DesignTokens.Split.rule)
             .background(DesignTokens.Colors.rule(PANEL_AREA)),
+    )
+}
+
+/**
+ * When the list below was read.
+ *
+ * The panel refreshes itself while it is on screen and says nothing while it
+ * does, so a person reading a blocked task has no way to tell a list from a
+ * second ago from one that stopped being refreshed when the polling died or the
+ * network went away. That matters here more than on a list that sits still:
+ * these rows are what the agent is doing right now, and an old screen read as
+ * the current one is how somebody answers a question that has already moved on.
+ *
+ * Whether there is a time to show at all is the caller's question, so this draws
+ * unconditionally: a read that failed cleared the list this line would have
+ * dated, and dating rows that are no longer on screen is the one thing it must
+ * not do. The time is said the way the open pull requests sheet says it
+ * (「마지막 갱신 HH:MM」), because it is the same question about a different list
+ * and two phrasings for it would be two things to learn.
+ */
+@Composable
+private fun LastRefreshed(at: Instant) {
+    val formatter = remember { DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT) }
+    Text(
+        "마지막 갱신 ${formatter.format(at.atZone(ZoneId.systemDefault()))}",
+        style = DesignTokens.Typography.style(DesignTokens.Typography.captionXs),
+        color = DesignTokens.Colors.ink(PANEL_AREA).copy(alpha = MUTED_OPACITY),
+        modifier = Modifier.testTag("chat.tasks.lastRefreshed"),
     )
 }
 
@@ -268,16 +327,18 @@ private fun StatusPill(
 }
 
 /**
- * Hides or shows completed work. Display only — the label says so, because a
- * control next to a task list could otherwise read as finishing or removing
- * something.
+ * Hides or shows the work that has ended — completed and cancelled together.
+ * Display only — the label says so, because a control next to a task list could
+ * otherwise read as finishing or removing something. It does not name either
+ * ending, so hiding a cancelled row never calls it done; the status pills still
+ * count the two apart and bring either back on its own.
  */
 @Composable
-private fun HideCompletedToggle(hidden: Boolean, onChange: (Boolean) -> Unit) {
+private fun HideFinishedToggle(hidden: Boolean, onChange: (Boolean) -> Unit) {
     val ink = DesignTokens.Colors.ink(PANEL_AREA)
     val shape = RoundedCornerShape(DesignTokens.Radius.chip)
     Text(
-        if (hidden) "완료 표시하기" else "완료 숨기기",
+        if (hidden) "끝난 작업 표시하기" else "끝난 작업 숨기기",
         style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
         color = ink.copy(alpha = if (hidden) 1f else MUTED_OPACITY),
         modifier = Modifier
@@ -285,12 +346,18 @@ private fun HideCompletedToggle(hidden: Boolean, onChange: (Boolean) -> Unit) {
             .border(CHIP_BORDER, DesignTokens.Colors.rule(PANEL_AREA), shape)
             .toggleable(value = hidden, role = Role.Switch) { onChange(it) }
             .padding(horizontal = DesignTokens.Spacing.md, vertical = DesignTokens.Spacing.xs)
-            .testTag("chat.tasks.hideCompleted"),
+            .testTag("chat.tasks.hideFinished"),
     )
 }
 
 @Composable
-private fun TaskList(tasks: List<ChatTask>, listState: LazyListState, onSelect: (ChatTask) -> Unit) {
+private fun TaskList(
+    tasks: List<ChatTask>,
+    pinned: Set<String>,
+    listState: LazyListState,
+    onSelect: (ChatTask) -> Unit,
+    onTogglePin: (ChatTask) -> Unit,
+) {
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().testTag("chat.tasks.list"),
@@ -300,12 +367,19 @@ private fun TaskList(tasks: List<ChatTask>, listState: LazyListState, onSelect: 
             vertical = DesignTokens.Spacing.lg,
         ),
     ) {
-        items(tasks, key = { it.id }) { task -> TaskCard(task, onSelect) }
+        items(tasks, key = { it.id }) { task ->
+            TaskCard(task, task.id in pinned, onSelect, onTogglePin)
+        }
     }
 }
 
 @Composable
-private fun TaskCard(task: ChatTask, onSelect: (ChatTask) -> Unit) {
+private fun TaskCard(
+    task: ChatTask,
+    pinned: Boolean,
+    onSelect: (ChatTask) -> Unit,
+    onTogglePin: (ChatTask) -> Unit,
+) {
     val ink = DesignTokens.Colors.ink(PANEL_AREA)
     val shape = RoundedCornerShape(DesignTokens.Radius.card)
     Column(
@@ -331,6 +405,7 @@ private fun TaskCard(task: ChatTask, onSelect: (ChatTask) -> Unit) {
                 modifier = Modifier.weight(1f).testTag("chat.tasks.item.title"),
             )
             StatusBadge(task.status)
+            PinToggle(task, pinned, onTogglePin)
         }
         if (task.description.isNotBlank()) {
             Text(
@@ -340,12 +415,11 @@ private fun TaskCard(task: ChatTask, onSelect: (ChatTask) -> Unit) {
                 modifier = Modifier.testTag("chat.tasks.item.description"),
             )
         }
-        // A blocked or reviewing task is the one a person has to act on, so its
-        // reason and next action are spelled out — and when the ledger recorded
-        // neither, the panel says so instead of leaving a blank.
-        // What the session is asking, and what it would take to be done. The
-        // ledger's free-text reason and next action were the parent's own
-        // bookkeeping; these are the records a person actually reads.
+        // A task under review is the one a person has to act on, so what the
+        // session is asking and what it would take to be done are spelled out —
+        // and when the records hold neither, the panel says so instead of
+        // leaving a blank. The ledger's free-text reason and next action were
+        // the parent's own bookkeeping; these are what a person actually reads.
         if (ChatTaskStatus.needsAttention(task.status) ||
             task.waiting?.question?.isNotBlank() == true || task.completionCriteria.isNotBlank()
         ) {
@@ -355,7 +429,7 @@ private fun TaskCard(task: ChatTask, onSelect: (ChatTask) -> Unit) {
     }
 }
 
-/** Where one task stands. Blocked and review carry the area's accent, because they are the two a person is meant to act on. */
+/** Where one task stands. Review carries the area's accent, because it is the one a person is meant to act on. */
 @Composable
 internal fun StatusBadge(status: String, tag: String = "chat.tasks.item.status.$status") {
     val ink = DesignTokens.Colors.ink(PANEL_AREA)
@@ -370,6 +444,50 @@ internal fun StatusBadge(status: String, tag: String = "chat.tasks.item.status.$
             .padding(horizontal = DesignTokens.Spacing.sm, vertical = DesignTokens.Spacing.xs)
             .testTag(tag),
     )
+}
+
+/**
+ * Keeps one task at the top of the list, or lets it back into its place.
+ *
+ * A pinned row says so in a word as well as in the filled pin: the colour and
+ * the fill of an icon are the two things a reader cannot be assumed to make out,
+ * and the pin is the one control here that leaves a mark the next launch still
+ * carries. The description says which way the tap goes, and neither says
+ * anything about the work — pinning sends nothing and changes no record, only
+ * this device's own order.
+ */
+@Composable
+private fun PinToggle(task: ChatTask, pinned: Boolean, onTogglePin: (ChatTask) -> Unit) {
+    val ink = DesignTokens.Colors.ink(PANEL_AREA)
+    val tone = if (pinned) DesignTokens.Colors.accent(PANEL_AREA) else ink.copy(alpha = MUTED_OPACITY)
+    val shape = RoundedCornerShape(DesignTokens.Radius.chip)
+    Row(
+        Modifier
+            .clip(shape)
+            .then(if (pinned) Modifier.background(tone.copy(alpha = CHIP_OPACITY)) else Modifier)
+            .border(CHIP_BORDER, if (pinned) tone else DesignTokens.Colors.rule(PANEL_AREA), shape)
+            .toggleable(value = pinned, role = Role.Checkbox) { onTogglePin(task) }
+            .semantics { contentDescription = if (pinned) "작업 고정 해제" else "작업 고정" }
+            .padding(horizontal = DesignTokens.Spacing.sm, vertical = DesignTokens.Spacing.xs)
+            .testTag("chat.tasks.item.pin.${task.id}"),
+        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+            contentDescription = null,
+            tint = tone,
+            modifier = Modifier.size(PIN_ICON_SIZE),
+        )
+        if (pinned) {
+            Text(
+                "고정",
+                style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
+                color = tone,
+                modifier = Modifier.testTag("chat.tasks.item.pinned.${task.id}"),
+            )
+        }
+    }
 }
 
 @Composable

@@ -56,11 +56,11 @@ func GetChatTasks(engine *chat.Engine) http.HandlerFunc {
 	}
 }
 
-// postChatTaskRequestBody is what the app sends: the words the person typed and
+// postChatTaskReviewAnswerBody is what the app sends: the words the person typed and
 // the id that makes a retry one request. The task is in the path, so the body
 // cannot aim the request at another task, and there is no author field — the
 // server derives who asked from the authenticated user.
-type postChatTaskRequestBody struct {
+type postChatTaskReviewAnswerBody struct {
 	ID   string `json:"id"`
 	Text string `json:"text"`
 	// ChoiceTurnID, when set, is the turn whose offered sentences the person
@@ -75,8 +75,17 @@ type postChatTaskRequestBody struct {
 	ChoiceTurnID int64 `json:"choice_turn_id"`
 }
 
-// PostChatTaskRequest handles POST /api/chat/tasks/{taskID}/requests: one user
-// request left on a task of the caller's own session ledger.
+// PostChatTaskReviewAnswer stores the signed-in user's answer to one task's open
+// review. Refusals carry review_answer_* codes.
+func PostChatTaskReviewAnswer(engine *chat.Engine) http.HandlerFunc {
+	return postChatTaskReviewAnswer(engine, reviewAnswerCodePrefix)
+}
+
+const reviewAnswerCodePrefix = "review_answer_"
+
+// postChatTaskReviewAnswer handles the review answer route: one user's answer
+// to the open review of a task of the caller's own session, with refusal codes
+// under prefix.
 //
 // It is not a chat message. Nothing is added to the conversation and no turn of
 // the session's own is started. The answer is the turn the request became, and
@@ -84,49 +93,61 @@ type postChatTaskRequestBody struct {
 // dealt with, which only the parent can say by finishing the turn. The session
 // is derived from the authenticated user's row, so one user cannot leave a
 // request on another's slot.
-func PostChatTaskRequest(engine *chat.Engine) http.HandlerFunc {
+func postChatTaskReviewAnswer(engine *chat.Engine, prefix string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		u, ok := auth.FromContext(r.Context())
 		if !ok {
 			http.Error(w, "no user in context", http.StatusInternalServerError)
 			return
 		}
-		var body postChatTaskRequestBody
+		var body postChatTaskReviewAnswerBody
 		if err := json.NewDecoder(io.LimitReader(r.Body, chatRequestBodyLimit)).Decode(&body); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{
-				"error": "body must be {id, text}", "code": "task_request_invalid",
+				"error": "body must be {id, text}", "code": prefix + "invalid",
 			})
 			return
 		}
-		stored, err := engine.CreateTaskRequest(
+		stored, err := engine.CreateTaskReviewAnswer(
 			r.Context(), u.ID, chi.URLParam(r, "taskID"), body.ID, body.Text, body.ChoiceTurnID)
 		if err != nil {
 			switch {
-			case errors.Is(err, chat.ErrTaskRequestInvalid):
+			case errors.Is(err, chat.ErrTaskReviewAnswerInvalid):
 				writeJSON(w, http.StatusBadRequest, map[string]string{
-					"error": err.Error(), "code": "task_request_invalid",
+					"error": err.Error(), "code": prefix + "invalid",
 				})
 			case errors.Is(err, chat.ErrTaskNotFound), errors.Is(err, chat.ErrNoConversation):
 				writeJSON(w, http.StatusNotFound, map[string]string{
 					"error": chat.ErrTaskNotFound.Error(), "code": "task_not_found",
 				})
-			case errors.Is(err, chat.ErrTaskRequestStaleChoice):
+			case errors.Is(err, chat.ErrTaskReviewAnswerStaleChoice):
 				// Its own code so the app can keep the draft and re-read the
 				// task instead of telling the person their words clashed.
 				writeJSON(w, http.StatusConflict, map[string]string{
-					"error": err.Error(), "code": "task_request_stale_choice",
+					"error": err.Error(), "code": prefix + "stale_choice",
 				})
-			case errors.Is(err, chat.ErrTaskRequestConflict):
+			case errors.Is(err, chat.ErrTaskReviewAnswerNotInReview):
+				// Nobody asked the person anything on this task, so like a
+				// finished one the next move is the chat.
 				writeJSON(w, http.StatusConflict, map[string]string{
-					"error": err.Error(), "code": "task_request_conflict",
+					"error": err.Error(), "code": prefix + "not_in_review",
 				})
-			case errors.Is(err, chat.ErrTaskRequestUnavailable):
+			case errors.Is(err, chat.ErrTaskReviewAnswerClosed):
+				// Its own code so the app can say the task is finished and point
+				// to the chat, instead of offering to store the words again.
 				writeJSON(w, http.StatusConflict, map[string]string{
-					"error": err.Error(), "code": "task_request_unavailable",
+					"error": err.Error(), "code": prefix + "closed",
 				})
-			case errors.Is(err, chat.ErrTaskRequestUnsupported):
+			case errors.Is(err, chat.ErrTaskReviewAnswerConflict):
+				writeJSON(w, http.StatusConflict, map[string]string{
+					"error": err.Error(), "code": prefix + "conflict",
+				})
+			case errors.Is(err, chat.ErrTaskReviewAnswerUnavailable):
+				writeJSON(w, http.StatusConflict, map[string]string{
+					"error": err.Error(), "code": prefix + "unavailable",
+				})
+			case errors.Is(err, chat.ErrTaskReviewAnswerUnsupported):
 				writeJSON(w, http.StatusNotImplemented, map[string]string{
-					"error": err.Error(), "code": "task_request_unsupported",
+					"error": err.Error(), "code": prefix + "unsupported",
 				})
 			default:
 				writeChatError(w, err)
@@ -157,8 +178,10 @@ func GetChatTaskTurns(engine *chat.Engine) http.HandlerFunc {
 			http.Error(w, "no user in context", http.StatusInternalServerError)
 			return
 		}
-		after, limit := int64(0), 0
-		if raw := strings.TrimSpace(r.URL.Query().Get("after_turn_id")); raw != "" {
+		var cursor chat.TaskTurnCursor
+		limit := 0
+		query := r.URL.Query()
+		if raw := strings.TrimSpace(query.Get("after_turn_id")); raw != "" {
 			parsed, err := strconv.ParseInt(raw, 10, 64)
 			if err != nil || parsed < 0 {
 				writeJSON(w, http.StatusBadRequest, map[string]string{
@@ -166,9 +189,33 @@ func GetChatTaskTurns(engine *chat.Engine) http.HandlerFunc {
 				})
 				return
 			}
-			after = parsed
+			cursor.After = parsed
 		}
-		if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		// before_turn_id — present even with no value — is the pane's page: the
+		// turns before it, newest first, with nothing meaning "from the newest".
+		// Naming both ends is refused rather than resolved, because they are
+		// opposite ends of the record.
+		if query.Has("before_turn_id") {
+			if cursor.After != 0 {
+				writeJSON(w, http.StatusBadRequest, map[string]string{
+					"error": "after_turn_id and before_turn_id cannot be used together",
+					"code":  "task_request_invalid",
+				})
+				return
+			}
+			cursor.Newest = true
+			if raw := strings.TrimSpace(query.Get("before_turn_id")); raw != "" {
+				parsed, err := strconv.ParseInt(raw, 10, 64)
+				if err != nil || parsed < 0 {
+					writeJSON(w, http.StatusBadRequest, map[string]string{
+						"error": "before_turn_id must be a nonnegative number", "code": "task_request_invalid",
+					})
+					return
+				}
+				cursor.Before = parsed
+			}
+		}
+		if raw := strings.TrimSpace(query.Get("limit")); raw != "" {
 			parsed, err := strconv.Atoi(raw)
 			if err != nil || parsed < 1 || parsed > chat.TaskTurnPageLimitMax {
 				writeJSON(w, http.StatusBadRequest, map[string]string{
@@ -178,17 +225,24 @@ func GetChatTaskTurns(engine *chat.Engine) http.HandlerFunc {
 			}
 			limit = parsed
 		}
-		page, err := engine.TaskTurns(r.Context(), u.ID, chi.URLParam(r, "taskID"), after, limit)
+		page, err := engine.TaskTurns(r.Context(), u.ID, chi.URLParam(r, "taskID"), cursor, limit)
 		if err != nil {
 			switch {
-			case errors.Is(err, chat.ErrTaskRequestInvalid):
+			case errors.Is(err, chat.ErrTaskReviewAnswerInvalid):
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error(), "code": "task_request_invalid"})
 			case errors.Is(err, chat.ErrTaskNotFound), errors.Is(err, chat.ErrNoConversation):
 				writeJSON(w, http.StatusNotFound, map[string]string{"error": chat.ErrTaskNotFound.Error(), "code": "task_not_found"})
-			case errors.Is(err, chat.ErrTaskRequestUnavailable):
+			case errors.Is(err, chat.ErrTaskReviewAnswerUnavailable):
 				writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "task_request_unavailable"})
-			case errors.Is(err, chat.ErrTaskRequestUnsupported):
+			case errors.Is(err, chat.ErrTaskReviewAnswerUnsupported):
 				writeJSON(w, http.StatusNotImplemented, map[string]string{"error": err.Error(), "code": "task_request_unsupported"})
+			case errors.Is(err, chat.ErrTaskTurnsOrderUnsupported):
+				// Its own status, because the pane's sentence is its own: the
+				// records are readable, just not yet from the end it needs, so
+				// trying again later is the move rather than giving up on them.
+				writeJSON(w, http.StatusBadGateway, map[string]string{
+					"error": err.Error(), "code": "task_turns_order_unsupported",
+				})
 			default:
 				writeChatError(w, err)
 			}
