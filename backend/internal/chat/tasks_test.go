@@ -409,7 +409,6 @@ func TestTasks_OfferedChoicesCarryTheirTurn(t *testing.T) {
 // The words shown above a set of choices are the words of the turn that
 // offered them, projected from the page the panel already reads — no second
 // call, no history page, and never another turn's.
-//
 // A choice means nothing on its own: a person reading "전부 반영해 줘" needs the
 // request that went, what came of it, and what is being asked. The exchanges
 // that hold all three start closed at the bottom of the pane, so the panel's
@@ -763,7 +762,6 @@ func TestTasks_TheRetiredBlockedIsUnknown(t *testing.T) {
 // A diagram node this route cannot answer would be a status the panel is told
 // to draw and never gets; a status this route answers that the diagram does not
 // declare would be a chip nobody agreed to.
-//
 // Only the node set is pinned here. Which arrows the diagram draws is the
 // product owner's to revise, and a test that froze them would fail every time
 // that document is edited for a reason this package has no part in.
