@@ -51,7 +51,6 @@ type postChatStopBody struct {
 // AC-J9's targeted mid-turn message).
 //
 // The status says what became of the **delivery** and nothing more:
-//
 //   - 200 the running turn was handed the words (`delivered`), or an identical
 //     intent under the same id already was (`replayed`). Neither says the turn
 //     ended — only the body's `target.state` and `end_status` report that.
@@ -64,7 +63,6 @@ type postChatStopBody struct {
 //     all. Its own status because the answer is neither "not yours" (404) nor
 //     "it has finished" (409 with a done target).
 //
-// Other requests of the conversation are untouched in every one of those: this
 // route names one receipt and the platform resolves it before writing anything.
 func PostChatStopRequest(engine *chat.Engine) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

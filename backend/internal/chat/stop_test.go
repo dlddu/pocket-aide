@@ -22,7 +22,6 @@ import (
 // (session-platform AC-N11·AC-J9): every write answers a receipt naming the run
 // and the turn it became, a read resolves one receipt, and a steer that names a
 // receipt is resolved against that book **before** anything is written.
-//
 // It is its own fake rather than a flag on fakePlatform because what these
 // tests are about is the book: which receipt a turn got, what the run says
 // about it later, and that an intent naming one receipt never lands in another
@@ -421,7 +420,6 @@ func holdStopReplies(t *testing.T, platform *stopPlatform) func() {
 // key is a parent request's app key: the message id, as the app sends it.
 func key(messageID int64) string { return strconv.FormatInt(messageID, 10) }
 
-// requestOf is the picker's row for one message id.
 func requestOf(t *testing.T, list chat.RequestList, messageID int64) chat.InFlightRequest {
 	t.Helper()
 	for _, r := range list.Requests {
@@ -433,7 +431,6 @@ func requestOf(t *testing.T, list chat.RequestList, messageID int64) chat.InFlig
 	return chat.InFlightRequest{}
 }
 
-// The picker names the person's own requests and says which one is running.
 func TestRequestsListsOwnRequestsWithState(t *testing.T) {
 	_, engine, platform := newStopEngine(t)
 	first := sendAndSettle(t, engine, 1, "첫 요청")

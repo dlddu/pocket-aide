@@ -213,7 +213,6 @@ func TestGetChatTasks_IsTheCallersOwnConversation(t *testing.T) {
 	}
 }
 
-// turnsBody is the detail pane's page as the app decodes it.
 type turnsBody struct {
 	TaskID string `json:"task_id"`
 	Turns  []struct {
