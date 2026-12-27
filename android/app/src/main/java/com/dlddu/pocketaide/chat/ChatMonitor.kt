@@ -38,6 +38,37 @@ data class ChatMonitor(
     val paired: Boolean = false,
     val lane: ChatMonitorLane? = null,
     val activity: ChatMonitorActivity? = null,
+    // The monitor's regular round — whether it is coming back at all (platform
+    // AC-P5). The two above say what it is doing now, which cannot tell a
+    // monitor resting between rounds from one with no rounds left.
+    val round: ChatMonitorRound? = null,
+)
+
+@Serializable
+data class ChatMonitorRound(
+    // Read first, like the lane's own: false means nobody could ask, and it is
+    // **not** the same as the round being off. Off is a fact a person acts on
+    // by pressing the switch; drawing it for "nobody could ask" would have them
+    // turn on a round that is already running.
+    val observed: Boolean = false,
+    val unobserved: String = "",
+    val enabled: Boolean = false,
+    // Absent while the round is off — a remembered "30분마다" beside an off
+    // switch reads as a round that is merely paused.
+    val interval: String = "",
+    @SerialName("next_run_at") val nextRunAt: String = "",
+    // A round in flight right now, which is not what [enabled] means: an
+    // enabled round is usually between rounds.
+    val running: Boolean = false,
+    val runs: Int = 0,
+)
+
+/** The switch body: the state the caller wants. */
+@Serializable
+data class ChatMonitorRoundSwitch(
+    val enabled: Boolean,
+    // Empty takes the platform's own default rather than naming one here.
+    val interval: String = "",
 )
 
 @Serializable
@@ -206,7 +237,7 @@ fun ChatMonitor.summary(): ChatMonitorSummary {
  * no separate monitor" is an answer, never one of these.
  */
 enum class ChatMonitorError(val message: String) {
-    UNSUPPORTED("이 대화의 세션은 분리된 모니터를 두지 않아요."),
+    UNSUPPORTED("이 대화의 세션은 작업 기록을 두지 않아요."),
     UNAVAILABLE("채팅 세션이 깨어 있지 않아 모니터 상태를 읽지 못했어요. 메시지를 보내면 다시 읽어요."),
     UNREACHABLE("모니터 상태를 불러오지 못했어요. 잠시 뒤 다시 시도해요."),
     ;
@@ -232,7 +263,7 @@ enum class ChatMonitorLogError(val message: String) {
     // in the task's turns, so this says the record is gone and never that the
     // work is.
     GONE("그 회차의 기록은 지금 모니터에 없어요. 모니터가 다시 시작하면 회차 기록은 남지 않아요 — 요청 자체는 그대로예요."),
-    UNSUPPORTED("이 대화의 세션은 분리된 모니터를 두지 않아요."),
+    UNSUPPORTED("이 대화의 세션은 작업 기록을 두지 않아요."),
     UNAVAILABLE("채팅 세션이 깨어 있지 않아 회차 기록을 읽지 못했어요."),
     UNREACHABLE("회차 기록을 불러오지 못했어요. 잠시 뒤 다시 시도해요."),
     ;
@@ -263,3 +294,161 @@ suspend fun ApiClient.chatMonitor(): ChatMonitor =
  */
 suspend fun ApiClient.chatMonitorLog(receipt: String): ChatMonitorLog =
     get("/api/chat/monitor/turns/$receipt", ChatMonitorLog.serializer())
+
+/**
+ * Turn the monitor's regular round on or off (platform AC-P5).
+ *
+ * A PUT of the wanted state, so a button pressed twice or a reply this app
+ * never saw cannot leave the round toggled. It answers with the whole panel
+ * re-read from the platform rather than with an echo, which is what lets the
+ * screen draw one state: whatever it shows after a press is what the platform
+ * actually holds.
+ *
+ * It queues the monitor nothing. The round's first pass is started by the
+ * platform's own timer in the monitor's conversation, so pressing this never
+ * puts a turn in the person's chat.
+ */
+suspend fun ApiClient.setChatMonitorRound(enabled: Boolean, interval: String = ""): ChatMonitor =
+    put(
+        "/api/chat/monitor/round",
+        ChatMonitorRoundSwitch(enabled = enabled, interval = interval),
+        ChatMonitorRoundSwitch.serializer(),
+        ChatMonitor.serializer(),
+    )
+
+/**
+ * What the round row says, as one value the row and its tests agree on.
+ *
+ * A type rather than a formatted string for the same reason
+ * [ChatMonitorSummary] is one: the cases are different sentences and a switch
+ * that is offered in some of them and not others, and deciding that inside the
+ * composable would put the decision where no test can reach it without drawing
+ * a screen.
+ */
+sealed interface ChatMonitorRoundState {
+    /** No separate monitor, so there is no round and nothing to switch. */
+    data object NotPaired : ChatMonitorRoundState
+
+    /**
+     * Nobody could ask. **Not off** — the switch is not offered here, because
+     * turning "on" a round that may already be running is the one mistake this
+     * distinction exists to prevent.
+     */
+    data class Unobserved(val why: String) : ChatMonitorRoundState
+
+    /** The platform answered: the round is off, and can be turned on. */
+    data object Off : ChatMonitorRoundState
+
+    /** The platform answered: the round is on. */
+    data class On(
+        val interval: String,
+        val nextRunAt: String,
+        val running: Boolean,
+        val runs: Int,
+    ) : ChatMonitorRoundState
+}
+
+/** The round of one read. */
+fun ChatMonitor.roundState(): ChatMonitorRoundState {
+    if (!paired) return ChatMonitorRoundState.NotPaired
+    val answered = round ?: return ChatMonitorRoundState.Unobserved(
+        "모니터의 정기 확인 상태를 읽지 못했어요.",
+    )
+    if (!answered.observed) {
+        return ChatMonitorRoundState.Unobserved(
+            answered.unobserved.ifBlank { "모니터의 정기 확인 상태를 읽지 못했어요." },
+        )
+    }
+    if (!answered.enabled) return ChatMonitorRoundState.Off
+    return ChatMonitorRoundState.On(
+        interval = answered.interval,
+        nextRunAt = answered.nextRunAt,
+        running = answered.running,
+        runs = answered.runs,
+    )
+}
+
+/**
+ * How often the round runs, in words.
+ *
+ * Only the periods the platform's own switch can produce are spelled out; an
+ * ISO period this build does not know is shown as itself rather than guessed
+ * at, because a wrong "30분마다" is worse than an unfamiliar `PT45M`.
+ */
+fun monitorRoundIntervalText(interval: String): String = when (interval) {
+    "PT1M" -> "1분마다"
+    "PT5M" -> "5분마다"
+    "PT10M" -> "10분마다"
+    "PT15M" -> "15분마다"
+    "PT30M" -> "30분마다"
+    "PT1H" -> "1시간마다"
+    "PT2H" -> "2시간마다"
+    "PT6H" -> "6시간마다"
+    "PT12H" -> "12시간마다"
+    "P1D", "PT24H" -> "하루마다"
+    "" -> ""
+    else -> interval
+}
+
+/**
+ * What the round row reads as.
+ *
+ * "꺼짐" is said only when the platform actually answered that it is off. The
+ * unobserved case gets its own sentence, so a person is never told the round is
+ * off because nobody could ask.
+ */
+fun monitorRoundText(state: ChatMonitorRoundState): String = when (state) {
+    ChatMonitorRoundState.NotPaired -> "이 대화에는 분리된 모니터가 없어요."
+    is ChatMonitorRoundState.Unobserved -> state.why
+    ChatMonitorRoundState.Off -> "정기 확인 꺼짐 — 모니터가 스스로 다시 보지 않아요."
+    is ChatMonitorRoundState.On -> buildString {
+        append("정기 확인 켜짐")
+        val every = monitorRoundIntervalText(state.interval)
+        if (every.isNotBlank()) append(" · ").append(every)
+        if (state.running) {
+            append(" · 지금 확인 중")
+        } else if (state.nextRunAt.isNotBlank()) {
+            append(" · 다음 ").append(monitorRoundNextText(state.nextRunAt))
+        }
+    }
+}
+
+/**
+ * The next round's time as the row shows it: the device's own clock, `HH:mm`.
+ *
+ * A timestamp this build cannot parse comes back as itself rather than as a
+ * blank or a guess — an unfamiliar string is honest, an invented time is not.
+ */
+fun monitorRoundNextText(nextRunAt: String): String = try {
+    java.time.OffsetDateTime.parse(nextRunAt)
+        .atZoneSameInstant(java.time.ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+} catch (_: java.time.format.DateTimeParseException) {
+    nextRunAt
+}
+
+/** Why the round could not be switched. Each is its own sentence. */
+enum class ChatMonitorRoundError(val message: String) {
+    // There is nothing to turn on — not a failure to retry.
+    NO_MONITOR("이 대화의 세션은 분리된 모니터를 두지 않아 정기 확인이 없어요."),
+    UNSUPPORTED("이 대화의 세션은 정기 확인을 켜고 끌 수 없어요."),
+    UNAVAILABLE("채팅 세션이 깨어 있지 않아 정기 확인을 바꾸지 못했어요. 메시지를 보내면 다시 시도할 수 있어요."),
+    INVALID("그 주기로는 정기 확인을 돌릴 수 없어요."),
+    UNREACHABLE("정기 확인을 바꾸지 못했어요. 잠시 뒤 다시 시도해요."),
+    ;
+
+    companion object {
+        fun from(e: Exception): ChatMonitorRoundError = when (e) {
+            is ApiException.BadStatus -> when {
+                // 409 carries two different facts and the backend's own code
+                // tells them apart: there is no monitor, or it is not awake.
+                e.status == 409 && e.body.contains("monitor_round_unavailable") -> NO_MONITOR
+                e.status == 409 -> UNAVAILABLE
+                e.status == 501 -> UNSUPPORTED
+                e.status == 400 -> INVALID
+                else -> UNREACHABLE
+            }
+            else -> UNREACHABLE
+        }
+    }
+}
