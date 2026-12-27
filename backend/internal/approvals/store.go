@@ -211,6 +211,64 @@ func (s *Store) RegisterServiceAccount(ctx context.Context, userID int64, name, 
 	return k, nil
 }
 
+// AppCallerName is how a request the person filed in this app themselves is
+// named on the approval screen. It is a caller like any other so the inbox,
+// the history and the decision routes need no second shape — and it says it is
+// the app rather than an agent, because what a person is about to approve
+// depends on who asked.
+const AppCallerName = "Pocket Aide 앱"
+
+// AppCaller is this user's own app, as a caller of the approval gate — created
+// the first time the app files something and reused after that.
+//
+// Its key_hash is filler rather than a key's SHA-256, the way a k8s_sa row's is:
+// nothing is ever issued for it, so no credential can authenticate as the app
+// and a caller key is not a second way into the gate. What it does is give the
+// request a row the existing inbox can join on, so approving one of these is
+// the same screen, the same permission and the same decision route as approving
+// an agent's.
+func (s *Store) AppCaller(ctx context.Context, userID int64) (Caller, error) {
+	held, err := s.appCaller(ctx, userID)
+	if err == nil || !errors.Is(err, ErrNotFound) {
+		return held, err
+	}
+	filler, err := randomToken(32)
+	if err != nil {
+		return Caller{}, err
+	}
+	res, err := s.db.ExecContext(ctx,
+		`INSERT INTO approval_caller_keys (user_id, name, key_hash, key_prefix, created_at) VALUES (?, ?, ?, '', ?)`,
+		userID, AppCallerName, "app:"+filler, s.now().Unix())
+	if isUniqueViolation(err) {
+		// Another request of the same person's created it in between. The row
+		// that won is the app's caller; a second one under a different id would
+		// split the same caller's requests across two names.
+		return s.appCaller(ctx, userID)
+	}
+	if err != nil {
+		return Caller{}, fmt.Errorf("insert app caller: %w", err)
+	}
+	c := Caller{UserID: userID, Name: AppCallerName}
+	if c.KeyID, err = res.LastInsertId(); err != nil {
+		return Caller{}, fmt.Errorf("app caller id: %w", err)
+	}
+	return c, nil
+}
+
+func (s *Store) appCaller(ctx context.Context, userID int64) (Caller, error) {
+	c := Caller{UserID: userID, Name: AppCallerName}
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id FROM approval_caller_keys WHERE user_id = ? AND name = ? AND revoked_at IS NULL`,
+		userID, AppCallerName).Scan(&c.KeyID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Caller{}, ErrNotFound
+	}
+	if err != nil {
+		return Caller{}, fmt.Errorf("select app caller: %w", err)
+	}
+	return c, nil
+}
+
 func SplitServiceAccount(sa string) (namespace, name string, ok bool) {
 	namespace, name, ok = strings.Cut(sa, "/")
 	return namespace, name, ok && isDNSLabel(namespace) && isDNSLabel(name)

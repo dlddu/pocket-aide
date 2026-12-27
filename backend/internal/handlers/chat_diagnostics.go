@@ -11,8 +11,10 @@ import (
 
 // What one batch of diagnostic events may weigh. The events carry only enum
 // words, buckets and a short digest, so a batch at the cap is a few kilobytes;
-// anything larger is not a batch of these.
-const maxChatDiagnosticsBytes = 16 * 1024
+// anything larger is not a batch of these. Kept ahead of
+// chat.DiagnosticsMaxBatch so the size limit never rejects a batch the count
+// limit would have accepted — a rejected batch loses events the trial needs.
+const maxChatDiagnosticsBytes = 64 * 1024
 
 // ChatDiagnosticsRecorder takes what the chat screen noticed, for one user.
 type ChatDiagnosticsRecorder interface {
@@ -20,9 +22,11 @@ type ChatDiagnosticsRecorder interface {
 	Clear(userID int64)
 }
 
-// ChatDiagnosticsReader hands back one user's events.
+// ChatDiagnosticsReader hands back one user's events and how many the cap
+// pushed out before they could be read.
 type ChatDiagnosticsReader interface {
 	Events(userID int64) []chat.DiagnosticEvent
+	Dropped(userID int64) int
 }
 
 type chatDiagnosticsBody struct {
@@ -91,9 +95,14 @@ func GetExternalChatDiagnostics(reader ChatDiagnosticsReader) http.HandlerFunc {
 			return
 		}
 		events := reader.Events(caller.UserID)
+		// dropped and capacity are here so a saturated window cannot read as a
+		// complete one: without them a trial whose beginning was pushed out
+		// looks exactly like a trial that began where the buffer begins.
 		writeJSON(w, http.StatusOK, map[string]any{
 			"events":            events,
 			"count":             len(events),
+			"dropped":           reader.Dropped(caller.UserID),
+			"capacity":          chat.DiagnosticsPerUserCap,
 			"retention_seconds": int(chat.DiagnosticsRetention.Seconds()),
 		})
 	}
