@@ -172,6 +172,22 @@ public final class APIClient: @unchecked Sendable {
         return try decodeResponse(Output.self, from: data)
     }
 
+    /// POSTs raw bytes — one chat photo — and decodes the answer.
+    ///
+    /// Separate from `post` because that one encodes a body as JSON. The bytes
+    /// ride as an octet-stream, which is what the backend's attachment route
+    /// reads, and the answer is metadata rather than the file. The body stays a
+    /// `Data` so the 401 refresh retry can send it again; a stream could not be.
+    public func postBytes<Output: Decodable>(
+        _ path: String,
+        bytes: Data,
+        authenticated: Bool = true,
+        decodeAs: Output.Type = Output.self
+    ) async throws -> Output {
+        let data = try await sendRaw(method: "POST", path: path, bytes: bytes, authenticated: authenticated)
+        return try decodeResponse(Output.self, from: data)
+    }
+
     public func delete(_ path: String, authenticated: Bool = true) async throws {
         _ = try await send(method: "DELETE", path: path, body: Optional<Empty>.none, authenticated: authenticated)
     }
@@ -263,6 +279,63 @@ public final class APIClient: @unchecked Sendable {
             throw APIError.badStatus(http.statusCode, String(data: data, encoding: .utf8) ?? "")
         }
         return (data, http)
+    }
+
+    /// `performSend` for a raw body, with the same 401-refresh retry.
+    ///
+    /// Written out rather than folded into `performSend` because that one is
+    /// generic over an `Encodable` body it serializes; the photo is already
+    /// bytes, and re-encoding it as JSON would be both wrong and a copy. The
+    /// body is a `Data`, so the retry after a refresh sends the same bytes
+    /// again — a stream would be spent by the first attempt.
+    private func sendRaw(
+        method: String,
+        path: String,
+        bytes: Data,
+        authenticated: Bool,
+        didRetryAfterRefresh: Bool = false
+    ) async throws -> Data {
+        if authenticated, !didRetryAfterRefresh {
+            await refreshIfExpired()
+        }
+        var req = URLRequest(url: APIClient.url(baseURL, path))
+        req.httpMethod = method
+        if authenticated, let token = try tokenStore.load()?.accessToken {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        req.httpBody = bytes
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch {
+            throw APIError.transport(error)
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError.transport(URLError(.badServerResponse))
+        }
+        if authenticated,
+           http.statusCode == 401,
+           !didRetryAfterRefresh,
+           let refresher,
+           (try? tokenStore.load()?.refreshToken) != nil {
+            do {
+                _ = try await refresher.refresh()
+            } catch {
+                throw APIError.badStatus(http.statusCode, String(data: data, encoding: .utf8) ?? "")
+            }
+            return try await sendRaw(
+                method: method,
+                path: path,
+                bytes: bytes,
+                authenticated: authenticated,
+                didRetryAfterRefresh: true
+            )
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw APIError.badStatus(http.statusCode, String(data: data, encoding: .utf8) ?? "")
+        }
+        return data
     }
 
     private func refreshIfExpired() async {
