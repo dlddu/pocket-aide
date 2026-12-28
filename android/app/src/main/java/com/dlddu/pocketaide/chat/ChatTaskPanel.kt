@@ -28,6 +28,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +78,9 @@ fun ChatTaskPanel(
     // and stepping into a task's detail and back.
     listState: LazyListState,
     modifier: Modifier = Modifier,
+    // Told which rows carry the pin mark once a list is on screen. The whole
+    // list, scrolled to or not: a row below the fold has not lost its pin.
+    onPinsDrawn: (ChatTasksUiState, ChatTaskFilter, Set<String>) -> Unit = { _, _, _ -> },
 ) {
     val ink = DesignTokens.Colors.ink(PANEL_AREA)
     Column(
@@ -113,16 +117,15 @@ fun ChatTaskPanel(
             // Pinning is an order on top of the filter, not a way past it: the
             // pills and the completed hide decide the rows, and the pins decide
             // which of those rows is read first.
-            else -> when (val empty = filter.emptiness(state.tasks)) {
-                null -> TaskList(
-                    chatTasksPinnedFirst(filter.select(state.tasks), state.pinned),
-                    state.pinned,
-                    listState,
-                    onSelect,
-                    onTogglePin,
-                )
-
-                else -> EmptyNote(empty, filter, onFilterChange)
+            else -> {
+                val rows = chatTasksPinnedFirst(filter.select(state.tasks), state.pinned)
+                LaunchedEffect(state.sessionId, state.tasks, state.pinned, filter) {
+                    onPinsDrawn(state, filter, rows.map { it.id }.filter { it in state.pinned }.toSet())
+                }
+                when (val empty = filter.emptiness(state.tasks)) {
+                    null -> TaskList(rows, state.pinned, listState, onSelect, onTogglePin)
+                    else -> EmptyNote(empty, filter, onFilterChange)
+                }
             }
         }
     }

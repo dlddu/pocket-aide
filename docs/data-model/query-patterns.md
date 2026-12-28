@@ -115,6 +115,11 @@
 | Q-111 | `select chat_attachments \| eq(id, session_id, user_id) \| - \| -` | PK(chat_attachments) | `backend/internal/chat/attachments.go::Attachments::Delete`, `backend/internal/chat/attachments.go::Attachments::Resolve` |
 | Q-112 | `select chat_attachments \| - \| range(created_at) \| -` | idx_chat_attachments_created | `backend/internal/chat/attachments.go::Attachments::Prune` |
 | Q-113 | `delete chat_attachments \| eq(id) \| - \| -` | PK(chat_attachments) | `backend/internal/chat/attachments.go::Attachments::Delete`, `backend/internal/chat/attachments.go::Attachments::Prune`, `backend/internal/chat/attachments.go::Attachments::Put` |
+| Q-120 | `insert chat_task_pin_events \| - \| - \| -` | — | `backend/internal/chat/task_pin_events.go::TaskPinEvents::Record` |
+| Q-121 | `select chat_task_pin_events \| eq(user_id) \| - \| order(id desc)` | idx_chat_task_pin_events_user | `backend/internal/chat/task_pin_events.go::TaskPinEvents::Record` |
+| Q-122 | `delete chat_task_pin_events \| eq(user_id) \| range(id) \| -` | idx_chat_task_pin_events_user | `backend/internal/chat/task_pin_events.go::TaskPinEvents::Record` |
+| Q-123 | `select chat_task_pin_events \| eq(user_id) \| - \| order(id asc)` | idx_chat_task_pin_events_user | `backend/internal/chat/task_pin_events.go::TaskPinEvents::List` |
+| Q-124 | `delete chat_task_pin_events \| - \| range(expires_at) \| -` | idx_chat_task_pin_events_expires | `backend/internal/chat/task_pin_events.go::TaskPinEvents::Prune` |
 
 ## 수동 형태
 
@@ -144,5 +149,6 @@
 | 인덱스 | 테이블 | 비고 |
 | --- | --- | --- |
 | `UNIQUE(approval_requests.caller_key_id,approval_requests.external_id)` | `approval_requests` | `Q-54` 삽입의 무결성 제약 — 위반이 `ErrDuplicateExternal` 이 된다 |
+| `UNIQUE(chat_task_pin_events.user_id,chat_task_pin_events.install,chat_task_pin_events.seq)` | `chat_task_pin_events` | `Q-120` 삽입의 무결성 제약 — 같은 기록을 다시 올려도 한 줄만 남는다 |
 | `idx_notif_history_user_created` | `notification_history` | - |
 | `idx_users_oidc_sub` | `users` | `UNIQUE(users.oidc_sub)` 와 컬럼이 같다 — 엔진은 `Q-06` 에 UNIQUE 쪽을 고른다 |
