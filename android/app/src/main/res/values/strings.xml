@@ -7,4 +7,6 @@
     <string name="widget_description">하루를 한눈에 — 다짐과 일상 정보를 모아 봅니다.</string>
     <string name="keyboard_name">Pocket Aide 키보드</string>
     <string name="keyboard_subtype">Pocket Aide</string>
+    <string name="shortcut_tile_label">숏컷 음성 모드</string>
+    <string name="notification_channel_capture">녹음</string>
 </resources>

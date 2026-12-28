@@ -6,6 +6,7 @@ import com.dlddu.pocketaide.affirmations.Affirmation
 import com.dlddu.pocketaide.affirmations.AffirmationPriority
 import com.dlddu.pocketaide.affirmations.updateAffirmation
 import com.dlddu.pocketaide.api.ApiClient
+import com.dlddu.pocketaide.shortcut.ShortcutCaptureContract
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.Clock
+import java.time.Instant
 
 data class ScratchpadUiState(
     val items: List<ScratchpadItem> = emptyList(),
@@ -54,6 +56,18 @@ class ScratchpadViewModel(
         viewModelScope.launch { performAdd(text) }
     }
 
+    /**
+     * PRD-6 AC6 — 사용자가 마이크 권한을 거부하면 그 사실(거부 시각)을 임시 공간에 기록한다.
+     */
+    fun recordMicrophoneDenial(deniedAt: Instant) {
+        viewModelScope.launch {
+            performAdd(
+                ShortcutCaptureContract.denialRecordText(deniedAt),
+                ScratchpadSource.SHORTCUT,
+            )
+        }
+    }
+
     fun delete(id: Long) {
         viewModelScope.launch { performDelete(id) }
     }
@@ -87,8 +101,12 @@ class ScratchpadViewModel(
     }
 
     internal suspend fun performAdd(text: String) {
+        performAdd(text, ScratchpadSource.TEXT)
+    }
+
+    internal suspend fun performAdd(text: String, source: ScratchpadSource) {
         try {
-            val created = api.createScratchpadItem(text)
+            val created = api.createScratchpadItem(text, source)
             setItems(listOf(created) + _state.value.items)
             onChanged()
         } catch (e: CancellationException) {

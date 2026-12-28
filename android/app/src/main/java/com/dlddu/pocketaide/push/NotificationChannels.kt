@@ -8,6 +8,7 @@ import com.dlddu.pocketaide.R
 object NotificationChannels {
     const val DEFAULT = "default"
     const val APPROVAL = "approval"
+    const val CAPTURE = "capture"
 
     fun register(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -22,6 +23,11 @@ object NotificationChannels {
                     APPROVAL,
                     context.getString(R.string.notification_channel_approval),
                     NotificationManager.IMPORTANCE_HIGH,
+                ),
+                NotificationChannel(
+                    CAPTURE,
+                    context.getString(R.string.notification_channel_capture),
+                    NotificationManager.IMPORTANCE_LOW,
                 ),
             ),
         )
