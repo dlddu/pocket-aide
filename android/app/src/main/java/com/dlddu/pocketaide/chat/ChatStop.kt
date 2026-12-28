@@ -198,8 +198,17 @@ fun chatStopOutcomeText(outcome: ChatStopOutcome): String = when (outcome.delive
             "진행 중인 그 요청에 전달했어요 — 실제로 멈추는지는 그 요청이 정해요."
         }
     ChatStopDelivery.REFUSED -> {
-        val why = outcome.target?.let { chatRequestStateText(it) } ?: outcome.reason
-        "전하지 못했어요: $why. 이 말은 다른 요청으로 넘어가지 않아요."
+        // A refusal is an answer about one request, so it says where that
+        // request is **and** the platform's own words for saying no. The state
+        // alone leaves a person guessing what the platform objected to, and the
+        // reason alone leaves them guessing which request was refused.
+        val where = outcome.target?.let { chatRequestStateText(it) }
+        val parts = listOfNotNull(
+            where?.takeIf { it.isNotBlank() },
+            outcome.reason.takeIf { it.isNotBlank() }?.let { "플랫폼의 사유: $it" },
+        )
+        val why = parts.joinToString(". ")
+        "전하지 못했어요${if (why.isEmpty()) "" else ": $why"}. 이 말은 다른 요청으로 넘어가지 않아요."
     }
     else -> "결과를 읽지 못했어요."
 }
