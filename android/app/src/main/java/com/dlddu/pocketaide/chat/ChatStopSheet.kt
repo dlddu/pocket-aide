@@ -30,8 +30,6 @@ import com.dlddu.pocketaide.designsystem.components.PlainTextField
 import com.dlddu.pocketaide.designsystem.components.Sheet
 import com.dlddu.pocketaide.designsystem.components.SheetPrimaryButton
 
-// docs/design-system/tokens.md §6.2 — the chat tab's area, like every other
-// sheet this screen opens.
 private val STOP_AREA = Area.AiChat
 private val SPINNER_SIZE = 18.dp
 private val SPINNER_STROKE = 2.dp

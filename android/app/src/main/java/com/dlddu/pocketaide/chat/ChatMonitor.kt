@@ -113,7 +113,6 @@ data class ChatMonitorTurn(
     @SerialName("ended_at") val endedAt: String = "",
 )
 
-/** One turn of the monitor as a person opens it from the panel. */
 @Serializable
 data class ChatMonitorLog(
     @SerialName("session_id") val sessionId: String = "",
@@ -155,7 +154,6 @@ data class ChatMonitorStep(
     val at: String = "",
 )
 
-/** The step kinds and tool statuses the backend answers with. */
 object ChatMonitorStepKind {
     const val MESSAGE = "message"
     const val TOOL = "tool"
@@ -257,7 +255,6 @@ enum class ChatMonitorError(val message: String) {
     }
 }
 
-/** Why one turn's log cannot be shown. */
 enum class ChatMonitorLogError(val message: String) {
     // The log went with the monitor's restart. The work it was about is still
     // in the task's turns, so this says the record is gone and never that the
@@ -348,7 +345,6 @@ sealed interface ChatMonitorRoundState {
     ) : ChatMonitorRoundState
 }
 
-/** The round of one read. */
 fun ChatMonitor.roundState(): ChatMonitorRoundState {
     if (!paired) return ChatMonitorRoundState.NotPaired
     val answered = round ?: return ChatMonitorRoundState.Unobserved(

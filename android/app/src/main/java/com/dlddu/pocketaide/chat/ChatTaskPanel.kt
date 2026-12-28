@@ -46,9 +46,6 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
-// docs/design-system/tokens.md §6.2 — the wide layout's right pane. No mockup
-// exists for this pane (user decision, 2026-11-18: build it from the design
-// system and the requirements), so every value here comes from a token.
 private val PANEL_AREA = Area.AiChat
 private val SPINNER_SIZE = 18.dp
 private val SPINNER_STROKE = 2.dp
