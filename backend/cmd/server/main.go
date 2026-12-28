@@ -126,6 +126,10 @@ func main() {
 	// notes about one gesture, read by their owner while a fault is being
 	// chased, and worth nothing after a restart.
 	chatDiagnostics := chat.NewDiagnostics()
+	taskPinEvents := chat.NewTaskPinEvents(conn)
+	go taskPinEvents.PruneEvery(context.Background(), 6*time.Hour, func(err error) {
+		slog.Error("prune task pin diagnostics", "error", err)
+	})
 
 	var apnsClient *apns.Client
 	if cfg.PRMonitorEnabled && !cfg.APNSDisabled {
@@ -258,6 +262,7 @@ func main() {
 		p.Post("/api/chat/archive", handlers.ArchiveChatSession(chatEngine))
 		p.Post("/api/chat/diagnostics", handlers.PostChatDiagnostics(chatDiagnostics))
 		p.Delete("/api/chat/diagnostics", handlers.DeleteChatDiagnostics(chatDiagnostics))
+		p.Post("/api/chat/task-pin-diagnostics", handlers.PostChatTaskPinDiagnostics(taskPinEvents))
 		p.Get("/api/sessions/config", handlers.SessionConfig(sessionsPlatform))
 		p.Get("/api/sessions", handlers.ListSessions(sessionsPlatform))
 		p.Post("/api/sessions", handlers.CreateSession(sessionsPlatform))
@@ -299,6 +304,7 @@ func main() {
 		x.Post("/api/external/commit-status-requests", handlers.CreateExternalCommitStatusRequest(commitStatusStore, commitStatusPusher, operatorPlatform))
 		x.Get("/api/external/chat-presence", handlers.GetExternalChatPresence(chatPresence))
 		x.Get("/api/external/chat-diagnostics", handlers.GetExternalChatDiagnostics(chatDiagnostics))
+		x.Get("/api/external/task-pin-diagnostics", handlers.GetExternalTaskPinDiagnostics(taskPinEvents))
 	})
 
 	srv := &http.Server{
