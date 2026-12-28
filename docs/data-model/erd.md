@@ -167,7 +167,7 @@ erDiagram
 
 | 컬럼 | 타입 | NULL | 키 |
 | --- | --- | --- | --- |
-| `id` | INTEGER | YES | PK |
+| `id` | INTEGER | NO | PK |
 | `user_id` | INTEGER | NO | FK → users.id |
 | `install` | TEXT | NO |  |
 | `seq` | INTEGER | NO |  |
