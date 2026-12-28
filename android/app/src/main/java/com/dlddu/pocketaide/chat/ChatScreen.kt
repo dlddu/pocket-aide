@@ -1,6 +1,8 @@
 package com.dlddu.pocketaide.chat
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -58,10 +60,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -121,12 +124,19 @@ private const val DISABLED_OPACITY = 0.4f
 
 @Composable
 fun ChatScreen(api: ApiClient) {
-    val viewModel: ChatViewModel = viewModel(key = "chat") { ChatViewModel(api) }
+    val context = LocalContext.current.applicationContext
+    val viewModel: ChatViewModel = viewModel(key = "chat") {
+        // The pins are this device's own, so the only store the real screen
+        // gets is the device's settings — no request carries them and no other
+        // device sees them (user decision, 2026-11-25).
+        ChatViewModel(api, SharedPreferencesChatTaskPinStore(context))
+    }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
     val taskReviewAnswer by viewModel.taskReviewAnswer.collectAsStateWithLifecycle()
     val taskTurns by viewModel.taskTurns.collectAsStateWithLifecycle()
     val taskMaterials by viewModel.taskMaterials.collectAsStateWithLifecycle()
+    val taskManualApproval by viewModel.taskManualApproval.collectAsStateWithLifecycle()
     val draft by viewModel.draft.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     // Two things on this screen outlive a fold, a rotation and a trip through
@@ -224,8 +234,8 @@ fun ChatScreen(api: ApiClient) {
             turnsOpen = false
             viewModel.dismissTaskReviewAnswer()
             viewModel.clearTaskTurns()
-        viewModel.clearTaskMaterials()
             viewModel.clearTaskMaterials()
+            viewModel.clearTaskManualApproval()
         }
     }
 
@@ -265,6 +275,11 @@ fun ChatScreen(api: ApiClient) {
         onDismissNotice = viewModel::dismissNotice,
         onDismissArchiveError = viewModel::dismissArchiveError,
         onCancelQueued = viewModel::cancelQueued,
+        onLoadOlder = viewModel::loadOlder,
+        onAttach = viewModel::attach,
+        onAttachRefused = viewModel::reportAttachmentRefusal,
+        onRemoveAttachment = viewModel::removeAttachment,
+        onDismissAttachmentError = viewModel::dismissAttachmentError,
         listState = messageList,
         memory = viewModel.scrollMemory,
         panelOpen = panel.open,
@@ -348,6 +363,7 @@ fun ChatScreen(api: ApiClient) {
         // the rule.
         filter = ChatTaskFilter(ChatTaskStatus.normaliseFilter(panel.filter.status), panel.filter.hideFinished),
         onFilterChange = viewModel::narrowTasks,
+        onTogglePin = viewModel::toggleTaskPin,
         openTask = openTask,
         onOpenTask = { task ->
             // 레일도 함께 상세 칸으로 간다 — 그 한 걸음은 `openTask` 안에 있다.
@@ -366,16 +382,14 @@ fun ChatScreen(api: ApiClient) {
             turnsOpen = false
             viewModel.dismissTaskReviewAnswer()
             viewModel.clearTaskTurns()
-        viewModel.clearTaskMaterials()
-            viewModel.clearTaskMaterials()
         },
         onCloseTask = {
             viewModel.closeTask()
             turnsOpen = false
             viewModel.dismissTaskReviewAnswer()
             viewModel.clearTaskTurns()
-        viewModel.clearTaskMaterials()
             viewModel.clearTaskMaterials()
+            viewModel.clearTaskManualApproval()
         },
         taskReviewAnswer = taskReviewAnswer,
         requestDraft = requestDraft,
@@ -413,6 +427,15 @@ fun ChatScreen(api: ApiClient) {
         // this task's answer for the same exchange signal. Retry reads anyway.
         onLoadMaterials = { openTask?.let { viewModel.loadTaskMaterials(it) } },
         onRetryMaterials = { openTask?.let { viewModel.reloadTaskMaterials(it) } },
+        manualApproval = taskManualApproval,
+        // The same one read per open task, on the same signal. Pressing the
+        // button files a request and nothing more — the approval inbox is where
+        // it is decided, and only that decision writes anything to GitHub.
+        onLoadManualApproval = { openTask?.let { viewModel.loadTaskManualApproval(it) } },
+        onRetryManualApproval = { openTask?.let { viewModel.reloadTaskManualApproval(it) } },
+        onRequestManualApproval = { target, context ->
+            openTask?.let { viewModel.requestTaskManualApproval(it, target, context) }
+        },
         // The draft is cleared only once the backend has stored the request,
         // and the next request gets a new key then; a failure leaves both as
         // they are, so the same words retry as the same request.
@@ -516,6 +539,9 @@ internal fun ChatPanes(
     onDismissNotice: () -> Unit,
     onDismissArchiveError: () -> Unit,
     onCancelQueued: () -> Unit,
+    // Defaulted like Messages' own callbacks, so a test about the task panel
+    // does not have to say anything about reading the conversation's past.
+    onLoadOlder: () -> Unit = {},
     listState: androidx.compose.foundation.lazy.LazyListState,
     // Defaulted so a caller that only exercises the panes' layout gets a memory
     // of its own, which reads as "nothing remembered" and lands at the end.
@@ -560,8 +586,15 @@ internal fun ChatPanes(
     onOpenRequests: () -> Unit = {},
     onRetryRequests: () -> Unit = {},
     onCloseRequests: () -> Unit = {},
+    // The composer's photos (AC1): one picked file in, one id out, and the
+    // message about a pick that could not be attached.
+    onAttach: (String, ByteArray?) -> Unit = { _, _ -> },
+    onAttachRefused: (ChatAttachmentError) -> Unit = {},
+    onRemoveAttachment: (String) -> Unit = {},
+    onDismissAttachmentError: () -> Unit = {},
     filter: ChatTaskFilter,
     onFilterChange: (ChatTaskFilter) -> Unit,
+    onTogglePin: (ChatTask) -> Unit,
     // The task whose detail the right pane is showing, or null for the list.
     // Resolved from the ledger each read, so a task that leaves the ledger
     // closes rather than freezing on a row that no longer exists.
@@ -584,6 +617,12 @@ internal fun ChatPanes(
     materials: ChatTaskMaterialsUiState,
     onLoadMaterials: () -> Unit,
     onRetryMaterials: () -> Unit,
+    // What the open task's pull requests are waiting on from a person, and the
+    // request the pane can file for one of them.
+    manualApproval: ChatTaskManualApprovalUiState,
+    onLoadManualApproval: () -> Unit,
+    onRetryManualApproval: () -> Unit,
+    onRequestManualApproval: (ChatManualApprovalTarget, String) -> Unit,
     onStoreRequest: () -> Unit,
 ) {
     // Opening a recorded address is the platform's own browser handoff — the
@@ -653,12 +692,17 @@ internal fun ChatPanes(
                         onDismissNotice = onDismissNotice,
                         onDismissArchiveError = onDismissArchiveError,
                         onCancelQueued = onCancelQueued,
+                        onLoadOlder = onLoadOlder,
                         listState = listState,
                         memory = memory,
                         // 레일에는 접는 토글이 없다 — 다음 칸으로 나아가는 길만 있다.
                         panelOpen = null,
                         onTogglePanel = onTogglePanel,
                         onOpenRequests = onOpenRequests,
+                        onAttach = onAttach,
+                        onAttachRefused = onAttachRefused,
+                        onRemoveAttachment = onRemoveAttachment,
+                        onDismissAttachmentError = onDismissAttachmentError,
                         // 목록이 이미 창 안에 서 있으면(넓은 창의 ② 칸) 이 길은
                         // 걷어 낸다 — 누를 수 있는데 아무 일도 않는 버튼이 된다.
                         onOpenList = if (panelShown) {
@@ -681,6 +725,7 @@ internal fun ChatPanes(
                         filter = filter,
                         onFilterChange = onFilterChange,
                         onSelect = onOpenTask,
+                        onTogglePin = onTogglePin,
                         listState = taskListState,
                     )
                 },
@@ -701,6 +746,10 @@ internal fun ChatPanes(
                             materials = materials,
                             onLoadMaterials = onLoadMaterials,
                             onRetryMaterials = onRetryMaterials,
+                            manualApproval = manualApproval,
+                            onLoadManualApproval = onLoadManualApproval,
+                            onRetryManualApproval = onRetryManualApproval,
+                            onRequestManualApproval = onRequestManualApproval,
                             onOpenArtifact = { artifact ->
                                 if (artifact.openable) uriHandler.openUri(artifact.url)
                             },
@@ -726,11 +775,16 @@ internal fun ChatPanes(
                 onDismissNotice = onDismissNotice,
                 onDismissArchiveError = onDismissArchiveError,
                 onCancelQueued = onCancelQueued,
+                onLoadOlder = onLoadOlder,
                 listState = listState,
                 memory = memory,
                 panelOpen = if (wide) panelOpen else null,
                 onTogglePanel = onTogglePanel,
                 onOpenRequests = onOpenRequests,
+                onAttach = onAttach,
+                onAttachRefused = onAttachRefused,
+                onRemoveAttachment = onRemoveAttachment,
+                onDismissAttachmentError = onDismissAttachmentError,
                 modifier = Modifier.weight(DesignTokens.Split.paneWeight),
             )
             Box(
@@ -832,11 +886,16 @@ private fun Conversation(
     onDismissNotice: () -> Unit,
     onDismissArchiveError: () -> Unit,
     onCancelQueued: () -> Unit,
+    onLoadOlder: () -> Unit,
     listState: androidx.compose.foundation.lazy.LazyListState,
     memory: ChatScrollMemory,
     panelOpen: Boolean?,
     onTogglePanel: () -> Unit,
     onOpenRequests: () -> Unit = {},
+    onAttach: (String, ByteArray?) -> Unit = { _, _ -> },
+    onAttachRefused: (ChatAttachmentError) -> Unit = {},
+    onRemoveAttachment: (String) -> Unit = {},
+    onDismissAttachmentError: () -> Unit = {},
     // 레일의 다음 칸으로 나아가는 길. 목록은 언제나 열 수 있고, 상세는 이미 고른
     // 작업이 있을 때만 — 그때는 목록을 건너뛴다.
     onOpenList: (() -> Unit)? = null,
@@ -871,8 +930,24 @@ private fun Conversation(
                 onDismiss = onDismissArchiveError,
             )
         }
-        Messages(state, Modifier.weight(1f), listState, onCancelQueued = onCancelQueued, memory = memory)
-        Composer(draft = draft, onDraftChange = onDraftChange, state = state, onSend = onSend)
+        Messages(
+            state,
+            Modifier.weight(1f),
+            listState,
+            onCancelQueued = onCancelQueued,
+            onLoadOlder = onLoadOlder,
+            memory = memory,
+        )
+        Composer(
+            draft = draft,
+            onDraftChange = onDraftChange,
+            state = state,
+            onSend = onSend,
+            onAttach = onAttach,
+            onAttachRefused = onAttachRefused,
+            onRemoveAttachment = onRemoveAttachment,
+            onDismissAttachmentError = onDismissAttachmentError,
+        )
     }
 }
 
@@ -1103,6 +1178,7 @@ internal fun Messages(
     // layout changing — folding, unfolding, or collapsing the task panel.
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
     onCancelQueued: () -> Unit = {},
+    onLoadOlder: () -> Unit = {},
     // The default is a memory of its own, which reads as "nothing remembered"
     // and lands at the end — what a caller without a conversation to return to
     // wants. The screen passes the view model's, which outlives the tab.
@@ -1111,11 +1187,25 @@ internal fun Messages(
     // The queued bubble is one more item, so following the list end (AC9)
     // reaches it too — a message held for after the reply is the newest thing
     // on screen and must not sit below the fold.
-    val count = state.messages.size + (if (state.isReplying) 1 else 0) + (if (state.queued != null) 1 else 0)
+    val bubbles = state.messages.size + (if (state.isReplying) 1 else 0) + (if (state.queued != null) 1 else 0)
+    // The row that reads the conversation's past sits at the top of the list,
+    // where the past is. It is an item like any other, so following the end has
+    // to count it — the end is the list's last index, not the last bubble.
+    //
+    // Drawn from what can actually be read rather than from hasOlder alone, so
+    // there is no handle for a page nobody can ask for; a read in flight and a
+    // read that failed keep it there, as the spinner and the retry.
+    val readsBack = state.canLoadOlder || state.isLoadingOlder || state.olderError != null
+    val leading = if (readsBack) 1 else 0
     val follows = rememberFollowsListEnd(memory)
-    FollowLatestMessage(listState, count, state.pending?.content, follows)
-    KeepReadingPosition(listState, state.messages, memory, follows)
-    if (state.hasLoaded && count == 0) {
+    FollowLatestMessage(listState, bubbles + leading, state.pending?.content, follows)
+    // The reading position is remembered as a *message*, so the memory has to
+    // be told how many items sit in front of them (AC11 · AC1 2026-11-28 개정).
+    // Without that, the row above the first bubble would make the recorded
+    // anchor and the restored index disagree by one — the conversation would
+    // come back one message off whenever the handle is on screen.
+    KeepReadingPosition(listState, state.messages, memory, follows, leading)
+    if (state.hasLoaded && bubbles == 0) {
         Box(modifier.fillMaxWidth().padding(DesignTokens.Spacing.xl), contentAlignment = Alignment.Center) {
             Text(
                 "무엇이든 물어보세요. 첫 메시지를 보내면 ChatGPT 로그인 안내가 이 대화에 나와요.",
@@ -1147,6 +1237,13 @@ internal fun Messages(
                 vertical = DesignTokens.Spacing.lg,
             ),
         ) {
+            // Keyed, like the bubbles below it, so prepending a page does not
+            // move what somebody is reading: the list finds the item it was
+            // anchored on by its key and keeps it where it was (AC1 2026-11-28
+            // 개정 · AC9 「앞선 메시지도 제자리에 있다」).
+            if (readsBack) {
+                item(key = "older") { OlderPage(state, onLoadOlder) }
+            }
             items(state.messages, key = { it.id }) { message ->
                 if (message.isMine) {
                     MyBubble(message.content, Modifier.widthIn(max = width * ME_MAX_FRACTION))
@@ -1209,6 +1306,42 @@ private fun ListEndButton(onClick: () -> Unit, modifier: Modifier) {
             tint = DesignTokens.Colors.ink(CHAT_AREA),
             modifier = Modifier.size(HEADER_ICON_SIZE),
         )
+    }
+}
+
+/**
+ * The top of the list: reading the conversation's past one page at a time.
+ *
+ * Fetching, failed (tap to try again) and «there is more» are three different
+ * things, and none of them takes the conversation off the screen — a read of
+ * the past that fails leaves exactly what was being read.
+ */
+@Composable
+private fun OlderPage(state: ChatUiState, onLoadOlder: () -> Unit) {
+    val ink = DesignTokens.Colors.ink(CHAT_AREA)
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        when {
+            state.isLoadingOlder -> CircularProgressIndicator(
+                color = ink.copy(alpha = MUTED_OPACITY),
+                strokeWidth = SPINNER_STROKE,
+                modifier = Modifier.size(SPINNER_SIZE).testTag("chat.older.loading"),
+            )
+
+            state.olderError != null -> Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
+            ) {
+                Text(
+                    state.olderError.message,
+                    style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
+                    color = DesignTokens.StatusColors.failure(),
+                    modifier = Modifier.testTag("chat.older.error"),
+                )
+                Chip("다시 시도", tag = "chat.older.retry", onClick = onLoadOlder)
+            }
+
+            else -> Chip("이전 대화 더 보기", tag = "chat.older.more", onClick = onLoadOlder)
+        }
     }
 }
 
@@ -1474,10 +1607,66 @@ private fun composerHint(state: ChatUiState): String = when {
 }
 
 @Composable
-private fun Composer(draft: String, onDraftChange: (String) -> Unit, state: ChatUiState, onSend: () -> Unit) {
+private fun Composer(
+    draft: String,
+    onDraftChange: (String) -> Unit,
+    state: ChatUiState,
+    onSend: () -> Unit,
+    onAttach: (String, ByteArray?) -> Unit = { _, _ -> },
+    onAttachRefused: (ChatAttachmentError) -> Unit = {},
+    onRemoveAttachment: (String) -> Unit = {},
+    onDismissAttachmentError: () -> Unit = {},
+) {
     val ink = DesignTokens.Colors.ink(CHAT_AREA)
-    val canSend = state.canSend && draft.isNotBlank()
+    // Words, photos, or both — a photo on its own is a message too.
+    val canSend = state.canSend && state.hasSomethingToSend(draft)
     val fieldShape = RoundedCornerShape(DesignTokens.Radius.cardLarge)
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    // The camera writes into a file this app owns, so the URI has to exist
+    // before the intent goes out and has to survive the trip.
+    var capture by remember { mutableStateOf<android.net.Uri?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        val uri = capture
+        capture = null
+        // taken is false when the person backed out of the camera — a cancel,
+        // which is not an error and says nothing.
+        if (taken && uri != null) {
+            val picked = readPickedPhoto(context, uri, "photo.jpg")
+            onAttach(picked.filename, picked.bytes)
+        }
+    }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            val (uri, _) = newCameraCaptureUri(context)
+            capture = uri
+            camera.launch(uri)
+        } else {
+            // Refusing the camera is a choice, not a fault: it is said as
+            // itself, and the draft and any photos already attached stay.
+            onAttachRefused(ChatAttachmentError.CAMERA_DENIED)
+        }
+    }
+    // The photo picker needs no permission at all — the system picker returns a
+    // URI already granted to this app (AC1's minimum-permission rule).
+    val gallery = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            val picked = readPickedPhoto(context, uri, "photo.jpg")
+            onAttach(picked.filename, picked.bytes)
+        }
+    }
+    // The document picker, filtered to the formats this build sends. A person
+    // who switches the filter to "all files" and picks a PDF is refused by what
+    // its bytes are, with a reason, rather than silently converted.
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val picked = readPickedPhoto(context, uri, "file")
+            onAttach(picked.filename, picked.bytes)
+        }
+    }
+
     Column(
         Modifier
             .fillMaxWidth()
@@ -1486,7 +1675,53 @@ private fun Composer(draft: String, onDraftChange: (String) -> Unit, state: Chat
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
     ) {
+        // What is attached, before it is sent: each chip says the name, the
+        // format and the size, and removes that one photo on tap.
+        if (state.attachments.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().testTag("chat.composer.attachments"),
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
+            ) {
+                state.attachments.forEach { attachment ->
+                    AttachmentChip(attachment = attachment, onRemove = { onRemoveAttachment(attachment.id) })
+                }
+            }
+        }
+        state.attachmentError?.let {
+            Banner(
+                it.message,
+                DesignTokens.StatusColors.failure(),
+                tag = "chat.composer.attachment.error",
+                onDismiss = onDismissAttachmentError,
+            )
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm), verticalAlignment = Alignment.Bottom) {
+            // The three ways to attach a photo. Disabled while one is uploading
+            // so two picks cannot race into the same message.
+            AttachButton(
+                label = "카메라",
+                tag = "chat.composer.attach.camera",
+                enabled = !state.isAttaching,
+                onClick = { cameraPermission.launch(android.Manifest.permission.CAMERA) },
+            )
+            AttachButton(
+                label = "갤러리",
+                tag = "chat.composer.attach.gallery",
+                enabled = !state.isAttaching,
+                onClick = {
+                    gallery.launch(
+                        androidx.activity.result.PickVisualMediaRequest(
+                            ActivityResultContracts.PickVisualMedia.ImageOnly,
+                        ),
+                    )
+                },
+            )
+            AttachButton(
+                label = "파일",
+                tag = "chat.composer.attach.files",
+                enabled = !state.isAttaching,
+                onClick = { files.launch(CHAT_ATTACHMENT_MIME_TYPES) },
+            )
             Box(
                 Modifier
                     .weight(1f)
@@ -1541,4 +1776,59 @@ private fun Composer(draft: String, onDraftChange: (String) -> Unit, state: Chat
             modifier = Modifier.testTag("chat.composer.hint"),
         )
     }
+}
+
+
+/**
+ * One attached photo, as the composer shows it before sending: the name, what
+ * format it is and how big, and a tap to take it off the message.
+ *
+ * It shows no thumbnail. The bytes are on the server by now and reading them
+ * back to draw a preview would be a second trip for a picture the person just
+ * chose and can see in their own gallery.
+ */
+@Composable
+private fun AttachmentChip(attachment: ChatAttachment, onRemove: () -> Unit) {
+    val shape = RoundedCornerShape(DesignTokens.Radius.chip)
+    Row(
+        Modifier
+            .clip(shape)
+            .background(DesignTokens.Colors.card(CHAT_AREA))
+            .border(RULE_WIDTH, DesignTokens.Colors.rule(CHAT_AREA), shape)
+            .clickable(role = Role.Button, onClick = onRemove)
+            .padding(horizontal = DesignTokens.Spacing.sm, vertical = DesignTokens.Spacing.xs)
+            .semantics { contentDescription = "첨부 제거: " + attachment.filename }
+            .testTag("chat.composer.attachment." + attachment.id),
+        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            attachment.filename + " · " + attachment.kind.uppercase() + " · " + formatAttachmentSize(attachment.bytes),
+            style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
+            color = DesignTokens.Colors.ink(CHAT_AREA).copy(alpha = CHIP_TEXT_OPACITY),
+        )
+        Text(
+            "×",
+            style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm, FontWeight.Bold),
+            color = DesignTokens.Colors.ink(CHAT_AREA),
+        )
+    }
+}
+
+/** One of the three ways to attach a photo. */
+@Composable
+private fun AttachButton(label: String, tag: String, enabled: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(DesignTokens.Radius.chip)
+    Text(
+        label,
+        style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
+        color = DesignTokens.Colors.ink(CHAT_AREA).copy(alpha = CHIP_TEXT_OPACITY),
+        modifier = Modifier
+            .alpha(if (enabled) 1f else DISABLED_OPACITY)
+            .clip(shape)
+            .background(DesignTokens.Colors.card(CHAT_AREA))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = DesignTokens.Spacing.sm, vertical = DesignTokens.Spacing.xs)
+            .testTag(tag),
+    )
 }
