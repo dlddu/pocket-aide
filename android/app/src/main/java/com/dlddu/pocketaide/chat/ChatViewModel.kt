@@ -401,6 +401,7 @@ class ChatViewModel(
     // Injected so a test can say what time a read happened at instead of
     // asserting against the wall clock.
     private val clock: () -> Instant = Instant::now,
+    pinDiagnostics: ChatTaskPinDiagnostics = NoChatTaskPinDiagnostics,
 ) : ViewModel() {
     private val _state = MutableStateFlow(ChatUiState())
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
@@ -429,6 +430,9 @@ class ChatViewModel(
 
     private val _tasks = MutableStateFlow(ChatTasksUiState())
     val tasks: StateFlow<ChatTasksUiState> = _tasks.asStateFlow()
+
+    // Watches the pins and changes nothing about them.
+    internal val pinProbe = ChatTaskPinProbe(pins, pinDiagnostics).also { it.created(_tasks.value.pinned) }
 
     private val _monitor = MutableStateFlow(ChatMonitorUiState())
     val monitor: StateFlow<ChatMonitorUiState> = _monitor.asStateFlow()
@@ -496,6 +500,10 @@ class ChatViewModel(
     // moves it too, so a page of the past that was in the air when the
     // conversation was replaced is not prepended to the new one.
     private var olderReadSeq = 0L
+
+    override fun onCleared() {
+        pinProbe.cleared()
+    }
 
     suspend fun pollWhileVisible() {
         while (coroutineContext.isActive) {
@@ -782,6 +790,7 @@ class ChatViewModel(
 
     fun narrowTasks(filter: ChatTaskFilter) {
         _panel.update { it.copy(filter = filter) }
+        pinProbe.refreshed(_tasks.value, filter.drawable(), "narrow_tasks")
     }
 
     /**
@@ -1268,7 +1277,7 @@ class ChatViewModel(
         if (current.sessionId.isEmpty()) return
         val next = if (task.id in current.pinned) current.pinned - task.id else current.pinned + task.id
         _tasks.update { it.copy(pinned = next) }
-        pins.save(current.sessionId, next)
+        pinProbe.toggle(current.sessionId, task.id, current.pinned, next) { pins.save(current.sessionId, next) }
     }
 
     /** Clears the last request's outcome once the panel has shown it. */
@@ -1491,6 +1500,7 @@ class ChatViewModel(
             // polls is not undone by the older one.
             val current = _tasks.value
             val pinned = if (current.sessionId == list.sessionId) current.pinned else pins.load(list.sessionId)
+            if (current.sessionId != list.sessionId) pinProbe.sessionChanged(current, list.sessionId, list.tasks, pinned)
             _tasks.update {
                 // A reply for another session replaces the list outright — two
                 // sessions' tasks are never shown together, and the conversation
@@ -1510,6 +1520,7 @@ class ChatViewModel(
                     lastRefreshedAt = clock(),
                 )
             }
+            pinProbe.refreshed(_tasks.value, _panel.value.filter.drawable(), "load_tasks")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1530,6 +1541,7 @@ class ChatViewModel(
                     lastRefreshedAt = null,
                 )
             }
+            pinProbe.listUnavailable(_tasks.value)
         }
     }
 

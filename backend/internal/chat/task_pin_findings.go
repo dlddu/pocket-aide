@@ -116,7 +116,9 @@ func (a *taskPinAnalysis) step(e TaskPinEvent, rest []TaskPinEvent) {
 			a.drawn(e, rest)
 		}
 	}
-	if e.Session != "" {
+	// Not on a read: the app reads a new session's pins before it says it moved
+	// there, and the move has to be compared with where it came from.
+	if e.Session != "" && e.Kind != "store_read" {
 		a.lastSession = e.Session
 	}
 }
@@ -148,9 +150,10 @@ func (a *taskPinAnalysis) write(e TaskPinEvent) {
 		f.PreviousSession = session
 		delete(a.known, session)
 	}
-	if e.Stored != nil {
+	switch {
+	case e.Stored != nil:
 		a.known[e.Session] = e.Stored
-	} else {
+	case e.Ok == nil || *e.Ok:
 		a.known[e.Session] = e.After
 	}
 	a.writer[e.Session] = e.VM

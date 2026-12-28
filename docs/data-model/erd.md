@@ -16,6 +16,7 @@ erDiagram
     users ||--o{ approval_requests : user_id
     users ||--o{ chat_attachments : user_id
     users ||--o{ chat_sessions : user_id
+    users ||--o{ chat_task_pin_events : user_id
     users ||--o{ commit_status_requests : user_id
     users ||--o{ device_tokens : user_id
     users ||--o{ external_notifications : user_id
@@ -159,6 +160,25 @@ erDiagram
 | 인덱스 | 컬럼 | UNIQUE | 조건 |
 | --- | --- | --- | --- |
 | `idx_chat_sessions_user_updated` | `user_id`, `updated_at DESC`, `id DESC` | NO | - |
+
+### `chat_task_pin_events`
+
+의미: [`chat.TaskPinEvent`](../../backend/internal/chat/task_pin_events.go)
+
+| 컬럼 | 타입 | NULL | 키 |
+| --- | --- | --- | --- |
+| `id` | INTEGER | YES | PK |
+| `user_id` | INTEGER | NO | FK → users.id |
+| `install` | TEXT | NO |  |
+| `seq` | INTEGER | NO |  |
+| `event` | TEXT | NO |  |
+| `expires_at` | INTEGER | NO |  |
+
+| 인덱스 | 컬럼 | UNIQUE | 조건 |
+| --- | --- | --- | --- |
+| `UNIQUE(chat_task_pin_events.user_id,chat_task_pin_events.install,chat_task_pin_events.seq)` | `user_id`, `install`, `seq` | YES | - |
+| `idx_chat_task_pin_events_expires` | `expires_at` | NO | - |
+| `idx_chat_task_pin_events_user` | `user_id`, `id` | NO | - |
 
 ### `commit_status_requests`
 

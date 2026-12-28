@@ -86,11 +86,10 @@ var (
 	}
 	taskPinActions = map[string]bool{"": true, "pin": true, "unpin": true}
 	taskPinReasons = map[string]bool{
-		"":                true,
-		"missing":         true, // the settings hold no pin document
-		"unreadable":      true, // they hold one that does not parse
-		"error":           true, // reading or writing them threw
-		"account_changed": true, // another account signed in on this device
+		"":           true,
+		"missing":    true, // the settings hold no pin document
+		"unreadable": true, // they hold one that does not parse
+		"error":      true, // reading or writing them threw
 	}
 )
 

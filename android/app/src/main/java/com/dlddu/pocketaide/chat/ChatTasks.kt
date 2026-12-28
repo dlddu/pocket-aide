@@ -268,6 +268,9 @@ data class ChatTaskFilter(
         return !(hideFinished && ChatTaskStatus.isFinished(task.status))
     }
 
+    /** This choice as the panel can draw it: a status it has no pill for is no choice at all. */
+    fun drawable(): ChatTaskFilter = copy(status = ChatTaskStatus.normaliseFilter(status))
+
     /** Picking the status already picked goes back to 전체, so a pill is its own way out. */
     fun toggled(status: String): ChatTaskFilter = copy(status = if (this.status == status) null else status)
 

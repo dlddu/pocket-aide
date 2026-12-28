@@ -14,7 +14,9 @@ import kotlinx.serialization.json.Json
 // device-local display choices (`prmonitor` 's open-PR filter,
 // `push/DeviceNameStore` 's device name) rather than in a request — a pin that
 // travelled would change what every device shows, and a pin in the task
-// records would change the work itself.
+// records would change the work itself. What does leave the phone is a history
+// of what happened to the pins, in digests (`ChatTaskPinDiagnostics.kt`); no
+// pin is ever read back from it.
 //
 // Pins are kept per platform session. The backend reads a conversation's tasks
 // from the signed-in user's own `chat_sessions` row and a caller cannot name
@@ -97,10 +99,37 @@ fun chatTasksPinnedFirst(tasks: List<ChatTask>, pinned: Set<String>): List<ChatT
     return up + rest
 }
 
+/**
+ * What the settings hold, and why it may not be the whole answer.
+ *
+ * [decodeChatTaskPins] starts with no pins whether there were none or they
+ * could not be read, which is right for the panel and useless for finding out
+ * where pins went.
+ */
+data class ChatTaskPinReading(val book: ChatTaskPinBook, val problem: String? = null) {
+    val readable: Boolean get() = problem == null || problem == MISSING
+
+    companion object {
+        const val MISSING = "missing"
+        const val UNREADABLE = "unreadable"
+        const val ERROR = "error"
+    }
+}
+
+fun readChatTaskPins(stored: () -> String?): ChatTaskPinReading {
+    val document = runCatching(stored).getOrElse { return ChatTaskPinReading(ChatTaskPinBook(), ChatTaskPinReading.ERROR) }
+    if (document.isNullOrBlank()) return ChatTaskPinReading(ChatTaskPinBook(), ChatTaskPinReading.MISSING)
+    return runCatching { ChatTaskPinReading(pinJson.decodeFromString(ChatTaskPinBook.serializer(), document)) }
+        .getOrElse { ChatTaskPinReading(ChatTaskPinBook(), ChatTaskPinReading.UNREADABLE) }
+}
+
 /** Where one device keeps its pins. */
 interface ChatTaskPinStore {
     fun load(sessionId: String): Set<String>
     fun save(sessionId: String, taskIds: Set<String>)
+
+    /** The whole book as it stands, for diagnostics only. */
+    fun inspect(): ChatTaskPinReading
 }
 
 class InMemoryChatTaskPinStore(private var book: ChatTaskPinBook = ChatTaskPinBook()) : ChatTaskPinStore {
@@ -109,6 +138,8 @@ class InMemoryChatTaskPinStore(private var book: ChatTaskPinBook = ChatTaskPinBo
     override fun save(sessionId: String, taskIds: Set<String>) {
         book = book.with(sessionId, taskIds)
     }
+
+    override fun inspect(): ChatTaskPinReading = ChatTaskPinReading(book)
 }
 
 /**
@@ -127,6 +158,8 @@ class SharedPreferencesChatTaskPinStore(context: Context) : ChatTaskPinStore {
     override fun save(sessionId: String, taskIds: Set<String>) {
         prefs.edit().putString(PINS_KEY, encodeChatTaskPins(book().with(sessionId, taskIds))).apply()
     }
+
+    override fun inspect(): ChatTaskPinReading = readChatTaskPins { prefs.getString(PINS_KEY, null) }
 
     private fun book(): ChatTaskPinBook = decodeChatTaskPins(prefs.getString(PINS_KEY, null))
 

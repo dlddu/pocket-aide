@@ -88,6 +88,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.dlddu.pocketaide.PocketAideApplication
 import com.dlddu.pocketaide.api.ApiClient
 import com.dlddu.pocketaide.designsystem.Area
 import com.dlddu.pocketaide.designsystem.DesignTokens
@@ -129,8 +130,13 @@ fun ChatScreen(api: ApiClient) {
         // The pins are this device's own, so the only store the real screen
         // gets is the device's settings — no request carries them and no other
         // device sees them (user decision, 2026-11-25).
-        ChatViewModel(api, SharedPreferencesChatTaskPinStore(context))
+        ChatViewModel(
+            api,
+            SharedPreferencesChatTaskPinStore(context),
+            pinDiagnostics = (context as? PocketAideApplication)?.container?.taskPinDiagnostics ?: NoChatTaskPinDiagnostics,
+        )
     }
+    LaunchedEffect(viewModel) { viewModel.pinProbe.screenEntered(viewModel.tasks.value) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
     val taskReviewAnswer by viewModel.taskReviewAnswer.collectAsStateWithLifecycle()
@@ -361,9 +367,10 @@ fun ChatScreen(api: ApiClient) {
         // value — but the guard is what says the list is never narrowed to a
         // status with no chip to press to widen it again, and that is still
         // the rule.
-        filter = ChatTaskFilter(ChatTaskStatus.normaliseFilter(panel.filter.status), panel.filter.hideFinished),
+        filter = panel.filter.drawable(),
         onFilterChange = viewModel::narrowTasks,
         onTogglePin = viewModel::toggleTaskPin,
+        onPinsDrawn = viewModel.pinProbe::drawn,
         openTask = openTask,
         onOpenTask = { task ->
             // 레일도 함께 상세 칸으로 간다 — 그 한 걸음은 `openTask` 안에 있다.
@@ -595,6 +602,7 @@ internal fun ChatPanes(
     filter: ChatTaskFilter,
     onFilterChange: (ChatTaskFilter) -> Unit,
     onTogglePin: (ChatTask) -> Unit,
+    onPinsDrawn: (ChatTasksUiState, ChatTaskFilter, Set<String>) -> Unit = { _, _, _ -> },
     // The task whose detail the right pane is showing, or null for the list.
     // Resolved from the ledger each read, so a task that leaves the ledger
     // closes rather than freezing on a row that no longer exists.
@@ -726,6 +734,7 @@ internal fun ChatPanes(
                         onFilterChange = onFilterChange,
                         onSelect = onOpenTask,
                         onTogglePin = onTogglePin,
+                        onPinsDrawn = onPinsDrawn,
                         listState = taskListState,
                     )
                 },

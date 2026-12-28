@@ -199,6 +199,38 @@ func TestASessionSwitchIsADifferenceAndNotALoss(t *testing.T) {
 	}
 }
 
+// The order the app really writes after a restart: the read comes first, and it
+// must not make the new session look like the one the app was already on.
+func TestARestartIntoANewSessionStillNamesTheOldOne(t *testing.T) {
+	h := fourPinned().
+		add(chat.TaskPinEvent{Kind: "view_model_created", VM: vmB, After: pinIDs()}).
+		add(chat.TaskPinEvent{Kind: "screen_entered", VM: vmB, After: pinIDs()}).
+		add(chat.TaskPinEvent{Kind: "store_read", Source: "load_tasks", VM: vmB, Session: newSession, After: pinIDs(1), Ok: boolRef(true)}).
+		add(chat.TaskPinEvent{Kind: "session_changed", VM: vmB, Session: newSession, After: pinIDs(1), Carried: pinIDs(2, 3)})
+	f := h.find("session_switch_difference")
+	if f == nil || f.PreviousSession != oldSession || !slices.Equal(f.Tasks, pinIDs(2, 3, 4)) || !slices.Equal(f.Carried, pinIDs(2, 3)) {
+		t.Fatalf("finding = %+v, want old → new with 2,3 still listed unmarked", f)
+	}
+	if got := h.suspected(); len(got) != 0 {
+		t.Fatalf("suspected = %+v, want none", got)
+	}
+}
+
+// What a failed write asked for was never stored, so its absence later is not
+// a second loss.
+func TestAFailedWriteDoesNotBecomeWhatIsStored(t *testing.T) {
+	h := fourPinned().
+		add(chat.TaskPinEvent{
+			Kind: "store_write", Source: "toggle_task_pin", Session: oldSession, Action: "pin", Target: pinID(5),
+			Before: pinIDs(1, 2, 3, 4), After: pinIDs(1, 2, 3, 4, 5), Ok: boolRef(false), Reason: "error",
+		}).
+		refreshed(vmA, pinIDs(1, 2, 3, 4), pinIDs(1, 2, 3, 4))
+	got := h.suspected()
+	if len(got) != 1 || got[0].Kind != "write_failed" {
+		t.Fatalf("suspected = %+v, want the failed write alone", got)
+	}
+}
+
 // A pin the filter hides, or whose task the list left out for a while, is
 // still stored and still pinned.
 func TestHiddenAndAbsentPinsAreExplained(t *testing.T) {
