@@ -193,7 +193,7 @@ func (s *TaskPinEvents) Record(ctx context.Context, userID int64, events []TaskP
 
 	var oldestOver int64
 	err = tx.QueryRowContext(ctx, `
-		SELECT id FROM chat_task_pin_events WHERE user_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?
+		SELECT id FROM chat_task_pin_events WHERE user_id = ? ORDER BY id DESC LIMIT ?, 1
 	`, userID, TaskPinPerUserCap).Scan(&oldestOver)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
