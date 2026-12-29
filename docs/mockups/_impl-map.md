@@ -1,6 +1,6 @@
 ---
 type: mockup-impl-map
-last_updated: 2026-12-19
+last_updated: 2026-12-29
 ---
 
 # 구현 ↔ 목업 매핑
@@ -67,6 +67,8 @@ last_updated: 2026-12-19
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatRail.kt` | 목업 없음 | — | 채팅 탭의 세 화면(대화·작업 목록·작업 상세)이 놓인 한 줄의 레일 — 자리 계산(`ChatRail` 객체: 단계 순서·보이는 칸·칸 폭·창을 미는 양·전환 길이)·세 칸을 한 줄에 놓고 창을 미는 `ChatRailPanes`·칸 사이 1dp 구분선(`RailPane`) — 대응 화면 목업이 없다(`_deviations.md` S22) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | 화면 | `screen-chat-text` | AI 채팅 화면 — 헤더(영역 라벨·대화 제목·메시지 수·스킬 새로고침 버튼)·말풍선(내 말 ink · AI 카드+PA 아바타·「복사」 칩·「입력 중」)·목록 우하단에 떠 있는 「맨 아래로」(끝에서 떨어졌을 때만)·입력창과 보내기 버튼·안내 줄. 헤더의 레일 걸음 두 개(「작업 목록」·「상세로 바로」)와 세션 아카이브 확인 대화상자(제목·본문·「아카이브」 버튼)도 여기서 부른다(레일의 자리 계산과 칸 배치는 `chat/ChatRail.kt` 행). 목업과 다른 점은 `_deviations.md` S10~S12(헤더 동작·보내기 버튼·생략한 요소)·S22(레일 표면)·S23(아카이브 확인 대화상자) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScroll.kt` | 비렌더링 | — | AI 채팅 메시지 목록의 자리 — 답이 길어지는 동안 목록 끝을 화면 아래에 붙이고, 사용자가 올려 읽는 중에는 자리를 지키며, 탭을 떠났다 돌아오면 읽던 메시지로 되돌리고, 「맨 아래로」를 띄울지 판정한다. 뷰를 그리지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatStop.kt` | 비렌더링 | — | AI 채팅 그만두기(진행 중인 요청 한 건을 골라 그 요청에 전할 말을 전하기) 도메인·상태 모델(내 최근 요청 목록·요청별 상태·지목 키·멱등 키·레인 구분·전달 결과·거절 사유) · `/api/chat/requests`·`/api/chat/requests/$key/stop` 호출, 오류 분류(사용자노출 한국어 문구 31건) · 화면을 그리지 않는다 — 대응 화면 목업이 없다(`_deviations.md` S19) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatStopSheet.kt` | 목업 없음 | — | 진행 중인 요청 그만두기 시트(내 최근 요청 목록·요청 고르기·그 요청에 전할 말 입력·전달·다시 시도·닫기) · 사용자노출 한국어 문구 7건 · 대응 화면 목업이 없다(`_deviations.md` S19) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatViewModel.kt` | 비렌더링 | — | AI 채팅 상태 — 대화 조회·답 대기 중 폴링·보내기·스킬 새로고침 |
 | `android/app/src/main/java/com/dlddu/pocketaide/commitstatus/CommitStatus.kt` | 비렌더링 | — | 커밋 상태 요청 도메인 — 요청 항목·상태(`CommitStatusRequestStatus`)·결정 결과(`CommitStatusDecisionOutcome`)·표시 형식(`CommitStatusFormatting`)·알림 액션(`CommitStatusNotificationAction`) 모델. 화면을 그리지 않는다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/commitstatus/CommitStatusActionReceiver.kt` | 비렌더링 | — | 시스템 알림 액션 수신기(`BroadcastReceiver`) — 커밋 상태 요청 알림의 승인·거절 인텐트를 처리한다. 화면을 그리지 않는다 |
