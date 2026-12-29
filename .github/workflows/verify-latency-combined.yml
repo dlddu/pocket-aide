@@ -1,0 +1,50 @@
+name: Verify combined latency (not for merge)
+
+on:
+  push:
+    branches: [verify/manual-approval-perf-with-552]
+
+permissions:
+  contents: read
+
+jobs:
+  latency:
+    name: latency ${{ matrix.side.name }} ${{ matrix.run }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        side:
+          - {name: before, ref: a4683c1ff152cd44de9ba91ed6e40cff855d2c06}
+          - {name: after, ref: f15112bf06d80f6b16499a753a570789911536b5}
+        run: [1, 2, 3]
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: "${{ matrix.side.ref }}"}
+      - uses: ./.github/actions/setup-go-backend
+      - run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=993
+      - run: go vet -tags=latency ./cmd/server
+      - env:
+          LATENCY_REPORT_DIR: ${{ runner.temp }}/api-latency
+        run: go test -tags=latency -count=1 -timeout=15m -run '^TestLatency' -v ./cmd/server
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: api-latency-${{ matrix.side.name }}-${{ matrix.run }}
+          path: ${{ runner.temp }}/api-latency/
+  race:
+    name: changed packages, race x20
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: "f15112bf06d80f6b16499a753a570789911536b5"}
+      - uses: ./.github/actions/setup-go-backend
+      - run: go test -race -count=20 -run 'Requests|ReadPullRequest|ManualApproval|Monitor' ./internal/chat ./internal/commitstatus ./internal/handlers
