@@ -1,6 +1,5 @@
 // What a person needs in order to review one task, gathered in one small
 // answer (PRD-AI채팅 AC10, 검토 자료).
-//
 // A task in review is read to decide something, and what that takes is: the
 // pull requests the work actually produced, what has already been settled, and
 // what is still being asked. All three are in the task's turns — and the turns
@@ -8,12 +7,10 @@
 // answer in them, which is exactly why the detail pane keeps them closed
 // (AC10). So this reads them once, keeps only the few short facts a review
 // needs, and answers from that.
-//
 // It is deliberately not part of the task list. The list is polled while the
 // panel is on screen, and folding every task's turns on every poll would be one
 // history read per task per poll — the panel would cost more the more work a
 // person has. This is one task, asked for when somebody opens it.
-//
 // What it does not do is invent any of it. The agreed turn (platform AC-N9)
 // holds `request`, `instruction`, `response`, `explanation`, `question`,
 // `choices` and `artifacts`, and that schema is not ours to extend. It has no
@@ -23,7 +20,6 @@
 // (task_materials_text.go). A paragraph of explanation that happens to read
 // like a conclusion is not a decision, and a sentence on a choice button is not
 // a trade-off.
-//
 // In particular, a request that repeats an offered sentence word for word is
 // *not* read as a decision. It is not evidence that anybody pressed the button,
 // and it is not an acceptance of anything — the same words can be typed, or
@@ -57,7 +53,6 @@ const materialsFoldMaxPages = 50
 const materialsCacheMax = 64
 
 // TaskMaterials is the review answer for one task.
-//
 // Every field here is something the records state. Absent means the records do
 // not have it, and the app says so rather than showing a blank that reads like
 // an answer.
@@ -100,7 +95,6 @@ type TaskMaterials struct {
 }
 
 // TaskArtifact is one thing the work produced, as the records name it.
-//
 // Ref is the recorded string verbatim and is always present — it is the fact.
 // URL is set only when Ref is itself an absolute http(s) address, because that
 // is the only case where there is something to open; a bare `pull/42` names no
@@ -122,7 +116,6 @@ type TaskArtifact struct {
 }
 
 // TaskDecision is one settled point, in the author's own words.
-//
 // Text is kept verbatim — this never summarises. TurnID and Source are where it
 // was written, so a reviewer can go to that exchange and read the whole thing
 // rather than taking this line's word for it.
@@ -133,7 +126,6 @@ type TaskDecision struct {
 }
 
 // TaskTradeoff is one alternative as its author weighed it.
-//
 // Pros and Cons are their own words, and an empty one means that side was not
 // written — the screen says so for that side rather than leaving a blank that
 // reads as "no drawbacks". Alternative is the name the author gave the option,
@@ -147,7 +139,6 @@ type TaskTradeoff struct {
 }
 
 // TaskOpenPoint is something the task's latest turn is still asking.
-//
 // Question is what was asked and Choices are the sentences offered as answers,
 // each of which is a sentence to send and not a permission. A point with
 // choices and no question, or a question with no choices, is the ordinary case:
@@ -159,7 +150,6 @@ type TaskOpenPoint struct {
 }
 
 // materialsFold is what has been read of one task's turns so far.
-//
 // It keeps each turn's own contribution under that turn's id rather than one
 // merged pile. That is what makes a turn being *edited* safe: the platform lets
 // a parent patch a turn in place (turn_patch), so the task's newest turn can
@@ -167,17 +157,14 @@ type TaskOpenPoint struct {
 // Re-folding that turn replaces its entry, so the new reading cannot sit beside
 // the old one as a duplicate and the old values cannot survive as facts the
 // records no longer state.
-//
 // The lists a reader sees are derived from these entries every time (see
 // materials), so nothing is cached in the shape it is displayed in.
 type materialsFold struct {
 	sessionID string
-	// facts is turn id -> what that turn contributed.
-	facts map[int64]turnFacts
+	facts     map[int64]turnFacts
 	// order is the turn ids in the order they were folded, which is the order
 	// they happened in: the platform pages turns by ascending id.
-	order []int64
-	// tail is the newest turn folded, which is what the open points come from.
+	order     []int64
 	tail      *TaskTurn
 	through   int64
 	truncated bool
@@ -193,7 +180,6 @@ type turnFacts struct {
 }
 
 // TaskMaterials gathers what userID's conversation has on one task for review.
-//
 // The session is taken from the user's own row, so a caller cannot name
 // somebody else's, and nothing here writes or wakes anything: a session with no
 // live pod answers that it cannot be read rather than answering an empty list.
@@ -276,7 +262,6 @@ func (f materialsFold) materials(out TaskMaterials) TaskMaterials {
 
 // foldTaskTurns reads the turns this fold has not seen and folds them in,
 // returning a copy of the result.
-//
 // A resumed read starts one before the newest turn it already folded, so the
 // newest turn is read again. That is deliberate: that turn is the one a parent
 // patches in place, and a walk that started strictly after it would never see a
@@ -383,8 +368,6 @@ func (e *Engine) taskTurnPage(
 	return decoded.Turns, decoded.NextCursor, nil
 }
 
-// add folds one turn in, replacing whatever that turn contributed before.
-//
 // Replacing rather than appending is what makes a patched turn correct: the new
 // reading of that turn is the whole of what it contributes now, so a pull
 // request it no longer names stops being listed and one it gained appears once.
@@ -422,7 +405,6 @@ func (f *materialsFold) add(turn *TaskTurn) {
 	}
 }
 
-// artifactOf is one recorded ref as the reader needs it.
 func artifactOf(ref string, turnID int64) TaskArtifact {
 	entry := TaskArtifact{Ref: ref, TurnID: turnID}
 	if link, repo, number, ok := pullRequestRef(ref); ok {

@@ -15,21 +15,18 @@ import (
 // records: the person's answer to that task's open review (session platform
 // AC-N7 보완, 2026-12-12). Only a task in review takes one; any other live task
 // is refused as not in review, and words for it go to the manager in chat.
-//
 // It is deliberately not a chat message. The app used to send follow-ups
 // through POST /api/chat/messages, which meant a request could not be written
 // while a reply was being composed and, once sent, lived only in the
 // conversation. Stored on the slot instead, it survives the reply, a restart
 // and a snapshot, and the parent finds it the next time it reads the task's
 // open turns.
-//
 // What it becomes changed with the ledger's retirement (platform AC-N10): a
 // person's words are now the task's **next turn** rather than a row beside it.
 // That is why there is no stored-request record to read back and no request
 // lifecycle to poll — the turn is the record, and whether it has been dealt
 // with is whether that turn has ended. Nothing here writes a task field and
 // nothing here starts a turn of the session's own.
-//
 // A task that is waiting for the person's judgement is one the session's
 // monitor has stopped looking at, so the platform sends the monitor a review
 // answer notice the moment the answer lands (platform AC-N14). It sends it once
@@ -95,7 +92,6 @@ var workRecordID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 // TaskReviewAnswerStored is the answer to storing one: the turn the request became.
 // Replayed is true when the same id had already stored the same words, which is
 // what makes the app's retry of an answer it never saw safe to send.
-//
 // There is no stored-request row here any more. The ledger kept one beside the
 // task with a lifecycle of its own (pending, claimed, reconciling, processed,
 // failed) that the app polled; the turn replaced all of it, and whether a
@@ -108,13 +104,11 @@ type TaskReviewAnswerStored struct {
 
 // CreateTaskReviewAnswer stores one request on taskID of the work records belonging
 // to the session that answers userID's own conversation.
-//
 // The session is taken from the user's own chat_sessions row, never from the
 // request, so a caller cannot leave a request on someone else's slot; and the
 // author is derived here from the authenticated user rather than taken from the
 // body, so the app cannot name who asked. The author is bookkeeping on the
 // slot — nothing there grants a tool, approval or merge on the strength of it.
-//
 // requestID is the app's idempotency key: the same id with the same text stores
 // nothing twice, and the same id with different text is a conflict rather than a
 // second request. It does not claim a turn, so a request can be stored while a
