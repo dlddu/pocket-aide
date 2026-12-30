@@ -65,8 +65,6 @@ func TestEngine_ArchivesTheSessionAnsweringTheConversation(t *testing.T) {
 	}
 }
 
-// The next message restores that very session and the conversation carries on
-// — the archive does not start a new one (PRD-1 AC4).
 func TestEngine_ArchivedConversationCarriesOnInTheSameSession(t *testing.T) {
 	store, engine, platform := newEngine(t)
 	ctx := context.Background()
@@ -226,7 +224,6 @@ func TestEngine_ArchiveHoldsTheSessionWithoutLookingLikeAReply(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("archive = %v", err)
 	}
-	// And the hold is given back, so the conversation is usable again.
 	if p := engine.Pending(1); p != nil {
 		t.Fatalf("pending = %+v after the archive; the hold must be released", p)
 	}

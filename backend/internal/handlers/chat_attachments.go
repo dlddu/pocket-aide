@@ -22,8 +22,8 @@ import (
 // a format and a digest; the only other thing that opens the file is the send,
 // which streams it to the session's pod.
 
-// maxAttachmentUploadBytes is one byte past the per-file ceiling, so the store
-// can tell "exactly at the limit" from "over it" while this bounds the body.
+// maxAttachmentUploadBytes is one byte past the per-file ceiling so that an
+// over-limit upload reaches the store, which is the one that refuses it.
 const maxAttachmentUploadBytes = chat.MaxAttachmentBytes + 1
 
 // PostChatAttachment handles POST /api/chat/attachments: one photo's bytes for
@@ -60,8 +60,7 @@ func PostChatAttachment(store *chat.Store, engine *chat.Engine) http.HandlerFunc
 }
 
 // DeleteChatAttachment handles DELETE /api/chat/attachments/{id}: a photo the
-// person took off the message before sending it. Scoped to this user's
-// conversation, so one person cannot remove another's.
+// person took off the message before sending it.
 func DeleteChatAttachment(store *chat.Store, engine *chat.Engine) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		u, ok := auth.FromContext(r.Context())
