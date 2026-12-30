@@ -122,8 +122,6 @@ func TestUploadRefusalsCarryAReason(t *testing.T) {
 		body []byte
 		want int
 	}{
-		// A PDF is a supported document now, so it goes through; what stays
-		// refused is what is neither a photo nor a readable document.
 		"pdf":           {[]byte("%PDF-1.7\n1 0 obj\nstream\nBT (A LONG ENOUGH SENTENCE HERE) Tj ET\nendstream\n"), http.StatusCreated},
 		"text document": {[]byte("계약서 초안 본문입니다. 충분히 긴 문장.\n"), http.StatusCreated},
 		"heic":          {append([]byte{0, 0, 0, 0x18}, []byte("ftypheic")...), http.StatusUnsupportedMediaType},
@@ -140,8 +138,6 @@ func TestUploadRefusalsCarryAReason(t *testing.T) {
 			if tc.want == http.StatusCreated {
 				return
 			}
-			// A refusal says why, so the composer can show it rather than
-			// reporting a success it did not have.
 			var body map[string]string
 			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body["error"] == "" {
 				t.Fatalf("refusal carries no reason: %s", rec.Body.String())
@@ -150,29 +146,23 @@ func TestUploadRefusalsCarryAReason(t *testing.T) {
 	}
 }
 
-// One person cannot name or remove another's photo. The platform sees one chat
-// tenant for everybody, so this pairing is the backend's to enforce.
 func TestAttachmentsAreScopedToTheirOwner(t *testing.T) {
 	router, _, _ := newAttachmentRouter(t)
 	mine := uploadedID(t, upload(t, router, "mine.png", photoPNG(512), 1))
 
-	// User 2 cannot send a message naming user 1's photo.
 	rec := chatDo(t, router, http.MethodPost, "/api/chat/messages",
 		map[string]any{"content": "theirs", "attachment_ids": []string{mine}}, 2)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("cross-user send status = %d, want 404 (%s)", rec.Code, rec.Body.String())
 	}
-	// Nor delete it.
 	rec = chatDo(t, router, http.MethodDelete, "/api/chat/attachments/"+mine, nil, 2)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("cross-user delete status = %d, want 404", rec.Code)
 	}
-	// The owner still can.
 	rec = chatDo(t, router, http.MethodDelete, "/api/chat/attachments/"+mine, nil, 1)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("owner delete status = %d, want 204 (%s)", rec.Code, rec.Body.String())
 	}
-	// And a removed photo cannot then be sent.
 	rec = chatDo(t, router, http.MethodPost, "/api/chat/messages",
 		map[string]any{"content": "gone", "attachment_ids": []string{mine}}, 1)
 	if rec.Code != http.StatusNotFound {
