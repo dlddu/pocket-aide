@@ -102,11 +102,11 @@ stateDiagram-v2
 
 ## 검증 대상 AC
 - AC12: 진행 중인 요청 **한 건**을 골라 그만두라고 전한다 (PRD-1: `prd-ai-chat.md`) — 아래 시나리오 11.
+- AC10 중 **검토 작업 PR 의 수동 승인 요청** (PRD-1: `prd-ai-chat.md`) — 아래 시나리오 13. 요청의 접수·승인·기록
+  자체는 승인 게이트(PRD-12 AC18~AC21, `test-approval-gate.md`)가 소유하고, 여기서는 **그것을 재사용하는 쪽**만 고정한다.
 - AC10: 작업 패널 — 보는 방식과, 기록에 남기는 요청 (PRD-1: `prd-ai-chat.md`)
   — 이 문서는 AC10 중 **작업 기록의 상태와 그 표시**만 다룬다. 같은 AC의 선택지(기록이 쓴 문장)·작업 이력(턴)·요청
   저장의 세부는 아직 시나리오가 없다(기존 공백 — 아래 「이 문서가 다루지 않는 것」).
-- AC15: 이 대화를 맡은 세션 아카이브 (PRD-1: `prd-ai-chat.md`) — 아래 시나리오 17~19.
-- AC16: 분리된 모니터의 정기 확인을 채팅 탭에서 켜고 끈다 (PRD-1: `prd-ai-chat.md`) — 아래 시나리오 20~22.
 
 ## 달성 가치
 - V9: 개발 워크플로우 인지 부하 감소 (「파악」) — 맡긴 일이 지금 어디에 서 있는지를 대화를 되짚지 않고 본다.
@@ -361,6 +361,10 @@ stateDiagram-v2
 판정 순서는 **불러오는 중 → 읽기 실패 → 빈 목록(세 가지) → 목록**이다(`ChatTaskPanel.kt`). 빈 목록 셋 중에서는
 「기록에 작업이 없음」이 먼저다 — 사용자가 칩을 골라 둔 채 기록이 비면 「아직 기록된 작업이 없어요.」가 보이고,
 되돌릴 칩을 권하지 않는다(되돌려도 보여 줄 것이 없다).
+
+「마지막 갱신 HH:MM」은 위 상태들과 **나란히 놓인 상태가 아니다** — 머리 영역에 붙는 줄이고, **행을 가져온 읽기가
+한 번이라도 있었는지**가 그릴 조건이다. 그래서 「불러오는 중」에는 없고, 목록·빈 목록 셋에는 있고, 읽기 실패 셋은
+목록을 비울 때 그 값도 함께 비우므로 없다(시나리오 14).
 
 ## 이 문서가 다루지 않는 것
 
@@ -687,9 +691,10 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   (`thePanelHasNoRequestListAndATurnOpensItsLog`), `backend/internal/chat/monitor_test.go`(`TestMonitor_ThePairedAnswerCarriesTheLaneAndNoQueue`).
 - **검증 AC**: AC11
 - **구현 상태**: **구현됨 (앱·백엔드)** — 플랫폼 읽기는 세션 플랫폼 AC-N16 이고, 그 PR 이 머지·배포된 뒤에
-  실세션에서 관측된다. 그 전까지 백엔드는 501 로 답하므로 화면은 「분리된 모니터를 두지 않아요」 경로를 보인다 —
-  이 시나리오의 1~9단계는 그 배포 뒤 관측 대상이다. 5단계의 「지금 실행에 없는 회차」는 모니터 재시작을
-  기다리지 않고 **없는 영수증으로 같은 404 경로**를 밟아 관측한다.
+  실세션에서 관측된다. 그 전까지 백엔드는 501 로 답하므로 화면은 **AC10 과 같은 경계 말**인 「이 대화의 세션은
+  작업 기록을 두지 않아요」 경로를 보인다 — 「분리된 모니터를 두지 않아요」는 `paired:false`(레인이 하나인
+  대화)의 말이지 501 의 말이 아니다. 이 시나리오의 1~9단계는 그 배포 뒤 관측 대상이다. 5단계의 「지금 실행에
+  없는 회차」는 모니터 재시작을 기다리지 않고 **없는 영수증으로 같은 404 경로**를 밟아 관측한다.
 - **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatMonitorTest.kt`,
   `backend/internal/chat/monitor_test.go`
 
@@ -786,202 +791,101 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskPanelInteractionTest.kt`
   (`aFinishedTaskOffersNoRequestBox`, `aTaskNotInReviewOffersNoAnswerBox`)
 
-### 시나리오 17: 아카이브는 확인한 그 세션에만 닿고, 다음 메시지가 그 세션을 되살린다
-- **사전 조건**: 사용자 A로 로그인. 이 대화를 맡은 codex 세션 하나(`cx1`)가 있고 그 대화의 이력(`chat_messages`)에
-  메시지가 남아 있다. `cx1` 은 아직 아카이브되지 않았다(플랫폼 상태가 `snapshot` 이 아니다).
-- **실행 단계**:
-  1. 메시지를 주고받아 대화가 살아 있는 상태를 만든다.
-  2. 채팅 화면의 「이 대화를 맡은 세션 아카이브」 버튼을 누른다.
-  3. 확인창의 문구와 그것이 지목한 세션을 본다.
-  4. 확인창에서 「아카이브」를 누른다.
-  5. 화면에 남는 아카이브 결과 문구를 본다.
-  6. 그 뒤 이 대화에 메시지를 하나 더 보낸다.
-  7. 서버가 그 메시지를 어떤 세션으로 보냈는지 본다.
-- **기대 결과**:
-  - 2단계: 확인창의 제목은 「이 대화를 맡은 세션을 아카이브할까요?」 이고 본문은 「환경을 반납하고 작업 내용은 보관해요.
-    대화 기록은 그대로이고, 다음 메시지를 보내면 이 세션이 복원되어 이어져요.」 다 — **삭제**라는 말이 없고, 무엇이
-    반납되고 무엇이 남는지가 함께 말해진다.
-  - 3단계: 확인창은 **그 세션(`cx1`)을 지목해** 떠 있다. 「지금 것 아무거나」 를 아카이브하는 길이 아니다.
-  - 4단계: 요청은 `POST /api/chat/archive` 로 **지목한 세션 id**(`{"session_id":"cx1"}`)를 실어 간다. 서버는 그 세션을
-    **로그인한 사용자의 대화 행**에서 유도한다 — 요청이 고른 세션을 그대로 믿지 않는다.
-  - 5단계: 「아카이브됨」과 아카이브 시각·크기가 보인다. 그 문구는 **플랫폼이 되읽은 값**으로 말해진다 — 앱이 마지막으로
-    누른 값을 기억해 「아카이브됨」 이라고 우기지 않는다.
-  - 6단계: 대화 이력은 그대로 남아 있다. 아카이브가 **대화 기록을 지우지 않는다**.
-  - 7단계: 그 메시지는 **같은 세션(`cx1`)으로** 나가고 새 대화가 시작되지 않는다 — 맥락이 이어진다.
-- **검증 AC**: AC15
-- **구현 상태**: 구현됨(앱·백엔드) — 백엔드가 대화 행이 가리키는 세션에 플랫폼의 명시적 스냅샷
-  (`POST /sessions/{id}/snapshot`)을 건다(`backend/internal/chat/archive.go`). 확인과 실행이 두 단계여서, 그 사이에
-  담당 세션이 바뀌면 서버가 `ErrArchiveSessionChanged` 로 거절한다. 결과는 요청이 아니라 **플랫폼에서 다시 읽은 상태**
-  (`state` 가 `snapshot` 이고 `archived` 가 참)로 말한다.
-- **관련 코드 테스트**: `backend/internal/chat/archive_test.go` —
-  `TestEngine_ArchivesTheSessionAnsweringTheConversation`,
-  `TestEngine_ArchivedConversationCarriesOnInTheSameSession`,
-  `backend/internal/handlers/chat.go` — `ArchiveChatSession`(`POST /api/chat/archive`),
-  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatViewModelTest.kt` —
-  `archiveSendsTheConfirmedSessionAndKeepsTheConversation`
 
-### 시나리오 18: 아카이브가 「하지 않는다」는 말은 실패마다 다르다
-- **사전 조건**: 사용자 A로 로그인. 이 대화가 codex 세션을 아직 한 번도 받지 않은 경우 · 답이 진행 중인 경우 ·
-  대기 메시지가 있는 경우 · 확인창을 띄운 뒤 담당 세션이 다른 세션으로 바뀐 경우 · 플랫폼에 그 세션이 이미 없는 경우 ·
-  플랫폼의 아카이브 게이트가 꺼진 경우 · 로그인 슬롯이 소진된 경우 — 를 차례로 만든다.
+### 시나리오 13: 검토 작업의 PR 이 사람 승인에서 멈춰 있으면 그 커밋에 대한 승인을 **요청만** 한다
+- **사전 조건**: 기록에 `예시-검토`(`review`)가 있고, 그 작업의 예전 턴이 `dlddu/pocket-aide#411`·`#412` 를 올렸다.
+  두 PR 모두 열려 있고 기준 브랜치 `main` 의 ruleset 이 `review/manual-approval` 을 required 로 요구한다
+  (`docs/review-policy.md`). `#411` 의 head 는 `H1`, `#412` 의 head 는 `H2` 이고 둘 다 그 context 의 status 가 없다.
+  기록에 `예시-진행`(`running`)도 있고 그 작업 역시 PR 하나를 올렸다. 같은 기록에 `예시-자동`(`review`)이 있고 그
+  PR 의 기준 브랜치는 사람 승인을 요구하지 않는다.
 - **실행 단계**:
-  1. 첫 메시지 전의 대화에서 아카이브를 시도한다.
-  2. 답이 진행 중인 대화에서 아카이브를 시도한다.
-  3. 대기 메시지가 있는 대화에서 아카이브를 시도한다.
-  4. 확인창을 띄운 뒤, 그 사이 대화의 담당 세션이 다른 세션으로 바뀐 상태에서 「아카이브」를 누른다.
-  5. 플랫폼에 그 세션이 이미 없는 상태에서 아카이브를 시도한다.
-  6. 플랫폼의 아카이브 게이트가 꺼진 환경에서 아카이브를 시도한다.
-  7. 로그인 슬롯이 소진된 상태에서 아카이브를 시도한다.
-  8. 각 시도 뒤 대화 이력과 작성 중인 입력칸을 본다.
+  1. 사용자가 `예시-검토` 로 들어가 상세 첫 화면을 읽는다(「주고받은 내용」은 펼치지 않는다).
+  2. `#411` 칸의 「수동 승인 요청」을 누른다. 답이 보이기 전에 **한 번 더** 누른다.
+  3. 화면을 나갔다가 같은 작업으로 다시 들어온다.
+  4. `#412` 칸의 「수동 승인 요청」을 누른다. 이때 서버의 GitHub 읽기가 한 번 실패하고, 사용자가 「다시 요청」을 누른다.
+  5. `#412` 에 새 커밋이 푸시돼 head 가 `H2` 에서 `H3` 로 바뀐 뒤, 사용자가 3단계에서 열어 둔 화면의 `#412` 버튼을 누른다.
+  6. 승인함 소유자가 2단계의 요청을 승인한다. 다른 사용자가 같은 요청을 승인함에서 찾아 승인해 본다.
+  7. `예시-자동` 과 `예시-진행` 의 상세를 차례로 연다.
 - **기대 결과**:
-  - 1단계: 「누를 수 없다」 — 첫 메시지 전에는 세션이 없어 아카이브가 **제시되지 않는다**(누르는 것도 아니다).
-    메시지를 먼저 보내라고 말하지 않는다 — 아직 세션이 없다는 말로 안다.
-  - 2단계: **거절**된다 — 답이 진행 중일 때는 받지 않는다. 이때 화면에 「답을 쓰는 중」 이라고 **보이지 않는다** —
-    아카이브가 잡은 점유는 답이 아니다. 다만 그 사이 보내기는 막힌다.
-  - 3단계: **거절**된다 — 대기 메시지가 있으면 받지 않는다. 다음 읽기가 그 메시지를 보내고 보내기는 세션을 복원하므로,
-    지금 요청하지 않은 일로 아카이브가 되돌려진다.
-  - 4단계: **거절**되고 그 거부는 다른 실패와 **다른 말**이다(담당 교체의 거절). 앱은 대화를 **다시 읽어** 지금 담당
-    세션을 보인다.
-  - 5단계: 「이미 사라진 세션」 이라고 말한다 — **아카이브된 것이 없고 잃은 것도 없다**. 이력은 남고 다음 메시지가 새
-    세션을 연다.
-  - 6단계: 「아카이브 꺼짐」 이라고 말한다 — 실패가 아니라 **이 환경에서는 아카이브가 꺼져 있고 세션은 그대로**,
-    데이터 손실 없음이라는 말이다.
-  - 7단계: 7단계의 것은 **로그인 슬롯 소진**(AC7 의 503)이다 — 「아카이브 꺼짐」 과 구분되는 **다른 말**로 말한다.
-  - 8단계: 어느 경우에도 **대화 이력과 작성 중인 입력은 그대로**다. 실패가 입력을 지우지 않는다.
-- **검증 AC**: AC15
-- **구현 상태**: 구현됨(앱·백엔드) — 거절마다 다른 코드와 다른 말을 준다(`backend/internal/handlers/chat.go` —
-  `chat_archive_no_session`·`chat_archive_busy`·`chat_archive_queued`·`chat_archive_session_changed`·
-  `chat_archive_session_gone`·`chat_archive_disabled`). 「아카이브 꺼짐」 은 플랫폼의 게이트가 꺼진 상태이지
-  슬롯 소진이 아니다 — 둘은 앱에서 다른 말로 갈라진다.
-- **관련 코드 테스트**: `backend/internal/chat/archive_test.go` —
-  `TestEngine_ArchiveWithNoSessionYet`,
-  `TestEngine_ArchiveWaitsForTheReplyInProgress`,
-  `TestEngine_ArchiveRefusesWithAMessageWaiting`,
-  `TestEngine_ArchiveRefusesASessionThatNoLongerAnswers`,
-  `TestEngine_ArchiveOfASessionThePlatformNoLongerHas`,
-  `TestEngine_ArchiveWhenTheGateIsOff`,
-  `TestEngine_ArchiveKeepsTheAuthPoolRefusalApart`,
-  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatViewModelTest.kt` —
-  `archiveIsNotOfferedBeforeASessionAnswersTheConversation`,
-  `archiveIsHeldWhileAReplyIsInProgressOrAMessageWaits`,
-  `archiveRefusedWhenAnotherSessionTookOverRereadsTheConversation`
+  - 1단계: 「수동 승인」 칸이 **PR 마다 하나씩 둘** 있고, 각각 `dlddu/pocket-aide#411`·`#412`, 현재 head 의 **40자 전체
+    SHA**(`H1`·`H2`), 기준 브랜치 `main`, context `review/manual-approval` 을 적는다. 버튼 아래에 「승인함에 요청만
+    올려요. 승인·머지는 하지 않고, 승인하는 사람이 결정해요.」가 있다. 이력은 여전히 접혀 있다.
+  - 2단계: 첫 누름이 `H1` 에 대한 **대기 중** 요청 한 건을 접수하고 「승인 요청을 올렸어요 · 승인함에서 승인해야 이
+    커밋에 status 가 붙어요」로 말한다. **GitHub 에는 아무것도 쓰이지 않는다**(`H1` 의 statuses 는 그대로다). 두 번째
+    누름은 **아무것도 보내지 않는다** — 앞선 요청이 나가 있는 동안 버튼이 막힌다. 접수된 요청은 끝내 **한 건**이다.
+  - 3단계: `#411` 칸에 버튼 대신 「이미 요청해 두었어요. 승인함에서 결정하면 반영돼요.」와 「대기 중인 요청 · `H1`
+    커밋」이 보인다. 다시 들어온 것만으로 **요청이 늘지 않는다**.
+  - 4단계: 첫 누름은 「PR 의 현재 head 를 읽지 못했어요. 다시 시도해요.」로 거절되고 **대기 요청을 남기지 않으며**,
+    버튼은 「다시 요청」이 된다. 「다시 요청」이 `H2` 에 대한 요청 한 건을 접수한다. 이미 승인된 커밋의 거절과 달리
+    이 거절은 **재시도할 수 있다고 구분해** 말한다.
+  - 5단계: 서버가 요청 직전 head 를 다시 읽어 `H2 ≠ H3` 를 보고 **거절하며 새 head 를 알린다**. 화면은 「이 PR 의 head 가
+    바뀌었어요. 새 커밋을 확인한 뒤 다시 요청해요.」로 말하고 다시 읽어 head 를 `H3` 로 바꾼다. `H3` 에는 **대기 중인
+    요청이 없고**(4단계의 요청이 승계되지 않는다) 자기 버튼이 있으며, 4단계의 요청은 「이전 커밋 `H2` 의 대기 중인
+    요청 · 이 head 에는 적용되지 않아요」로 그 커밋의 것으로 적힌다. 그 상태로 `H3` 에 요청하면 **커밋마다 한 건**이 된다.
+  - 6단계: 소유자의 승인에서야 PocketAide GitHub App 이 **그 요청이 적은 커밋 `H1` 과 그 context** 에 `success` 를 쓴다
+    (설명은 「수동 승인 — PocketAide 앱 승인함」, target_url 은 PR 주소). 다른 사용자의 승인함에는 그 요청이 **보이지
+    않고** 승인도 404 로 거절된다. 버튼은 어느 단계에서도 머지하지 않고 ruleset 을 우회하지 않는다.
+  - 7단계: `예시-자동` 의 칸에는 버튼이 없고 「이 PR 은 사람 승인을 요구하지 않아요」가 있다. `예시-진행` 의 칸에는
+    「검토 중인 작업에서만 요청할 수 있어요」가 있고, 열어 둔 화면에서 눌려도 서버가 409 `manual_approval_not_in_review`
+    로 거절한다. 두 경우 모두 **대기 요청이 생기지 않는다**.
+- **검증 AC**: AC10
+- **구현 상태**: 구현됨 (앱·백엔드) — 요청의 접수·승인·기록은 PRD-12 AC18~AC21 이 소유하고 이 시나리오는 그것을
+  재사용하는 쪽만 고정한다. 사람의 실제 승인(6단계 앞부분)은 승인함 쪽 시나리오가 다룬다.
+- **관련 코드 테스트**: `backend/internal/handlers/chat_manual_approval_test.go`
+  (`TestManualApprovalNamesEachPullRequestsHeadAndRequiredContext`,
+  `TestManualApprovalFilesOnePendingRequestForTheCurrentHead`,
+  `TestManualApprovalDoesNotFileASecondRequestForTheSameCommit`,
+  `TestManualApprovalDoesNotFileTwiceUnderConcurrentTaps`,
+  `TestManualApprovalRefusesAStaleHeadAndDoesNotInheritTheEarlierRequest`,
+  `TestManualApprovalRefusesACommitThatIsAlreadyApproved`,
+  `TestManualApprovalOffersNothingWhenTheRulesRequireNoHumanApproval`,
+  `TestManualApprovalIsRefusedOutsideReview`,
+  `TestManualApprovalRefusesAPullRequestTheTaskNeverProduced`,
+  `TestManualApprovalCanBeRetriedAfterAFailedRead`,
+  `TestManualApprovalRereadsTheHeadWhenTheRequestIsFiled`,
+  `TestManualApprovalRequestIsDecidedInTheExistingInbox`,
+  `TestManualApprovalCanBeAskedAgainAfterARejection`,
+  `TestManualApprovalIsRefusedOnAClosedPullRequest`,
+  `TestManualApprovalIsRefusedWhenTheRulePinsTheContextToAnotherApp`,
+  `TestManualApprovalSaysItCannotTellWithoutAppCredentials`),
+  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskManualApprovalTest.kt`
+  (`eachLinkedPullRequestCarriesItsOwnHeadAndRequiredContext`,
+  `onePressFilesOneRequestForThatCommitAndTheScreenIsReadAgain`,
+  `aSecondTapWhileTheFirstIsInFlightSendsNothing`,
+  `aSecondPressReportsTheWaitingRequestRatherThanFailing`,
+  `aMovedHeadIsRefusedAndTheEarlierCommitsRequestStaysWithThatCommit`,
+  `aFailedPressCanBeRetriedAndTheRetryFilesTheRequest`,
+  `nothingIsSentForATaskThatIsNotInReview`,
+  `reopeningTheSameTaskReadsNothingAndAsksForNothing`)
 
-### 시나리오 19: 아카이브는 transcript 를 읽지 않고, 남의 세션도 아카이브하지 않는다
-- **사전 조건**: 사용자 A로 로그인. 이 대화를 맡은 codex 세션(`cx1`)이 있고, **다른 사용자 B** 의 대화도 `cx2` 라는
-  세션을 함께 가리킨다. 플랫폼 호출 기록을 볼 수 있는 격리된(fake) 플랫폼 관측 창구가 있다.
-- **실행 단계**:
-  1. 아카이브를 한 번 실행한다.
-  2. 그 실행 동안 플랫폼에 transcript 를 조회한 호출이 있었는지 관측 창구에서 본다.
-  3. 아카이브 요청을 두 번 겹쳐 보낸다(연속 탭).
-  4. 두 요청 중 나중 것이 도착했을 때 플랫폼에 세션 스냅샷 호출이 몇 번 갔는지 본다.
-  5. 사용자 B 의 대화에서 `cx2` 를 지목해 아카이브를 시도한다(앱 화면에 없는 길이므로 API 로).
-  6. 아카이브가 실패한 뒤 작성 중인 입력칸의 글자를 본다.
-- **기대 결과**:
-  - 2단계: **transcript 조회가 0건**이다. 아카이브는 transcript 를 한 줄도 읽지 않는다 — 플랫폼의 읽기는 아카이브된
-    세션을 복원하므로, 읽으면 「조회」가 곧 「복원」이 되기 때문이다. 결과 상태는 세션 레코드에서 다시 읽는다.
-  - 3~4단계: 요청이 **겹치지 않는다**. 플랫폼에 세션 스냅샷 호출이 **한 번**만 간다.
-  - 5단계: **거절**된다 — 아카이브되지 않는다. 서버는 로그인한 사용자의 대화 행에서만 세션을 유도하므로 다른 사용자의
-    세션에 닿지 않는다.
-  - 6단계: 실패해도 **작성 중인 입력은 그대로**다.
-- **검증 AC**: AC15
-- **구현 상태**: 구현됨(앱·백엔드) — 세션은 요청이 아니라 **로그인한 사용자의 대화 행**에서 유도한다
-  (`backend/internal/chat/archive.go` — `TestEngine_ArchiveStaysInTheCallersConversation`). 아카이브는 플랫폼의
-  스냅샷 경로 하나만 쓰고 transcript 를 읽지 않는다.
-- **관련 코드 테스트**: `backend/internal/chat/archive_test.go` —
-  `TestEngine_ArchiveStaysInTheCallersConversation`,
-  `TestEngine_ArchiveHoldsTheSessionWithoutLookingLikeAReply`,
-  `TestEngine_ArchiveReportsAcceptedWhenTheReReadFails`
 
-### 시나리오 20: 정기 확인 한 줄은 「켜짐」과 「지금 확인 중」을 다르게 말하고, 꺼진 옆에는 주기가 없다
-- **사전 조건**: 사용자 A로 로그인. 이 대화에 **분리된 모니터**가 있고 그 모니터의 정기 확인이 **켜진** 회차 하나 ·
-  **꺼진** 회차 하나 · **지금 도는** 회차 하나를 준비한다.
+### 시나리오 14: 목록이 **언제 읽힌 것인지**를 화면이 말한다
+- **사전 조건**: 사용자가 넓은 창(600dp 이상)에서 패널을 열어 두었고, 기록에 작업이 1건 이상 있다. 패널은 보이는
+  동안 스스로 다시 읽는다(유휴 15초 · 답 대기 1.5초).
 - **실행 단계**:
-  1. 채팅 탭의 모니터 패널을 연다.
-  2. 정기 확인 한 줄을 읽는다(켜진 회차).
-  3. 꺼진 회차의 한 줄을 읽는다.
-  4. 지금 도는 회차의 한 줄을 읽는다.
+  1. 패널을 처음 열고, 첫 응답이 오기 전의 화면을 본다.
+  2. 목록이 그려진 뒤 칩 줄 아래를 본다.
+  3. 기기를 비행기 모드로 두거나 백엔드를 멈춰 다음 조회가 실패하게 하고, 다시 본다.
+  4. 연결을 되살려 다음 조회가 성공하면 다시 본다.
 - **기대 결과**:
-  - 2단계: 켜진 회차는 「정기 확인 켜짐」 과 함께 **주기**와 **다음 확인 시각**을 말한다(예: 「다음 03:14」).
-  - 3단계: 꺼진 회차는 「정기 확인 꺼짐 — 모니터가 스스로 다시 보지 않아요.」 이고 **주기도 다음 시각도 옆에 없다** —
-    「30분마다」가 남아 있으면 잠시 멈춘 것으로 읽힌다.
-  - 4단계: 「지금 확인 중」 은 **「켜짐」과 다른 칸**이다(켜진 회차는 대개 회차 사이에 있다). 「지금 확인 중」 이
-    「켜짐」 을 대신하지 않는다.
-- **검증 AC**: AC16
-- **구현 상태**: 구현됨(앱·백엔드) — 백엔드가 모니터 회차의 주기를 플랫폼에서 **되읽어** 그린다
-  (`backend/internal/chat/monitor_round.go` — 꺼져 있으면 `interval`·`next_run_at` 이 비어 있다).
-  안드로이드는 「정기 확인 꺼짐 — 모니터가 스스로 다시 보지 않아요.」 / 「정기 확인 켜짐」 을 그린다
-  (`android/.../chat/ChatMonitor.kt`).
-- **관련 코드 테스트**: `backend/internal/chat/monitor_round_test.go` —
-  `TestMonitorRound_ThePanelShowsWhetherTheRoundIsOn`,
-  `TestMonitorRound_AnOffRoundCarriesNoIntervalOrNextRun`,
-  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatMonitorRoundTest.kt` —
-  `an on round says how often and when next`,
-  `an off round says off and names no interval`,
-  `a round in flight says so without stopping being on`
-
-### 시나리오 21: 켜기와 끄기는 토글이 아니라, 플랫폼이 쥔 값을 되읽어 그린다
-- **사전 조건**: 사용자 A로 로그인. 이 대화에 분리된 모니터가 있고 정기 확인은 **꺼짐**이다. 플랫폼은 요청에 실린
-  **원하는 상태**를 그대로 받고 되읽는다.
-- **실행 단계**:
-  1. 「정기 확인 켜기」를 누른다.
-  2. 플랫폼에 보낸 요청의 모양을 본다(원하는 상태가 실렸는가).
-  3. 돌아온 값으로 한 줄이 다시 그려지는 것을 본다.
-  4. 「정기 확인 켜기」를 **한 번 더** 누른다.
-  5. 플랫폼이 가진 상태를 다시 읽는다.
-  6. 「정기 확인 끄기」를 누른다.
-  7. 그 뒤 회차가 더 도는지 본다.
-  8. 플랫폼이 예약을 잃은 뒤의 읽기가 어떤 말로 도착하는지 본다.
-- **기대 결과**:
-  - 2단계: 플랫폼에는 **원하는 상태**가 그대로 전달된다. 모델에게 부탁하는 것이 아니라 플랫폼의 전용 경로를 쓴다.
-  - 3단계: 화면은 **누른 값이 아니라 플랫폼이 쥔 값**을 그린다.
-  - 4~5단계: 같은 버튼을 **두 번 눌러도 토글되지 않는다** — 켜기를 두 번 눌러도 꺼지지 않는다. 플랫폼이 쥔 상태는
-    그대로다.
-  - 6~7단계: 「끄기」 뒤에는 실제로 **회차가 더 돌지 않는다**.
-  - 8단계: 플랫폼이 예약을 잃은 뒤의 읽기는 **「꺼짐」**이 되고, 앱은 **마지막으로 누른 값을 기억해 「켜짐」이라고
-    우기지 않는다**.
-- **검증 AC**: AC16
-- **구현 상태**: 구현됨(앱·백엔드) — `PUT /api/chat/monitor/round` 가 **원하는 상태**를 플랫폼에 보내고
-  **되읽은 값**을 답한다(`backend/internal/handlers/chat_monitor.go`). 그래서 두 번 눌러도 토글되지 않는다.
-- **관련 코드 테스트**: `backend/internal/chat/monitor_round_test.go` —
-  `TestMonitorRound_TurningItOnAndOffChangesWhatThePlatformHolds`,
-  `TestMonitorRound_TheDisplayFollowsThePlatformNotTheLastPress`,
-  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatMonitorRoundTest.kt` —
-  `turning the round on sends the wanted state and shows what came back`,
-  `turning the round off sends the wanted state and shows off`,
-  `pressing on twice asks for on twice`
-
-### 시나리오 22: 다섯 경계는 서로 다른 말이고, 읽지 못함은 「꺼짐」이 아니며 스위치는 프롬프트를 0건 맡긴다
-- **사전 조건**: 사용자 A로 로그인. 분리된 모니터가 없는 대화 · 정기 확인을 켤 수 없는 대화 · 채팅 세션이 깨어 있지
-  않은 대화 · 그 주기로는 돌 수 없는 대화 · 그 밖의 실패가 나는 대화 — 를 각각 준비한다. 상태를 읽지 못하게 만든
-  대화도 하나 준비한다.
-- **실행 단계**:
-  1. 분리된 모니터가 없는 대화에서 정기 확인 상태를 본다.
-  2. 상태를 읽지 못한 대화에서 그 한 줄과 스위치를 본다.
-  3. 다섯 경계가 나는 대화에서 각각의 한 줄을 읽는다.
-  4. 실패가 났을 때 읽어 둔 모니터 패널이 지워지는지 본다.
-  5. 스위치를 눌러 정기 확인을 켠다.
-  6. 그 직후 모니터 대화의 프롬프트 수와 사람 채팅의 턴 수를 센다.
-- **기대 결과**:
-  - 1단계: 「이 대화의 세션은 분리된 모니터를 두지 않아 정기 확인이 없어요.」 이고 **빈 줄이 아니다**.
-  - 2단계: 읽지 못하면 그 줄은 **이유와 함께 「알 수 없다」**이고 **스위치를 내놓지 않는다**. 「꺼짐」이 아니다 —
-    「꺼짐」은 사람이 「켜기」를 눌러 행동하는 사실이므로, 이미 돌고 있을지 모르는 회차 위에 「켜기」를 내놓으면
-    버튼이 추측이 된다.
-  - 3단계: 다섯 경계가 **서로 다른 문구**다 — 분리된 모니터 없음 / 이 대화의 세션은 정기 확인을 켜고 끌 수 없어요 /
-    채팅 세션이 깨어 있지 않아 정기 확인을 바꾸지 못했어요 / 그 주기로는 정기 확인을 돌릴 수 없어요 /
-    정기 확인을 바꾸지 못했어요(잠시 뒤 다시 시도해요).
-  - 4단계: 실패해도 **읽어 둔 패널을 지우지 않는다** — 사람이 판단 중인 상태를 가리게 되지 않는다.
-  - 5~6단계: 스위치는 모니터에 **프롬프트를 0건** 맡기고 사람의 채팅에 **턴을 0건** 만든다. 켠 회차의 첫 확인은
-    **모니터의 대화에서** 돈다.
-- **검증 AC**: AC16
-- **구현 상태**: 구현됨(앱·백엔드) — 상태를 읽지 못한 것은 `observed=false` 로 **꺼짐과 분리**되어 돌아온다
-  (`backend/internal/chat/monitor_round.go` — `Observed`/`Unobserved`). 다섯 거절은 경계마다 다른 코드다
-  (`backend/internal/handlers/chat_monitor.go` — `monitor_round_unavailable`·`monitor_round_invalid` 등).
-- **관련 코드 테스트**: `backend/internal/chat/monitor_round_test.go` —
-  `TestMonitorRound_AnUnreadableRoundIsUnobservedNotOff`,
-  `TestMonitorRound_TheSwitchTellsItsRefusalsApart`,
-  `TestMonitorRound_AConversationWithNoSessionHasNothingToSwitch`,
-  `TestMonitorRound_SwitchingWritesNoPromptAndStartsNoTurn`,
-  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatMonitorRoundTest.kt` —
-  `an unobserved round is not an off round`,
-  `the switch tells its refusals apart`,
-  `a session with no separate monitor has no round to switch`
+  - 1단계: 「마지막 갱신」 줄이 **없다**. 아직 읽어 온 것이 없으므로 말할 시각이 없고, 화면은 「불러오는 중」이다.
+  - 2단계: 「마지막 갱신 HH:MM」이 보인다. 그 시각은 **이 목록을 읽어 온 시각**이고 화면을 보는 지금 시각이
+    아니다 — 조회가 돌 때마다 그 값으로 바뀐다.
+  - 3단계: 실패는 보던 목록과 개수를 비우므로(시나리오 6) 「마지막 갱신」도 **함께 사라진다**. 오류 문구 위에
+    화면에 없는 행의 나이가 남지 않는다.
+  - 4단계: 다시 목록이 그려지고 「마지막 갱신」이 그 성공한 조회의 시각으로 돌아온다.
+  - 작업이 0건인 응답도 **읽기는 성공한 것**이므로 「아직 기록된 작업이 없어요.」와 「마지막 갱신」이 함께 보인다
+    — 빈 목록을 보는 사람이 가장 묻고 싶은 것이 「이게 지금 상태인가」다.
+- **검증 AC**: AC10
+- **구현 상태**: 구현됨(안드로이드만) — `ChatTasksUiState.lastRefreshedAt` 은 **행을 가져온 읽기**에서만 찍히고
+  (`ChatViewModel.loadTasks` 의 성공 분기), 겹친 읽기 중 진 쪽은 `taskReadSeq` 가드에서 되돌아가 시각을 건드리지
+  않으며, 실패 분기는 목록과 함께 그 값을 비운다. 패널은 값이 있을 때만 줄을 그린다(`ChatTaskPanel.kt`
+  `LastRefreshed`). 문구·형식은 「열린 PR」 시트의 「마지막 갱신 HH:MM」(PRD-10 AC5)과 같은 것을 쓴다. 패널이 없는
+  iOS 에는 이 화면이 없다. 시각은 **앱의 읽기 시각**이고 기록이 적어 둔 값이 아니다 — 턴 레코드에 「마지막으로
+  읽힌 때」라는 칸은 없고, 사람이 묻는 것은 화면이 최신인지다.
+- **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTasksTest.kt` —
+  `aReadThatDeliveredRowsStampsWhenTheListWasRead`, `anEmptyListIsStillAReadAndSaysWhen`,
+  `aFailedReadTakesTheTimeAwayWithTheList`, `aReadThatLostItsRaceStampsNothing`,
+  `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskPanelInteractionTest.kt` —
+  `theTaskListSaysWhenItWasRead`, `beforeAnyReadThereIsNoTimeOnScreen`, `anUnreadableLedgerShowsNoTimeEither`,
+  `anEmptyListStillSaysWhenItWasRead`
