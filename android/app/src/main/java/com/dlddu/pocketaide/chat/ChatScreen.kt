@@ -85,11 +85,13 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dlddu.pocketaide.api.ApiClient
+import com.dlddu.pocketaide.approvals.ApprovalDecision
 import com.dlddu.pocketaide.designsystem.Area
 import com.dlddu.pocketaide.designsystem.DesignTokens
 import com.dlddu.pocketaide.designsystem.components.AreaLabel
@@ -124,7 +126,7 @@ private const val CHIP_TEXT_OPACITY = 0.75f
 private const val DISABLED_OPACITY = 0.4f
 
 @Composable
-fun ChatScreen(api: ApiClient) {
+fun ChatScreen(api: ApiClient, onManualApprovalDecided: () -> Unit = {}) {
     val context = LocalContext.current.applicationContext
     val viewModel: ChatViewModel = viewModel(key = "chat") {
         // The pins are this device's own, so the only store the real screen
@@ -222,6 +224,11 @@ fun ChatScreen(api: ApiClient) {
     }
 
     val openTask = tasks.tasks.firstOrNull { it.id == openTaskId }
+    // Back from the approval inbox or another app, a request may have been
+    // decided there, and the task's own signal does not move for that.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        openTask?.let { viewModel.reloadTaskManualApproval(it) }
+    }
     // A task the ledger no longer carries — finished and dropped, or a session
     // we can no longer read — closes for good rather than waiting to reappear
     // under a request the user wrote against the row it used to be. Only once
@@ -432,13 +439,16 @@ fun ChatScreen(api: ApiClient) {
         onLoadMaterials = { openTask?.let { viewModel.loadTaskMaterials(it) } },
         onRetryMaterials = { openTask?.let { viewModel.reloadTaskMaterials(it) } },
         manualApproval = taskManualApproval,
-        // The same one read per open task, on the same signal. Pressing the
-        // button files a request and nothing more — the approval inbox is where
-        // it is decided, and only that decision writes anything to GitHub.
+        // The same one read per open task, on the same signal.
         onLoadManualApproval = { openTask?.let { viewModel.loadTaskManualApproval(it) } },
         onRetryManualApproval = { openTask?.let { viewModel.reloadTaskManualApproval(it) } },
         onRequestManualApproval = { target, context ->
             openTask?.let { viewModel.requestTaskManualApproval(it, target, context) }
+        },
+        onDecideManualApproval = { target, request, decision ->
+            openTask?.let {
+                viewModel.decideTaskManualApproval(it, target, request.id, decision, onManualApprovalDecided)
+            }
         },
         // The draft is cleared only once the backend has stored the request,
         // and the next request gets a new key then; a failure leaves both as
@@ -671,6 +681,7 @@ internal fun ChatPanes(
     onLoadManualApproval: () -> Unit,
     onRetryManualApproval: () -> Unit,
     onRequestManualApproval: (ChatManualApprovalTarget, String) -> Unit,
+    onDecideManualApproval: (ChatManualApprovalTarget, ChatManualApprovalRequest, ApprovalDecision) -> Unit,
     onStoreRequest: () -> Unit,
 ) {
     // Opening a recorded address is the platform's own browser handoff — the
@@ -800,6 +811,7 @@ internal fun ChatPanes(
                             onLoadManualApproval = onLoadManualApproval,
                             onRetryManualApproval = onRetryManualApproval,
                             onRequestManualApproval = onRequestManualApproval,
+                            onDecideManualApproval = onDecideManualApproval,
                             onOpenArtifact = { artifact ->
                                 if (artifact.openable) uriHandler.openUri(artifact.url)
                             },

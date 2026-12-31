@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.dlddu.pocketaide.api.ApiClient
 import com.dlddu.pocketaide.api.ApiException
 import com.dlddu.pocketaide.api.Conditional
+import com.dlddu.pocketaide.approvals.ApprovalDecision
 import com.dlddu.pocketaide.sessions.AgentSessionFormatting
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -311,7 +312,12 @@ data class ChatTaskManualApprovalUiState(
     val filedKey: ChatManualApprovalKey? = null,
     val requestError: ChatManualApprovalError? = null,
     val errorKey: ChatManualApprovalKey? = null,
+    // The request being decided, and what came of the last decision.
+    val deciding: String? = null,
+    val decided: ChatManualApprovalDecisionResult? = null,
 ) {
+    val isBusy: Boolean get() = requesting != null || deciding != null
+
     /** Read, and nothing on this task needs a person's approval. */
     val isEmpty: Boolean get() =
         hasLoaded && readError == null && approval.readable && !approval.hasAny
@@ -332,6 +338,16 @@ data class ChatTaskManualApprovalUiState(
     fun errorOf(key: ChatManualApprovalKey): ChatManualApprovalError? =
         requestError.takeIf { errorKey == key }
 }
+
+/** The request as the screen holds it now, when it can still be decided on [target]'s head. */
+private fun ChatTaskManualApprovalUiState.decidable(
+    target: ChatManualApprovalTarget,
+    requestId: String,
+): ChatManualApprovalRequest? = approval.targets
+    .firstOrNull { it.repo == target.repo && it.number == target.number && it.headSha == target.headSha }
+    ?.contexts.orEmpty()
+    .flatMap { it.requests.orEmpty() }
+    .firstOrNull { it.id == requestId && it.decidable }
 
 data class ChatTaskReviewAnswerUiState(
     val taskId: String = "",
@@ -1144,9 +1160,11 @@ class ChatViewModel(
     internal suspend fun performTaskManualApproval(
         taskId: String,
         signal: ChatTaskHistorySignal,
+        // After a press, a read already in the air may have looked before it.
+        supersede: Boolean = false,
     ): Boolean {
         val current = _taskManualApproval.value
-        if (current.isLoading && current.taskId == taskId && current.signal == signal) return false
+        if (!supersede && current.isLoading && current.taskId == taskId && current.signal == signal) return false
         val mine = ++manualApprovalReadSeq
         val sameTask = current.taskId == taskId
         // What is on screen stays while a re-read runs, and so does the outcome
@@ -1165,6 +1183,8 @@ class ChatViewModel(
             filedKey = if (sameTask) current.filedKey else null,
             requestError = if (sameTask) current.requestError else null,
             errorKey = if (sameTask) current.errorKey else null,
+            deciding = if (sameTask) current.deciding else null,
+            decided = if (sameTask) current.decided else null,
         )
         return try {
             val answer = api.chatTaskManualApproval(taskId)
@@ -1218,7 +1238,7 @@ class ChatViewModel(
     ): Boolean {
         val key = ChatManualApprovalKey(target.repo, target.number, target.headSha, context)
         val current = _taskManualApproval.value
-        if (current.requesting != null) return false
+        if (current.isBusy) return false
         // The screen disables the button for every one of these; this is the
         // guard that holds when a press gets through anyway, and the reason it
         // repeats the check rather than trusting the press.
@@ -1230,6 +1250,7 @@ class ChatViewModel(
             filedKey = null,
             requestError = null,
             errorKey = null,
+            decided = null,
         )
         return try {
             val filed = api.requestChatTaskManualApproval(
@@ -1245,7 +1266,7 @@ class ChatViewModel(
             // What the screen should now say has changed — the context is
             // waiting rather than requestable — so it is read again. The outcome
             // above survives that read.
-            performTaskManualApproval(task.id, ChatTaskHistorySignal.of(task))
+            performTaskManualApproval(task.id, ChatTaskHistorySignal.of(task), supersede = true)
             true
         } catch (e: CancellationException) {
             throw e
@@ -1265,10 +1286,71 @@ class ChatViewModel(
         }
     }
 
+    /**
+     * Approves or rejects one request the person confirmed. [onSettled] runs
+     * whatever the answer was, because a lost answer may still have decided it.
+     */
+    fun decideTaskManualApproval(
+        task: ChatTask,
+        target: ChatManualApprovalTarget,
+        requestId: String,
+        decision: ApprovalDecision,
+        onSettled: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            if (performManualApprovalDecision(task, target, requestId, decision)) onSettled()
+        }
+    }
+
+    /** Whether a decision was sent. */
+    internal suspend fun performManualApprovalDecision(
+        task: ChatTask,
+        target: ChatManualApprovalTarget,
+        requestId: String,
+        decision: ApprovalDecision,
+    ): Boolean {
+        val current = _taskManualApproval.value
+        if (current.isBusy || current.taskId != task.id) return false
+        val request = current.decidable(target, requestId)
+        if (request == null) {
+            // The dialog outlived what it was about.
+            _taskManualApproval.value = current.copy(
+                decided = ChatManualApprovalDecisionResult(
+                    "그 사이 요청이나 커밋이 바뀌어 결정하지 않았어요.", failed = true, target = target.label,
+                ),
+            )
+            return false
+        }
+        _taskManualApproval.value = current.copy(
+            deciding = requestId,
+            filed = null, filedKey = null, requestError = null, errorKey = null, decided = null,
+        )
+        val result = try {
+            val got = api.decideChatTaskManualApproval(task.id, target, request, decision)
+            ChatManualApprovalDecisionResult(
+                if (got.status == "APPROVED") "승인했어요." else "거절했어요.",
+                failed = false,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            chatManualApprovalDecisionResult(e)
+        }
+        // The pane may have moved to another task while this was in the air.
+        if (_taskManualApproval.value.taskId == task.id) {
+            _taskManualApproval.update { it.copy(deciding = null, decided = result.copy(target = target.label)) }
+            performTaskManualApproval(task.id, ChatTaskHistorySignal.of(task), supersede = true)
+        }
+        return true
+    }
+
     /** Clears the last press's outcome once the pane has shown it. */
     fun dismissTaskManualApproval() {
         _taskManualApproval.update {
-            it.copy(filed = null, filedKey = null, requestError = null, errorKey = null)
+            it.copy(
+                filed = null, filedKey = null, requestError = null, errorKey = null,
+                decided = null,
+            )
         }
     }
 

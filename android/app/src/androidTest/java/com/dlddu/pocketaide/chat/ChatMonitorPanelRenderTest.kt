@@ -121,6 +121,7 @@ class ChatMonitorPanelRenderTest {
                     onLoadManualApproval = {},
                     onRetryManualApproval = {},
                     onRequestManualApproval = { _, _ -> },
+                    onDecideManualApproval = { _, _, _ -> },
                     onStoreRequest = {},
                 )
             }

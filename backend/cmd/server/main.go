@@ -237,6 +237,10 @@ func main() {
 			handlers.GetChatTaskManualApproval(chatEngine, commitStatusReviewer, commitStatusStore))
 		p.Post("/api/chat/tasks/{taskID}/manual-approval-requests",
 			handlers.PostChatTaskManualApprovalRequest(chatEngine, commitStatusReviewer, commitStatusStore, approvalStore))
+		p.Post("/api/chat/tasks/{taskID}/manual-approval-requests/{requestID}/approve",
+			handlers.ApproveChatTaskManualApprovalRequest(chatEngine, commitStatusReviewer, commitStatusDecider))
+		p.Post("/api/chat/tasks/{taskID}/manual-approval-requests/{requestID}/reject",
+			handlers.RejectChatTaskManualApprovalRequest(chatEngine, commitStatusReviewer, commitStatusDecider))
 		// Where the separate monitor stands, and one of its turns. The first is
 		// passive like the task reads beside it; the second reads the monitor's
 		// own conversation and so is a person's explicit gesture, never

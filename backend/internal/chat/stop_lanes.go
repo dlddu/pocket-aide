@@ -73,14 +73,13 @@ type stopTarget struct {
 var ErrRequestNotNamed = errors.New("that request is not one this conversation can name now")
 
 // monitorInFlight is the monitor lane's rows for the picker, read from the work
-// monitor view this conversation can already read (AC11). It adds no platform
-// call beyond the one the panel already makes.
+// monitor view this conversation can already read (AC11), for one platform call.
 //
 // observed reports whether the monitor answered about itself. A false observed
 // with no rows is not "nothing is handed over" — it is "the monitor did not
 // say", and the caller must keep those apart.
 func (e *Engine) monitorInFlight(ctx context.Context, sessionID string) (rows []InFlightRequest, observed bool, err error) {
-	monitor, err := e.monitorOf(ctx, sessionID)
+	monitor, err := e.monitorLanesOf(ctx, sessionID)
 	if err != nil {
 		return nil, false, err
 	}
