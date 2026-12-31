@@ -46,6 +46,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.dlddu.pocketaide.BuildConfig
 import com.dlddu.pocketaide.PocketAideApplication
 import com.dlddu.pocketaide.affirmations.AffirmationsScreen
 import com.dlddu.pocketaide.chat.ChatScreen
@@ -58,6 +59,9 @@ import com.dlddu.pocketaide.prmonitor.PrMonitorScreen
 import com.dlddu.pocketaide.push.PushDeepLink
 import com.dlddu.pocketaide.routines.RoutinesScreen
 import com.dlddu.pocketaide.weather.WeatherScreen
+import com.dlddu.pocketaide.appupdate.AppUpdateBanner
+import com.dlddu.pocketaide.appupdate.AppUpdatePolling
+import com.dlddu.pocketaide.appupdate.UpdateState
 import com.dlddu.pocketaide.auth.AuthBrowser
 import com.dlddu.pocketaide.designsystem.Area
 import com.dlddu.pocketaide.designsystem.DesignTokens
@@ -145,20 +149,26 @@ private fun SignedInRoot(auth: AuthViewModel, pushDenied: Boolean) {
         approvals.load()
         commitStatuses.load()
     }
+    AppUpdatePolling(container.appUpdater, enabled = BuildConfig.DIRECT_UPDATE)
+    val update by container.appUpdater.state.collectAsStateWithLifecycle()
     BackHandler(enabled = selected.isInMore) { selected = RootTab.More }
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
             topBar = {
-                if (pushDenied) {
-                    PushDeniedBanner(
-                        onClick = {
-                            context.startActivity(
-                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
-                            )
-                        },
-                    )
+                // An empty bar would make Scaffold drop the status bar inset.
+                if (pushDenied || update != UpdateState.Idle) Column {
+                    if (pushDenied) {
+                        PushDeniedBanner(
+                            onClick = {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+                                )
+                            },
+                        )
+                    }
+                    AppUpdateBanner(container.appUpdater, update, if (pushDenied) Modifier else Modifier.statusBarsPadding())
                 }
             },
             bottomBar = {

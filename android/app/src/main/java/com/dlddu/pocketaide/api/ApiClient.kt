@@ -4,6 +4,7 @@ import com.dlddu.pocketaide.auth.TokenRefresher
 import com.dlddu.pocketaide.auth.TokenStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
@@ -16,6 +17,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
 import java.io.IOException
 
 sealed class ApiException(message: String, cause: Throwable? = null) : Exception(message, cause) {
@@ -129,6 +131,41 @@ class ApiClient(
         authenticated: Boolean = true,
     ): O = decode(response, send("POST", path, bytes.toRequestBody(OCTET_STREAM_MEDIA_TYPE), authenticated))
 
+    /** GETs a file into [into], refusing more than [maxBytes]; a failure to write is a plain [IOException]. */
+    suspend fun download(path: String, into: File, maxBytes: Long, onProgress: (Long) -> Unit) {
+        refreshIfExpired()
+        val builder = Request.Builder().url(url(path))
+        tokenStore.load()?.accessToken?.let { builder.header("Authorization", "Bearer $it") }
+        withContext(Dispatchers.IO) {
+            val response = try {
+                http.newCall(builder.build()).execute()
+            } catch (e: IOException) {
+                throw ApiException.Transport(e)
+            }
+            response.use {
+                if (!it.isSuccessful) throw ApiException.BadStatus(it.code, "")
+                val source = it.body?.byteStream() ?: throw ApiException.BadStatus(it.code, "")
+                into.outputStream().use { out ->
+                    val buffer = ByteArray(DOWNLOAD_BUFFER_BYTES)
+                    var total = 0L
+                    while (true) {
+                        ensureActive()
+                        val read = try {
+                            source.read(buffer)
+                        } catch (e: IOException) {
+                            throw ApiException.Transport(e)
+                        }
+                        if (read < 0) break
+                        total += read
+                        if (total > maxBytes) break
+                        out.write(buffer, 0, read)
+                        onProgress(total)
+                    }
+                }
+            }
+        }
+    }
+
     suspend inline fun <reified T> get(path: String, authenticated: Boolean = true): T =
         get(path, serializer<T>(), authenticated)
 
@@ -227,6 +264,7 @@ class ApiClient(
 
     companion object {
         private const val REFRESH_LEEWAY_MILLIS = 30_000L
+        private const val DOWNLOAD_BUFFER_BYTES = 64 * 1024
         private val JSON_MEDIA_TYPE = "application/json".toMediaType()
         private val OCTET_STREAM_MEDIA_TYPE = "application/octet-stream".toMediaType()
 

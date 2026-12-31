@@ -12,6 +12,8 @@ fun config(name: String, default: String = ""): String =
 
 fun quoted(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
+val directUpdate = config("directUpdate", "false").toBoolean()
+
 android {
     namespace = "com.dlddu.pocketaide"
     compileSdk = 36
@@ -25,6 +27,7 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+        buildConfigField("boolean", "DIRECT_UPDATE", "$directUpdate")
         buildConfigField("String", "FIREBASE_PROJECT_ID", quoted(config("firebaseProjectId", "dlddu-play-console")))
         buildConfigField("String", "FIREBASE_API_KEY", quoted(config("firebaseApiKey")))
         buildConfigField("String", "FIREBASE_SENDER_ID", quoted(config("firebaseSenderId", "657421381831")))
@@ -76,6 +79,14 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+    }
+}
+
+if (directUpdate) {
+    androidComponents {
+        onVariants { variant ->
+            variant.sources.manifests.addStaticManifestFile("src/directUpdate/AndroidManifest.xml")
+        }
     }
 }
 
