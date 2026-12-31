@@ -28,6 +28,16 @@ func sentAttachment(filename, kind string, bytes int64) chat.Attachment {
 	}
 }
 
+// latest is the read a screen opening on the conversation makes.
+func latest(t *testing.T, store *chat.Store, convID int64) []chat.Message {
+	t.Helper()
+	page, err := store.LatestMessages(context.Background(), 1, convID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return page.Messages
+}
+
 func TestSentMessageRemembersWhatItCarried(t *testing.T) {
 	store, _, _ := newAttachments(t)
 	ctx := context.Background()
@@ -50,11 +60,8 @@ func TestSentMessageRemembersWhatItCarried(t *testing.T) {
 		t.Error("the digest is what tells two files of one name apart")
 	}
 
-	// And the re-open: a fresh read of the whole conversation.
-	msgs, err := store.Messages(ctx, 1, convID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// And the re-open: a fresh read of the newest page.
+	msgs := latest(t, store, convID)
 	if len(msgs) != 1 {
 		t.Fatalf("want 1 message, got %d", len(msgs))
 	}
@@ -82,10 +89,7 @@ func TestSentAttachmentsKeepTheirOrder(t *testing.T) {
 			t.Fatalf("attachment %d should be %s, got %s", i, name, msg.Attachments[i].Filename)
 		}
 	}
-	msgs, err := store.Messages(ctx, 1, convID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	msgs := latest(t, store, convID)
 	for i, name := range want {
 		if msgs[0].Attachments[i].Filename != name {
 			t.Fatalf("re-read %d should be %s, got %s", i, name, msgs[0].Attachments[i].Filename)
@@ -113,10 +117,7 @@ func TestTheRecordOutlivesTheTransferCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	msgs, err := store.Messages(ctx, 1, convID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	msgs := latest(t, store, convID)
 	if len(msgs[0].Attachments) != 1 {
 		t.Fatalf("the record must survive the file, got %+v", msgs[0].Attachments)
 	}
@@ -162,10 +163,7 @@ func TestAMessageWithNoFilesCarriesNoRecord(t *testing.T) {
 	if _, err := store.AppendReply(ctx, 1, convID, "네", false); err != nil {
 		t.Fatal(err)
 	}
-	msgs, err := store.Messages(ctx, 1, convID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	msgs := latest(t, store, convID)
 	for _, m := range msgs {
 		if len(m.Attachments) != 0 {
 			t.Errorf("%s message should carry nothing, got %+v", m.Role, m.Attachments)
@@ -189,7 +187,7 @@ func TestTheIncrementalReadCarriesTheRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	newer, err := store.MessagesAfter(ctx, 1, convID, first.ID)
+	newer, err := store.MessagesAfter(ctx, 1, convID, first.ID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,5 +196,98 @@ func TestTheIncrementalReadCarriesTheRecord(t *testing.T) {
 	}
 	if len(newer[0].Attachments) != 1 || newer[0].Attachments[0].Filename != "note.txt" {
 		t.Fatalf("the incremental read should name the file, got %+v", newer[0].Attachments)
+	}
+}
+
+// Scrolling back reads the conversation a page at a time, and every page has
+// to name its own files — and only its own.
+func TestEachPageCarriesItsOwnRecords(t *testing.T) {
+	store, _, _ := newAttachments(t)
+	ctx := context.Background()
+	convID := attachConvID(t, store, 1)
+
+	for _, name := range []string{"old.png", "mid.pdf", "new.txt"} {
+		if _, err := store.AppendRequest(ctx, 1, convID, "", "t", 1, sentAttachment(name, "text", 8)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.AppendReply(ctx, 1, convID, "네", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	page, err := store.LatestMessages(ctx, 1, convID, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"new.txt", "mid.pdf", "old.png"} {
+		if len(page.Messages) != 2 {
+			t.Fatalf("want a page of 2, got %d", len(page.Messages))
+		}
+		sent, reply := page.Messages[0], page.Messages[1]
+		if len(sent.Attachments) != 1 || sent.Attachments[0].Filename != want {
+			t.Fatalf("page should name %s once, got %+v", want, sent.Attachments)
+		}
+		if len(reply.Attachments) != 0 {
+			t.Errorf("a reply carries nothing, got %+v", reply.Attachments)
+		}
+		if !page.HasMore {
+			break
+		}
+		if page, err = store.MessagesBefore(ctx, 1, convID, page.PrevCursor, 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if page.HasMore {
+		t.Fatal("three pages should reach the start of the conversation")
+	}
+}
+
+// Photos with no words, sent while a reply is running: they wait, go out when
+// it ends, and the history names them in order after the transfer copies are
+// gone.
+func TestAQueuedFileOnlyMessageIsSentAndRemembered(t *testing.T) {
+	store, engine, platform, attachments := newAttachingEngine(t)
+	ctx := context.Background()
+	convID := attachConvID(t, store, 1)
+
+	release := holdReplies(t, platform)
+	if _, err := engine.Send(ctx, 1, "first"); err != nil {
+		t.Fatal(err)
+	}
+	one, err := attachments.Put(ctx, 1, convID, "one.png", bytes.NewReader(syntheticPNG(512)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, err := attachments.Put(ctx, 1, convID, "two.txt", bytes.NewReader([]byte("synthetic note")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, queued, err := engine.Queue(ctx, 1, "", one, two); err != nil || queued == nil {
+		t.Fatalf("Queue = %v, err %v; want it waiting", queued, err)
+	}
+	waiting, err := store.GetQueued(ctx, 1, convID)
+	if err != nil || waiting == nil || len(waiting.AttachmentIDs) != 2 {
+		t.Fatalf("GetQueued = %+v, err %v; want the two files waiting", waiting, err)
+	}
+
+	release()
+	engine.Wait()
+	if digests := platform.lastWriteAttachments(); len(digests) != 2 {
+		t.Fatalf("the dequeued write named %v, want both files", digests)
+	}
+	for _, a := range []chat.Attachment{one, two} {
+		if err := attachments.Delete(ctx, 1, convID, a.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var got []string
+	for _, m := range latest(t, store, convID) {
+		for _, a := range m.Attachments {
+			got = append(got, a.Filename)
+		}
+	}
+	if len(got) != 2 || got[0] != "one.png" || got[1] != "two.txt" {
+		t.Fatalf("history names %v, want one.png then two.txt", got)
 	}
 }

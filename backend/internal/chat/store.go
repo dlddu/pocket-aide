@@ -175,44 +175,125 @@ func (s *Store) GetSession(ctx context.Context, userID, id int64) (Session, erro
 	return out, nil
 }
 
-// Messages returns a session's messages oldest first. A limit > 0 keeps only
-// the most recent limit messages (still oldest first).
-func (s *Store) Messages(ctx context.Context, userID, sessionID int64, limit int) ([]Message, error) {
-	if _, err := s.GetSession(ctx, userID, sessionID); err != nil {
-		return nil, err
-	}
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+messageColumns+` FROM chat_messages WHERE session_id = ? ORDER BY id`, sessionID)
-	out, err := scanMessages(rows, err)
-	if err != nil {
-		return nil, err
-	}
-	if limit > 0 && len(out) > limit {
-		out = out[len(out)-limit:]
-	}
-	if err := loadAttachments(ctx, s.db, sessionID, 0, out); err != nil {
-		return nil, err
-	}
-	return out, nil
+// MessagePage is one page of a conversation, oldest first — the shape every
+// read of the messages answers in.
+//
+// HasMore is whether the conversation has messages before the page's first
+// one, and PrevCursor is the id to ask for that page by. They are left out
+// when there is nothing before the page, so a reader that has reached the
+// start of the conversation is told so rather than offered another read.
+type MessagePage struct {
+	Messages   []Message `json:"messages"`
+	HasMore    bool      `json:"has_more,omitempty"`
+	PrevCursor int64     `json:"prev_cursor,omitempty"`
 }
 
-// MessagesAfter returns a session's messages whose id is greater than afterID, oldest first.
-func (s *Store) MessagesAfter(ctx context.Context, userID, sessionID, afterID int64) ([]Message, error) {
+// MessagePageLimit is the page a read gets when it names no size, and
+// MessagePageLimitMax is the largest it may name.
+//
+// The chat tab is one conversation that only grows (AC4), so there is no read
+// of it that is not a page: a whole-conversation read cost more with every
+// turn and was megabytes on a long one (PRD-AI채팅.AC1, 2026-11-28 개정).
+const (
+	MessagePageLimit    = 50
+	MessagePageLimitMax = 200
+)
+
+// LatestMessages returns the newest page of a session's messages, oldest
+// first — what a screen opening on the conversation shows.
+func (s *Store) LatestMessages(ctx context.Context, userID, sessionID int64, limit int) (MessagePage, error) {
+	if _, err := s.GetSession(ctx, userID, sessionID); err != nil {
+		return MessagePage{}, err
+	}
+	limit = messagePageLimit(limit)
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+messageColumns+` FROM chat_messages WHERE session_id = ? ORDER BY id DESC LIMIT ?`,
+		sessionID, limit+1)
+	newestFirst, err := scanMessages(rows, err)
+	if err != nil {
+		return MessagePage{}, err
+	}
+	page := pageOf(newestFirst, limit)
+	if err := loadAttachments(ctx, s.db, sessionID, page.Messages); err != nil {
+		return MessagePage{}, err
+	}
+	return page, nil
+}
+
+// MessagesBefore returns the page of a session's messages right before
+// beforeID, oldest first — the page a reader scrolling back asks for next.
+func (s *Store) MessagesBefore(ctx context.Context, userID, sessionID, beforeID int64, limit int) (MessagePage, error) {
+	if _, err := s.GetSession(ctx, userID, sessionID); err != nil {
+		return MessagePage{}, err
+	}
+	limit = messagePageLimit(limit)
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+messageColumns+` FROM chat_messages WHERE session_id = ? AND id < ? ORDER BY id DESC LIMIT ?`,
+		sessionID, beforeID, limit+1)
+	newestFirst, err := scanMessages(rows, err)
+	if err != nil {
+		return MessagePage{}, err
+	}
+	page := pageOf(newestFirst, limit)
+	if err := loadAttachments(ctx, s.db, sessionID, page.Messages); err != nil {
+		return MessagePage{}, err
+	}
+	return page, nil
+}
+
+// MessagesAfter returns a session's messages whose id is greater than afterID,
+// oldest first, at most one page of them.
+//
+// The page carries no HasMore: what is left over here is *newer* than the
+// page, and the reader finds it by continuing from the page's last id on its
+// next read — the same cursor it already keeps. Saying "there is more" in a
+// field that means "more before this" would point the wrong way.
+func (s *Store) MessagesAfter(ctx context.Context, userID, sessionID, afterID int64, limit int) ([]Message, error) {
 	if _, err := s.GetSession(ctx, userID, sessionID); err != nil {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+messageColumns+` FROM chat_messages WHERE session_id = ? AND id > ? ORDER BY id`, sessionID, afterID)
+		`SELECT `+messageColumns+` FROM chat_messages WHERE session_id = ? AND id > ? ORDER BY id LIMIT ?`,
+		sessionID, afterID, messagePageLimit(limit))
 	out, err := scanMessages(rows, err)
 	if err != nil {
 		return nil, err
 	}
 	// The incremental read carries them too: a message first seen here is a
 	// message the screen will keep, and it has to arrive whole.
-	if err := loadAttachments(ctx, s.db, sessionID, afterID, out); err != nil {
+	if err := loadAttachments(ctx, s.db, sessionID, out); err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+func messagePageLimit(limit int) int {
+	switch {
+	case limit <= 0:
+		return MessagePageLimit
+	case limit > MessagePageLimitMax:
+		return MessagePageLimitMax
+	default:
+		return limit
+	}
+}
+
+// pageOf turns the rows of a page read — newest first, one more than the page
+// holds — into the page itself. That one extra row is how the DB answers
+// "is there more before this" in the same read, instead of a second count
+// over a conversation that only grows.
+func pageOf(newestFirst []Message, limit int) MessagePage {
+	page := MessagePage{Messages: []Message{}, HasMore: len(newestFirst) > limit}
+	if page.HasMore {
+		newestFirst = newestFirst[:limit]
+	}
+	for i := len(newestFirst) - 1; i >= 0; i-- {
+		page.Messages = append(page.Messages, newestFirst[i])
+	}
+	if page.HasMore {
+		page.PrevCursor = page.Messages[0].ID
+	}
+	return page
 }
 
 // RequestsWithReceipt returns the session's most recent user messages that
@@ -274,34 +355,36 @@ type MessageAttachment struct {
 }
 
 // loadAttachments fills in what each of these messages carried, in one query
-// rather than one per message: a conversation re-read is the whole history,
-// and a query per bubble would be hundreds of them.
+// rather than one per message: a page is up to MessagePageLimitMax messages,
+// and a query per bubble would be that many round trips.
 //
-// The session is named rather than the messages, so the SQL is one fixed
-// statement instead of an `IN (?,?,…)` built per call — a shape a reader can
-// see whole, and the one the data-model check reads. afterID narrows it the
-// same way the incremental read is narrowed; 0 is the whole session.
-//
-// A limited read asks for the session's rows and keeps the ones belonging to
-// the messages it kept. That over-fetches for the first page of a long
-// conversation, by a handful of rows of a few dozen bytes each — cheaper than
-// the per-message query it replaces, and the limit path is what opens a chat.
-func loadAttachments(ctx context.Context, q queryer, sessionID, afterID int64, msgs []Message) error {
+// The session and the page's id range are named rather than the messages, so
+// the SQL is one fixed statement instead of an `IN (?,?,…)` built per call — a
+// shape a reader can see whole, and the one the data-model check reads. The
+// range is what keeps it to the page: the conversation only grows (AC4), and
+// a page must not pay for the files of the messages it does not show.
+func loadAttachments(ctx context.Context, q queryer, sessionID int64, msgs []Message) error {
 	at := make(map[int64]int, len(msgs))
+	var first, last int64
 	for i, m := range msgs {
 		// Only a user's own message can carry anything, so a page of replies
 		// asks nothing at all.
-		if m.Role == RoleUser {
-			at[m.ID] = i
+		if m.Role != RoleUser {
+			continue
 		}
+		if len(at) == 0 {
+			first, last = m.ID, m.ID
+		}
+		first, last = min(first, m.ID), max(last, m.ID)
+		at[m.ID] = i
 	}
 	if len(at) == 0 {
 		return nil
 	}
 	rows, err := q.QueryContext(ctx,
 		`SELECT message_id, filename, kind, bytes, sha256 FROM chat_message_attachments
-		 WHERE message_id IN (SELECT id FROM chat_messages WHERE session_id = ? AND id > ?)
-		 ORDER BY message_id, position`, sessionID, afterID)
+		 WHERE message_id IN (SELECT id FROM chat_messages WHERE session_id = ? AND id >= ? AND id <= ?)
+		 ORDER BY message_id, position`, sessionID, first, last)
 	if err != nil {
 		return fmt.Errorf("list chat message attachments: %w", err)
 	}
@@ -499,11 +582,19 @@ func (s *Store) GetQueued(ctx context.Context, userID, sessionID int64) (*Queued
 	if err != nil {
 		return nil, fmt.Errorf("get queued message: %w", err)
 	}
-	if !content.Valid || content.String == "" {
+	if !queuedWaiting(content, attachments) {
 		return nil, nil
 	}
 	return &QueuedMessage{ID: id.String, Content: content.String, QueuedAt: queuedAt.Int64,
 		AttachmentIDs: decodeAttachmentIDs(attachments)}, nil
+}
+
+// queuedWaiting reports whether a session row holds a waiting message. Files
+// with no words are one: reading empty content alone as "nothing waiting"
+// dropped a photo-only message sent during a reply — never delivered, and
+// absent from the history.
+func queuedWaiting(content, attachments sql.NullString) bool {
+	return content.Valid && (content.String != "" || len(decodeAttachmentIDs(attachments)) > 0)
 }
 
 // SetQueued holds content for after the session's turn in progress ends. It
@@ -555,7 +646,7 @@ func (s *Store) TakeQueued(ctx context.Context, userID, sessionID int64) (*Queue
 	if err != nil {
 		return nil, fmt.Errorf("get queued message: %w", err)
 	}
-	if !content.Valid || content.String == "" {
+	if !queuedWaiting(content, attachments) {
 		return nil, nil
 	}
 	if _, err := tx.ExecContext(ctx,
