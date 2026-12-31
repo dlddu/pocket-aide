@@ -82,17 +82,7 @@ struct PocketAideApp: App {
             showsWeather = false
             selectedTab = .scratchpad
         case "pr-monitor":
-            showsWeather = false
-            if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
-               let raw = comps.queryItems?.first(where: { $0.name == "eventId" })?.value,
-               let parsed = Int64(raw) {
-                highlightedEventID = parsed
-            } else {
-                highlightedEventID = nil
-            }
-            selectedTab = .prMonitor
-            NSLog("[PocketAideApp] selectedTab set to .prMonitor, highlightedEventID=%@",
-                  highlightedEventID.map(String.init) ?? "<nil>")
+            openPRMonitor(url)
         case "approvals":
             showsWeather = false
             openedApprovalID = ApprovalPushPayload.approvalID(fromDeepLink: url)
@@ -111,6 +101,15 @@ struct PocketAideApp: App {
         default:
             break
         }
+    }
+
+    private func openPRMonitor(_ url: URL) {
+        showsWeather = false
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+        highlightedEventID = query?.first { $0.name == "eventId" }?.value.flatMap { Int64($0) }
+        selectedTab = .prMonitor
+        NSLog("[PocketAideApp] selectedTab set to .prMonitor, highlightedEventID=%@",
+              highlightedEventID.map(String.init) ?? "<nil>")
     }
 
     private func openCalendar() {

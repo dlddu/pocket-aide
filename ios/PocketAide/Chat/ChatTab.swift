@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import DesignSystem
 import PhotosUI
 import PocketAideAPI
@@ -8,6 +9,7 @@ import UniformTypeIdentifiers
 // three actions sync the conversation on demand, refresh plugin skills (one
 // conversation, no "new chat") and archive the session answering it, and the
 // composer's round button sends (voice mode is not built yet).
+// swiftlint:disable:next type_body_length
 struct ChatTab: View {
     @EnvironmentObject private var auth: AppAuthCoordinator
     @Environment(\.scenePhase) private var scenePhase
@@ -170,7 +172,7 @@ struct ChatTab: View {
 
     private func headerIconButton(
         systemImage: String,
-        isLoading: Bool,
+        isLoading: Bool = false,
         enabled: Bool,
         accessibilityLabel: String,
         accessibilityIdentifier: String,
@@ -499,6 +501,20 @@ struct ChatTab: View {
         .accessibilityIdentifier("chat.message.queued")
     }
 
+    private var typingIndicator: some View {
+        HStack(spacing: DesignTokens.Spacing.xs) {
+            Text("입력 중")
+                .font(DesignTokens.Typography.font(size: DesignTokens.Typography.bodySm))
+                .italic()
+                .foregroundStyle(DesignTokens.Color.ink(area).opacity(Self.mutedOpacity))
+            ForEach(0..<3, id: \.self) { _ in
+                Circle()
+                    .fill(DesignTokens.Color.ink(area).opacity(Self.mutedOpacity))
+                    .frame(width: 6, height: 6)
+            }
+        }
+    }
+
     private func aiBubble(_ text: String, pending: Bool) -> some View {
         let shape = UnevenRoundedRectangle(
             topLeadingRadius: DesignTokens.Radius.bubble,
@@ -523,17 +539,7 @@ struct ChatTab: View {
                         .textSelection(.enabled)
                 }
                 if pending {
-                    HStack(spacing: DesignTokens.Spacing.xs) {
-                        Text("입력 중")
-                            .font(DesignTokens.Typography.font(size: DesignTokens.Typography.bodySm))
-                            .italic()
-                            .foregroundStyle(DesignTokens.Color.ink(area).opacity(Self.mutedOpacity))
-                        ForEach(0..<3, id: \.self) { _ in
-                            Circle()
-                                .fill(DesignTokens.Color.ink(area).opacity(Self.mutedOpacity))
-                                .frame(width: 6, height: 6)
-                        }
-                    }
+                    typingIndicator
                 } else {
                     Rectangle().fill(DesignTokens.Color.rule(area)).frame(height: 1)
                     Button {

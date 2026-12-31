@@ -21,6 +21,7 @@ struct SessionDetailView: View {
             statusStrip
             if let error = viewModel.error {
                 SessionErrorBanner(error: error, area: area) {
+                    viewModel.error = nil
                     Task { await viewModel.tick() }
                 }
                 .padding(.horizontal, DesignTokens.Spacing.lg)

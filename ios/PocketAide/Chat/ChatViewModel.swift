@@ -1,7 +1,9 @@
+// swiftlint:disable file_length
 import Foundation
 import PocketAideAPI
 
 @MainActor
+// swiftlint:disable:next type_body_length
 final class ChatViewModel: ObservableObject {
     @Published private(set) var conversation: ChatConversation?
     @Published private(set) var messages: [ChatMessage] = []
@@ -122,22 +124,7 @@ final class ChatViewModel: ObservableObject {
         readSeq += 1
         let mine = readSeq
         do {
-            if let cursor, let known = conversation?.id {
-                switch try await api.chat(after: cursor, ifNoneMatch: etag) {
-                // Nothing changed, so nothing is applied — in particular the
-                // messages on screen are not replaced by the empty body.
-                case .notModified:
-                    break
-                case .fresh(let view, let tag) where view.conversation.id == known:
-                    guard mine == readSeq else { return }
-                    applyView(view, merging: true)
-                    etag = tag
-                case .fresh:
-                    try await loadFirstPage(api, mine)
-                }
-            } else {
-                try await loadFirstPage(api, mine)
-            }
+            try await loadNewer(api, mine)
             guard mine == readSeq else { return }
             hasLoaded = true
             if error == .unreachable { error = nil }
@@ -148,6 +135,25 @@ final class ChatViewModel: ObservableObject {
             guard mine == readSeq else { return }
             hasLoaded = true
             self.error = ChatError(error)
+        }
+    }
+
+    private func loadNewer(_ api: APIClient, _ mine: Int64) async throws {
+        guard let cursor, let known = conversation?.id else {
+            try await loadFirstPage(api, mine)
+            return
+        }
+        switch try await api.chat(after: cursor, ifNoneMatch: etag) {
+        // Nothing changed, so nothing is applied — in particular the
+        // messages on screen are not replaced by the empty body.
+        case .notModified:
+            break
+        case .fresh(let view, let tag) where view.conversation.id == known:
+            guard mine == readSeq else { return }
+            applyView(view, merging: true)
+            etag = tag
+        case .fresh:
+            try await loadFirstPage(api, mine)
         }
     }
 
