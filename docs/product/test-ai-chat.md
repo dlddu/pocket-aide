@@ -122,8 +122,8 @@ stateDiagram-v2
   안드로이드에서 관찰한다. 백엔드 경로(`GET /api/chat/tasks`)는 두 앱과 무관하게 돌아간다.
   아래에서 파일명만 적은 안드로이드 코드(`ChatTasks.kt`·`ChatTaskPanel.kt`·`ChatTaskDetail.kt`·`ChatViewModel.kt`)는
   모두 `android/app/src/main/java/com/dlddu/pocketaide/chat/` 아래에 있다.
-- **상태 값과 라벨은 실제 값이다** — `planned`·`running`·`review`·`completed`·`unknown` 과 「예정」·「진행」·
-  「검토」·「완료」·「알 수 없음」, 그리고 「…」로 인용한 화면 문구는 코드·계약에서 그대로 옮긴 것이다. 퇴역한
+- **상태 값과 라벨은 실제 값이다** — `planned`·`running`·`review`·`completed`·`cancelled`·`unknown` 과 「예정」·「진행」·
+  「검토」·「완료」·「취소」·「알 수 없음」, 그리고 「…」로 인용한 화면 문구는 코드·계약에서 그대로 옮긴 것이다. 퇴역한
   `blocked`·「차단」은 위 「현행 구현과 상위 계약 호환」에만 나온다.
   반면 작업 제목·ID(`예시-권한` …)와 건수는 시나리오를 돌리기 위한 **fixture** 이고 제품의 값이 아니다.
   fixture 는 **실 사용자의 대화나 운영 기록에 적용하지 않는다** — 읽는 사람이 상황을 재구성하기 위한 가정이다.
@@ -691,9 +691,10 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   (`thePanelHasNoRequestListAndATurnOpensItsLog`), `backend/internal/chat/monitor_test.go`(`TestMonitor_ThePairedAnswerCarriesTheLaneAndNoQueue`).
 - **검증 AC**: AC11
 - **구현 상태**: **구현됨 (앱·백엔드)** — 플랫폼 읽기는 세션 플랫폼 AC-N16 이고, 그 PR 이 머지·배포된 뒤에
-  실세션에서 관측된다. 그 전까지 백엔드는 501 로 답하므로 화면은 「분리된 모니터를 두지 않아요」 경로를 보인다 —
-  이 시나리오의 1~9단계는 그 배포 뒤 관측 대상이다. 5단계의 「지금 실행에 없는 회차」는 모니터 재시작을
-  기다리지 않고 **없는 영수증으로 같은 404 경로**를 밟아 관측한다.
+  실세션에서 관측된다. 그 전까지 백엔드는 501 로 답하므로 화면은 **AC10 과 같은 경계 말**인 「이 대화의 세션은
+  작업 기록을 두지 않아요」 경로를 보인다 — 「분리된 모니터를 두지 않아요」는 `paired:false`(레인이 하나인
+  대화)의 말이지 501 의 말이 아니다. 이 시나리오의 1~9단계는 그 배포 뒤 관측 대상이다. 5단계의 「지금 실행에
+  없는 회차」는 모니터 재시작을 기다리지 않고 **없는 영수증으로 같은 404 경로**를 밟아 관측한다.
 - **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatMonitorTest.kt`,
   `backend/internal/chat/monitor_test.go`
 

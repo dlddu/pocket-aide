@@ -1,6 +1,7 @@
 package chat_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -254,5 +255,53 @@ func TestEngine_DeleteSessionKeepsASessionWhoseTurnsCannotBeRead(t *testing.T) {
 	}
 	if got := platform.deleteCalls(); len(got) != 0 || sessionOf(t, store, 1) != session {
 		t.Fatalf("deleted %v", got)
+	}
+}
+
+func TestEngine_DeleteSessionKeepsSentAndWaitingFiles(t *testing.T) {
+	store, engine, platform, attachments := newAttachingEngine(t)
+	ctx := context.Background()
+	convID := attachConvID(t, store, 1)
+	put := func(name string) chat.Attachment {
+		t.Helper()
+		att, err := attachments.Put(ctx, 1, convID, name, bytes.NewReader(syntheticPNG(64)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return att
+	}
+	if _, err := engine.Send(ctx, 1, "look", put("sent.png")); err != nil {
+		t.Fatal(err)
+	}
+	engine.Wait()
+	session := sessionOf(t, store, 1)
+	if _, err := store.SetQueued(ctx, 1, convID, "q1", "", 7, put("waiting.png").ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := engine.DeleteSession(ctx, 1, session); err != nil {
+		t.Fatal(err)
+	}
+	if got := latest(t, store, convID)[0].Attachments; len(got) != 1 || got[0].Filename != "sent.png" {
+		t.Fatalf("sent file record = %+v", got)
+	}
+	if q, err := store.GetQueued(ctx, 1, convID); err != nil || q == nil || len(q.AttachmentIDs) != 1 {
+		t.Fatalf("waiting files = %+v, %v", q, err)
+	}
+
+	engine.ResumeQueued(ctx, 1, convID)
+	engine.Wait()
+	next := sessionOf(t, store, 1)
+	if next == "" || next == session || platform.session(next) == nil {
+		t.Fatalf("waiting files went to %q, want a new session", next)
+	}
+	var names []string
+	for _, m := range latest(t, store, convID) {
+		for _, a := range m.Attachments {
+			names = append(names, a.Filename)
+		}
+	}
+	if len(names) != 2 || names[1] != "waiting.png" {
+		t.Fatalf("history names %v, want both files", names)
 	}
 }
