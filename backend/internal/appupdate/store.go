@@ -161,7 +161,7 @@ func (s *Store) Latest(ctx context.Context) (*Release, error) {
 // Retire takes every release but the newest keep out of circulation and returns their version codes.
 func (s *Store) Retire(ctx context.Context, keep int) ([]int64, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT version_code FROM app_releases WHERE available = 1 ORDER BY version_code DESC LIMIT -1 OFFSET ?`, keep)
+		`SELECT version_code FROM app_releases WHERE available = 1 ORDER BY version_code DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("list old app releases: %w", err)
 	}
@@ -171,6 +171,10 @@ func (s *Store) Retire(ctx context.Context, keep int) ([]int64, error) {
 		var v int64
 		if err := rows.Scan(&v); err != nil {
 			return nil, err
+		}
+		if keep > 0 {
+			keep--
+			continue
 		}
 		old = append(old, v)
 	}

@@ -43,5 +43,3 @@ CREATE TABLE IF NOT EXISTS app_update_requests (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_app_update_requests_active
     ON app_update_requests(installation_ref) WHERE state IN ('REQUESTED', 'DOWNLOADING', 'AWAITING_USER');
 CREATE INDEX IF NOT EXISTS idx_app_update_requests_user_created ON app_update_requests(user_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_app_update_requests_target ON app_update_requests(target_version);
-CREATE INDEX IF NOT EXISTS idx_app_update_requests_installation ON app_update_requests(installation_ref);
