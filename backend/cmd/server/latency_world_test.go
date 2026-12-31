@@ -135,13 +135,18 @@ func (w *world) commitStatusRequests(n int) []string {
 	caller, _ := w.caller()
 	ids := make([]string, 0, n)
 	for i := range n {
-		created, err := commitstatus.New(w.conn).Create(w.ctx, caller, commitstatus.NewRequest{
-			Owner: "dlddu", Repo: "pocket-aide", SHA: w.sha(i), State: "success", Context: approvalContext, Requester: "agent",
-		})
-		w.must(err)
-		ids = append(ids, created.ID)
+		ids = append(ids, w.commitStatusRequest(caller, w.sha(i)))
 	}
 	return ids
+}
+
+func (w *world) commitStatusRequest(caller approvals.Caller, sha string) string {
+	w.t.Helper()
+	created, err := commitstatus.New(w.conn).Create(w.ctx, caller, commitstatus.NewRequest{
+		Owner: "dlddu", Repo: "pocket-aide", SHA: sha, State: "success", Context: approvalContext, Requester: "agent",
+	})
+	w.must(err)
+	return created.ID
 }
 
 func (w *world) sha(i int) string { return fmt.Sprintf("%040x", w.n*1000+i+1) }

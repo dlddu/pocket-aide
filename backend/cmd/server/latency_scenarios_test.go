@@ -374,6 +374,15 @@ func chatScenarios() []scenario {
 	}
 }
 
+func (w *world) pendingDecision(pull reviewPull, decision string) (id string, request apiRequest) {
+	w.t.Helper()
+	w.reviewSession(reviewPulls)
+	caller, _ := w.caller()
+	id = w.commitStatusRequest(caller, pull.sha())
+	return id, w.with("POST", "/api/chat/tasks/"+reviewTask+"/manual-approval-requests/"+id+"/"+decision,
+		body{"repo": pull.repo, "number": pull.number, "sha": pull.sha(), "context": approvalContext})
+}
+
 func chatTaskScenarios() []scenario {
 	turnsPath := "/api/chat/tasks/" + reviewTask
 	return []scenario{
@@ -414,7 +423,8 @@ func chatTaskScenarios() []scenario {
 				at := fmt.Sprintf("targets.%d.", i)
 				want[at+"repo"], want[at+"number"] = pull.repo, pull.number
 				if pull.forbidden {
-					want[at+"contexts.#"], want[at+"error"] = 0, "이 PR 의 현재 head 와 필수 승인을 읽지 못했어요."
+					want[at+"contexts.#"], want[at+"error_code"] = 0, "forbidden"
+					want[at+"error"] = "PocketAide GitHub 앱이 이 PR 을 읽을 권한이 없거나 PR 이 없어요."
 					continue
 				}
 				want[at+"head_sha"], want[at+"contexts.#"] = pull.sha(), 1
@@ -428,6 +438,26 @@ func chatTaskScenarios() []scenario {
 			return w.with("POST", turnsPath+"/manual-approval-requests",
 					body{"repo": pull.repo, "number": pull.number, "sha": pull.sha(), "context": approvalContext}),
 				ok(w, 201, body{"duplicate": false, "head_sha": pull.sha(), "request.status": "PENDING", "request.context": approvalContext})
+		}},
+		{"POST /api/chat/tasks/{taskID}/manual-approval-requests/{requestID}/approve", "PR 4개 중 하나를 승인 — GitHub 에 status 기록", limitAggregate, func(w *world) (apiRequest, func(apiResponse)) {
+			pull := reviewPulls[0]
+			id, request := w.pendingDecision(pull, "approve")
+			return request, func(got apiResponse) {
+				w.expect(got, 200, body{"request.id": id, "request.status": "APPROVED", "request.sha": pull.sha(), "request.github_status_id": 990001})
+				if state := w.github.status(pull.sha(), approvalContext); state != "success" {
+					w.t.Errorf("GitHub holds the status %q, want success", state)
+				}
+			}
+		}},
+		{"POST /api/chat/tasks/{taskID}/manual-approval-requests/{requestID}/reject", "PR 4개 중 하나를 거절", limitAggregate, func(w *world) (apiRequest, func(apiResponse)) {
+			pull := reviewPulls[1]
+			id, request := w.pendingDecision(pull, "reject")
+			return request, func(got apiResponse) {
+				w.expect(got, 200, body{"request.id": id, "request.status": "REJECTED", "request.sha": pull.sha()})
+				if state := w.github.status(pull.sha(), approvalContext); state != "" {
+					w.t.Errorf("a rejection wrote the status %q to GitHub", state)
+				}
+			}
 		}},
 	}
 }
