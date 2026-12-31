@@ -1,6 +1,6 @@
 ---
 type: design-system-components
-last_updated: 2026-10-25
+last_updated: 2026-12-31
 source: 10개 mockup HTML에서 반복 등장하는 단위 추출
 ---
 
@@ -117,6 +117,13 @@ source: 10개 mockup HTML에서 반복 등장하는 단위 추출
   - `session-card` (세션 화면, PRD-11 AC5): `bg-white` + `rounded-2xl` + 1px `--rule` 보더. 위 줄은 상태 배지(점 + 라벨 — 실행 중 `--forest` / 대기 `--tan` / 아카이브됨 영역 강조)와 우측 생성 시각, 그 아래 세션 이름(body-lg semibold), 타입 줄(「<타입 라벨> · <모델>」, caption-xs medium), 상태 설명 줄(마지막 사용 또는 아카이브 시각·크기·환경 반납, caption-xs 흐림). 카드 전체가 상세 진입 단추다.
   - `session-turn` (세션 상세 출력 패널, PRD-11 AC7 — 2026-10-25): 에이전트 타입 출력 패널 안에서 write 1회를 담는 단위. 별도 카드가 아니라 출력 패널(`Card`) 안의 구획이고, turn 사이는 1px `--rule` 선으로 가른다. 머리 줄은 `#<번호>`(caption-xs semibold, ink 55%)·시작 시각과 소요(caption-xs, ink 45% — 「21:02 · 48초」)·우측 turn 상태 배지(점 + 라벨, `session-card` 배지와 같은 형태 — 진행 중 `--tan` + 점 대신 작은 스피너 / 완료 `--forest` / 실패·시간 초과 `--destructive` / 취소됨 ink 55%). 그 아래 「입력」·「출력」 두 접기 행: 셰브런(caption-2xs, ink 45%, 펼치면 90° 회전) + 라벨(caption-xs bold, 영역 강조) + 접힌 동안만 두 줄 미리보기(body — 입력은 첫 줄, 출력은 마지막 줄). 기본은 **둘 다 접힘**이고 행을 누르면 그 자리에 전문(body-sm 모노스페이스, 좌측 들여쓰기 `lg`)이 펼쳐진다. 접기 행의 탭 영역은 행 위아래 `sm` 여백까지 포함한 전체 폭이다(라벨 글자만 누르게 하지 않는다). 펼친 전문은 텍스트를 선택·복사할 수 있고, 접기는 머리 행으로 한다(전문 탭은 선택 해제에 쓰이므로 접기에 쓰지 않는다, 2026-10-25). 미리보기가 없을 때는 ink 45% 안내(「응답을 기다리는 중…」·「출력이 없어요」·「앞부분이 생략돼 입력을 볼 수 없어요」).
 
+### `SentPhoto`
+보낸 메시지 아래에 놓이는 사진 미리 보기 (AI 채팅, PRD-AI채팅 AC1).
+- 형태: 160px 정사각, `rounded-2xl`, 1px `--rule` 보더, 영역 card 배경. 사진은 칸을 채워 자른다(cover)
+- 상태: 불러오는 중(스피너) / 사진 / 실패(caption-sm 이유 + `Chip` 「다시 시도」). **크기는 상태와 무관하게 같다** — 늦게 온 사진이 읽던 자리를 밀지 않는다
+- 원본을 더 읽을 수 없으면 칸을 그리지 않고 파일 정보 칩 아래에 이유를 caption-sm 로 적는다
+- 그 아래: 파일 정보 칩(이름 · 형식 · 크기) + `Chip` 「기기에 저장」
+
 ### `SectionHeader`
 리스트 안의 섹션 구분자. 좌측 제목 + 우측 메타(카운트·날짜).
 - 형태: `text-[14px] font-bold` + `text-[11px] text-stone-400`
@@ -222,6 +229,12 @@ mockup 갤러리에서 사용 (실제 앱이 아닌 문서 영역). 본 시스�
 - 형태: `width: 36px; height: 4px; border-radius: 9999px`, 색은 영역 `--rule`
 - 시각 신호: "드래그하여 닫을 수 있다"는 가시 단서
 
+### `PhotoViewer`
+`SentPhoto` 를 눌렀을 때 화면 전체를 덮는 사진 보기.
+- 구조: 상단 줄(파일 이름 body 한 줄 말줄임 + `Chip` 「닫기」, 패딩 `lg`) + 나머지 전체에 사진(비율 유지, contain)
+- 배경·글자: 음성 모드 다크 변형(`tokens.md` §1.7)의 표면·ink — AI 채팅의 어두운 카운터파트라 새 색을 들이지 않는다
+- 인터랙션: 두 손가락 확대(1~5배)와 이동, 두 번 탭(2배 ↔ 1배), 닫기·뒤로 → 대화의 원래 자리
+
 ---
 
 ## 10. 상태와 변형 매트릭스 (간단)
@@ -243,6 +256,7 @@ mockup 갤러리에서 사용 (실제 앱이 아닌 문서 영역). 본 시스�
 | `IPhoneFrame` | 변형 없음 | 고정 |
 | `KeyboardKey` | 시스템 통합 전용 | `--kbd`, `--key` |
 | `Sheet` | 다짐 영역용 1종 (확장 여지) | 영역 표면색·rule·ink (alpha) |
+| `SentPhoto` · `PhotoViewer` | AI 채팅 영역 전용 | rule, card, ink · §1.7 표면·ink |
 | `Card.session-card` | 세션 화면 전용 (§1.11 차용) | §1.11 인디고 + 의미 토큰(forest/tan) |
 | `Card.session-turn` | 세션 화면 전용 (§1.11 차용) | §1.11 인디고 + 의미 토큰(forest/tan/destructive) |
 

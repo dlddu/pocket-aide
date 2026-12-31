@@ -35,20 +35,36 @@ public struct ChatConversation: Codable, Hashable, Sendable {
 ///
 /// Not the same thing as ``ChatAttachment``, which is a file on the composer
 /// waiting to be sent and can still be removed. This one is a record: the send
-/// already happened, the transfer copy is gone or going, and what is left says
-/// *which* file it was. There is no id because there is nothing left to name —
-/// the bytes are deleted twenty-four hours after the upload.
+/// already happened, and what is left says *which* file it was. The bytes are
+/// deleted twenty-four hours after the upload; `original` says whether they can
+/// still be read, and is absent from a backend that cannot serve them.
 public struct SentAttachment: Codable, Hashable, Sendable {
     public let filename: String
     public let kind: String
     public let bytes: Int64
     public let sha256: String
+    public let original: String?
+    public let originalUntil: Int64?
 
-    public init(filename: String, kind: String, bytes: Int64, sha256: String) {
+    enum CodingKeys: String, CodingKey {
+        case filename, kind, bytes, sha256, original
+        case originalUntil = "original_until"
+    }
+
+    public init(
+        filename: String,
+        kind: String,
+        bytes: Int64,
+        sha256: String,
+        original: String? = nil,
+        originalUntil: Int64? = nil
+    ) {
         self.filename = filename
         self.kind = kind
         self.bytes = bytes
         self.sha256 = sha256
+        self.original = original
+        self.originalUntil = originalUntil
     }
 }
 

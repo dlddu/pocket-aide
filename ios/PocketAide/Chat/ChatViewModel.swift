@@ -52,6 +52,7 @@ final class ChatViewModel: ObservableObject {
     /// (PRD-AI채팅.AC1, 2026-11-28 개정). The backend caps it at 200.
     static let pageSize = 30
 
+    private let photos = SentPhotoCache()
     private var api: APIClient?
     // The newest message id a read has delivered — not one appended by send(),
     // which could be newer than a reply the polls have not fetched yet.
@@ -435,6 +436,15 @@ final class ChatViewModel: ObservableObject {
         defer { isSyncing = false }
         await load()
         return true
+    }
+
+    /// The bytes of one sent file, while the server still has them.
+    func original(_ key: SentOriginalKey, attachment: SentAttachment) async throws -> Data {
+        guard let api else { throw SentOriginalError.failed }
+        guard attachment.isPhoto else { return try await api.chatSentOriginal(key, attachment: attachment) }
+        return try await photos.read(key, attachment: attachment) {
+            try await api.chatSentOriginal(key, attachment: attachment)
+        }
     }
 
     /// Drops the message waiting for after the reply in progress. A 404

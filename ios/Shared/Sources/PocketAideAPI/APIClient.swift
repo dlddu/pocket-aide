@@ -128,6 +128,11 @@ public final class APIClient: @unchecked Sendable {
         return try decodeResponse(T.self, from: data)
     }
 
+    /// A GET whose answer is a file rather than JSON.
+    public func getBytes(_ path: String) async throws -> Data {
+        try await send(method: "GET", path: path, body: Optional<Empty>.none, authenticated: true)
+    }
+
     /// A GET that answers `.notModified` when the server's copy still matches `etag`.
     public func getConditional<T: Decodable>(
         _ path: String,

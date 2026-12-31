@@ -432,6 +432,8 @@ class ChatViewModel(
     // its LazyListState do not.
     internal val scrollMemory = ChatScrollMemory()
 
+    internal val originals: SentOriginals by lazy { SentOriginals(viewModelScope, api::chatSentOriginal) }
+
     private val _requests = MutableStateFlow(ChatRequestsUiState())
     val requests: StateFlow<ChatRequestsUiState> = _requests.asStateFlow()
 

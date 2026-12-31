@@ -118,6 +118,8 @@
 | Q-120 | `insert chat_message_attachments \| - \| - \| -` | — | `backend/internal/chat/store.go::Store::appendMessage` |
 | Q-121 | `select chat_message_attachments,chat_messages \| eq(chat_message_attachments.message_id, chat_messages.session_id) \| range(chat_messages.id) \| order(chat_message_attachments.message_id asc, chat_message_attachments.position asc)` | chat_message_attachments: PK(chat_message_attachments); chat_messages: idx_chat_messages_session | `backend/internal/chat/store.go::loadAttachments` |
 | Q-122 | `select chat_message_attachments \| eq(message_id) \| - \| order(position asc)` | PK(chat_message_attachments) | `backend/internal/chat/store.go::loadMessageAttachments` |
+| Q-123 | `select chat_attachments \| eq(session_id, user_id) \| range(created_at) \| order(created_at asc)` | idx_chat_attachments_created | `backend/internal/chat/sent_originals.go::Attachments::MarkOriginals` |
+| Q-124 | `select chat_attachments \| eq(session_id, sha256, user_id) \| range(created_at) \| order(created_at desc)` | idx_chat_attachments_created | `backend/internal/chat/sent_originals.go::Attachments::OpenOriginal` |
 
 ## 수동 형태
 

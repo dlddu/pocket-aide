@@ -29,6 +29,14 @@ struct ChatTab: View {
     // server must refuse rather than archive the one that took over (AC15).
     @State private var archiveTarget: String?
     @State private var showsListEnd = false
+    @StateObject private var saver = ChatSentFileSaver()
+    @State private var openPhoto: OpenPhoto?
+
+    private struct OpenPhoto: Identifiable {
+        let key: SentOriginalKey
+        let attachment: SentAttachment
+        var id: SentOriginalKey { key }
+    }
 
     private let area: DesignTokens.Area = .aiChat
     private static let bottomAnchor = "chat.messages.bottom"
@@ -75,6 +83,15 @@ struct ChatTab: View {
                 .onTapGesture { viewModel.archiveError = nil }
             }
             messageList
+                .fullScreenCover(item: $openPhoto) { photo in
+                    ChatPhotoViewer(
+                        filename: photo.attachment.filename,
+                        read: { try await viewModel.original(photo.key, attachment: photo.attachment) }
+                    )
+                }
+                .sheet(item: $saver.export, onDismiss: { saver.finish(saved: false) }) { export in
+                    ChatFileExporter(url: export.url) { saver.finish(saved: $0) }
+                }
             composer
         }
         .background(DesignTokens.Color.surface(area).ignoresSafeArea())
@@ -419,32 +436,20 @@ struct ChatTab: View {
                 if !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     myBubble(message.content)
                 }
-                ForEach(Array(message.attachments.enumerated()), id: \.offset) { _, attachment in
-                    sentAttachmentChip(attachment)
+                ForEach(Array(message.attachments.enumerated()), id: \.offset) { position, attachment in
+                    let key = SentOriginalKey(messageID: message.id, position: position)
+                    ChatSentAttachmentView(
+                        key: key,
+                        attachment: attachment,
+                        saver: saver,
+                        read: { try await viewModel.original(key, attachment: attachment) },
+                        onOpenPhoto: { openPhoto = OpenPhoto(key: key, attachment: attachment) }
+                    )
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .accessibilityIdentifier("chat.message.mine.sent")
         }
-    }
-
-    /// What one sent file was, under the message that carried it.
-    ///
-    /// It looks like the composer's chip and does none of its things: no
-    /// remove, no tap. The photo itself is not here to show — the transfer
-    /// copy is deleted a day after the send — so the chip says the name, the
-    /// format and the size, which is what tells the sender which file this was.
-    private func sentAttachmentChip(_ attachment: SentAttachment) -> some View {
-        let label = "\(attachment.filename) · \(attachment.kind.uppercased()) · \(formatAttachmentSize(attachment.bytes))"
-        return Text(label)
-            .font(DesignTokens.Typography.font(size: DesignTokens.Typography.captionSm))
-            .foregroundStyle(DesignTokens.Color.ink(area).opacity(0.75))
-            .padding(.horizontal, DesignTokens.Spacing.md)
-            .padding(.vertical, DesignTokens.Spacing.xs)
-            .background(Capsule().fill(DesignTokens.Color.card(area)))
-            .overlay(Capsule().stroke(DesignTokens.Color.rule(area), lineWidth: 1))
-            .accessibilityLabel("보낸 첨부: \(label)")
-            .accessibilityIdentifier("chat.message.attachment")
     }
 
     /// A message held for after the reply in progress (PRD-1 AC1, 2026-11-09
