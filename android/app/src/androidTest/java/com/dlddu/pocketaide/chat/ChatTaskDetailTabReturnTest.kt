@@ -107,6 +107,8 @@ class ChatTaskDetailTabReturnTest {
             taskListState = rememberLazyListState(),
             filter = ChatTaskFilter(ChatTaskStatus.normaliseFilter(panel.filter.status), panel.filter.hideFinished),
             onFilterChange = viewModel::narrowTasks,
+            // 고정은 자기 테스트가 본다. 이 테스트가 보는 것은 탭을 다녀온 자리다.
+            onTogglePin = viewModel::toggleTaskPin,
             openTask = ledger.tasks.firstOrNull { it.id == panel.openTaskId },
             onOpenTask = { viewModel.openTask(it.id) },
             onCloseTask = viewModel::closeTask,
