@@ -763,7 +763,7 @@ internal fun ChatPanes(
                             onRequestManualApproval = onRequestManualApproval,
                             onDecideManualApproval = onDecideManualApproval,
                             onOpenArtifact = { artifact ->
-                                if (artifact.openable) uriHandler.openUri(artifact.url)
+                                if (artifact.openable) runCatching { uriHandler.openUri(artifact.url) }
                             },
                             onStore = onStoreRequest,
                             // 뒤로는 목록으로 — 고른 작업은 그대로 둔다. 그래야
@@ -1374,7 +1374,7 @@ private fun MyBubble(text: String, modifier: Modifier) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     SelectionContainer {
         Text(
-            withLinks(text, DesignTokens.Colors.card(CHAT_AREA)),
+            withLinks(text, ranges, DesignTokens.Colors.card(CHAT_AREA)),
             style = DesignTokens.Typography.style(DesignTokens.Typography.bodyLg),
             color = DesignTokens.Colors.card(CHAT_AREA),
             onTextLayout = { layout = it },
@@ -1553,7 +1553,7 @@ private fun AiBubble(text: String, pending: Boolean, modifier: Modifier) {
                             ),
                     ) {
                         Text(
-                            withLinks(trimmed, DesignTokens.Colors.accent(CHAT_AREA)),
+                            withLinks(trimmed, ranges, DesignTokens.Colors.accent(CHAT_AREA)),
                             style = DesignTokens.Typography.style(DesignTokens.Typography.bodyLg),
                             color = ink,
                             onTextLayout = { layout = it },
@@ -1598,8 +1598,7 @@ private fun AiBubble(text: String, pending: Boolean, modifier: Modifier) {
 }
 
 /** Web addresses become links the system opens in the browser. */
-private fun withLinks(text: String, linkColor: Color): AnnotatedString {
-    val ranges = chatLinkRanges(text)
+internal fun withLinks(text: String, ranges: List<IntRange>, linkColor: Color): AnnotatedString {
     if (ranges.isEmpty()) return AnnotatedString(text)
     val style = TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline))
     return buildAnnotatedString {

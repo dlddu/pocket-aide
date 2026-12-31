@@ -253,8 +253,6 @@ class ChatTaskMaterialsRenderTest {
         // 가지 않는다.
         compose.onNodeWithTag("chat.tasks.detail.materials.artifact.2.label", useUnmergedTree = true)
             .assertTextEquals("pull/42")
-        compose.onNodeWithTag("chat.tasks.detail.materials.artifact.2.ref", useUnmergedTree = true)
-            .assertTextContains("열 수 없어요", substring = true)
         compose.onNodeWithTag("chat.tasks.detail.materials.artifact.2").performClick()
         assertEquals(null, opened)
 

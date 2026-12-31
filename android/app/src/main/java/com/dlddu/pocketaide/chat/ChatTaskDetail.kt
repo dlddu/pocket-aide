@@ -533,9 +533,10 @@ private fun ReviewMaterials(
  *
  * A row shows the recorded title when one is recorded and the identifier when
  * none is — never a title made up from a number, because the same number is a
- * different pull request in every repository. A row with an address is a tap
- * that opens it; one without is the identifier the records hold, and says so
- * instead of being a tap that goes nowhere.
+ * different pull request in every repository. Only a row that *is* an address is
+ * a card, and tapping it opens that address. Everything else the records hold —
+ * an explanation, a task id, a condition — is drawn as the words it is, with the
+ * addresses inside it as links, so nothing looks tappable that is not.
  */
 @Composable
 private fun Artifacts(artifacts: List<ChatTaskArtifact>, onOpen: (ChatTaskArtifact) -> Unit) {
@@ -556,45 +557,58 @@ private fun Artifacts(artifacts: List<ChatTaskArtifact>, onOpen: (ChatTaskArtifa
             return@Column
         }
         artifacts.forEachIndexed { index, artifact ->
-            val shape = RoundedCornerShape(DesignTokens.Radius.chip)
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(shape)
-                    .background(DesignTokens.Colors.card(DETAIL_AREA))
-                    .border(RULE, DesignTokens.Colors.rule(DETAIL_AREA), shape)
-                    .then(
-                        if (artifact.openable) {
-                            Modifier.clickable(role = Role.Button) { onOpen(artifact) }
-                        } else {
-                            Modifier
-                        },
+            val tag = "chat.tasks.detail.materials.artifact.$index"
+            if (artifact.openable) {
+                ArtifactCard(artifact, tag, onOpen = { onOpen(artifact) })
+            } else {
+                Box(Modifier.fillMaxWidth().padding(vertical = DesignTokens.Spacing.xs).testTag(tag)) {
+                    Text(
+                        withLinks(
+                            artifact.ref,
+                            chatTaskArtifactLinks(artifact.ref),
+                            DesignTokens.Colors.accent(DETAIL_AREA),
+                        ),
+                        style = DesignTokens.Typography.style(DesignTokens.Typography.body),
+                        color = ink,
+                        modifier = Modifier.testTag("$tag.label"),
                     )
-                    .padding(horizontal = DesignTokens.Spacing.md, vertical = DesignTokens.Spacing.sm)
-                    .testTag("chat.tasks.detail.materials.artifact.$index"),
-                verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
-            ) {
-                Text(
-                    artifact.label,
-                    style = DesignTokens.Typography.style(DesignTokens.Typography.body),
-                    color = if (artifact.openable) DesignTokens.Colors.accent(DETAIL_AREA) else ink,
-                    modifier = Modifier.testTag("chat.tasks.detail.materials.artifact.$index.label"),
-                )
-                // The second line is what the first one is not: the identifier
-                // under a title, or the plain statement that there is nothing
-                // to open. Either way nothing on this row is a guess.
-                Text(
-                    when {
-                        artifact.titled && artifact.repo.isNotBlank() && artifact.number > 0 ->
-                            "${artifact.repo}#${artifact.number}"
-                        artifact.openable -> artifact.ref
-                        else -> "링크가 적혀 있지 않아 열 수 없어요 · 기록된 식별자"
-                    },
-                    style = DesignTokens.Typography.style(DesignTokens.Typography.caption2xs),
-                    color = ink.copy(alpha = MUTED_OPACITY),
-                    modifier = Modifier.testTag("chat.tasks.detail.materials.artifact.$index.ref"),
-                )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun ArtifactCard(artifact: ChatTaskArtifact, tag: String, onOpen: () -> Unit) {
+    val shape = RoundedCornerShape(DesignTokens.Radius.card)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(DesignTokens.Colors.card(DETAIL_AREA))
+            .border(RULE, DesignTokens.Colors.rule(DETAIL_AREA), shape)
+            .clickable(role = Role.Button, onClick = onOpen)
+            .padding(DesignTokens.Spacing.md)
+            .testTag(tag),
+        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
+    ) {
+        Text(
+            artifact.label,
+            style = DesignTokens.Typography.style(DesignTokens.Typography.body),
+            color = DesignTokens.Colors.accent(DETAIL_AREA),
+            modifier = Modifier.testTag("$tag.label"),
+        )
+        if (artifact.label != artifact.ref) {
+            Text(
+                if (artifact.titled && artifact.repo.isNotBlank() && artifact.number > 0) {
+                    "${artifact.repo}#${artifact.number}"
+                } else {
+                    artifact.ref
+                },
+                style = DesignTokens.Typography.style(DesignTokens.Typography.caption2xs),
+                color = DesignTokens.Colors.ink(DETAIL_AREA).copy(alpha = MUTED_OPACITY),
+                modifier = Modifier.testTag("$tag.ref"),
+            )
         }
     }
 }
