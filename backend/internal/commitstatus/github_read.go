@@ -36,6 +36,8 @@ type PullRequestReview struct {
 	// GitHub's combined status answers one entry per context, which is what
 	// makes "already approved" readable without walking every write.
 	Statuses map[string]string `json:"statuses"`
+	// InstallationID is the App's installation the read went through, so a write that follows can skip the same lookup.
+	InstallationID int64 `json:"-"`
 }
 
 // RequiredContext is one status context a branch rule requires.
@@ -114,7 +116,7 @@ func (a *App) ReadPullRequests(ctx context.Context, owner, repo string, numbers 
 		return out
 	}
 	repoPath := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
-	token, mintErr := a.mintReadToken(ctx, owner, repo, repoPath)
+	token, installationID, mintErr := a.mintReadToken(ctx, owner, repo, repoPath)
 	if mintErr == nil {
 		defer func() {
 			_ = a.do(context.WithoutCancel(ctx), http.MethodDelete, "/installation/token", token, nil, nil)
@@ -131,7 +133,7 @@ func (a *App) ReadPullRequests(ctx context.Context, owner, repo string, numbers 
 		}
 		asked[number] = true
 		read := &reads[i]
-		read.Review = PullRequestReview{Owner: owner, Repo: repo, Number: number, Statuses: map[string]string{}}
+		read.Review = PullRequestReview{Owner: owner, Repo: repo, Number: number, Statuses: map[string]string{}, InstallationID: installationID}
 		if mintErr != nil {
 			read.Err = mintErr
 			continue
@@ -151,17 +153,17 @@ func (a *App) ReadPullRequests(ctx context.Context, owner, repo string, numbers 
 	return out
 }
 
-func (a *App) mintReadToken(ctx context.Context, owner, repo, repoPath string) (string, error) {
+func (a *App) mintReadToken(ctx context.Context, owner, repo, repoPath string) (token string, installationID int64, err error) {
 	appToken, err := a.appJWT()
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	var installation struct {
 		ID          int64             `json:"id"`
 		Permissions map[string]string `json:"permissions"`
 	}
 	if err := a.do(ctx, http.MethodGet, repoPath+"/installation", appToken, nil, &installation); err != nil {
-		return "", fmt.Errorf("find the app installation on %s/%s: %w", owner, repo, err)
+		return "", 0, fmt.Errorf("find the app installation on %s/%s: %w", owner, repo, err)
 	}
 	var minted struct {
 		Token string `json:"token"`
@@ -170,9 +172,9 @@ func (a *App) mintReadToken(ctx context.Context, owner, repo, repoPath string) (
 		"repositories": []string{repo},
 		"permissions":  grantedReadPermissions(installation.Permissions),
 	}, &minted); err != nil {
-		return "", fmt.Errorf("mint a read token: %w", err)
+		return "", 0, fmt.Errorf("mint a read token: %w", err)
 	}
-	return minted.Token, nil
+	return minted.Token, installation.ID, nil
 }
 
 // repositoryReader is one repository read's token and the branch rules it has

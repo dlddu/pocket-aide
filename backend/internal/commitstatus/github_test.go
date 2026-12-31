@@ -112,6 +112,24 @@ func TestAppWritesStatusWithARepoScopedStatusesToken(t *testing.T) {
 	}
 }
 
+func TestAppWritesThroughAnInstallationItWasGiven(t *testing.T) {
+	app, _, calls := newTestApp(t, happyGitHub)
+	id, err := app.WriteStatus(t.Context(), StatusWrite{
+		Owner: "dlddu", Repo: "pocket-aide", SHA: "0123456789abcdef0123456789abcdef01234567", State: "success",
+		Context: "review/x", InstallationID: 77,
+	})
+	if err != nil || id != 123456 {
+		t.Fatalf("WriteStatus = %d, %v", id, err)
+	}
+	got := calls()
+	if len(got) != 3 || got[0].path != "/app/installations/77/access_tokens" || got[2].method != http.MethodDelete {
+		t.Fatalf("calls %+v: want token mint, status write, token revoke", got)
+	}
+	if mint, _ := json.Marshal(got[0].body); string(mint) != `{"permissions":{"statuses":"write"},"repositories":["pocket-aide"]}` {
+		t.Fatalf("mint body %s: want only this repository and statuses: write", mint)
+	}
+}
+
 func TestAppSurfacesGitHubMessage(t *testing.T) {
 	app, _, calls := newTestApp(t, func(w http.ResponseWriter, call githubCall) {
 		if strings.Contains(call.path, "/statuses/") {
