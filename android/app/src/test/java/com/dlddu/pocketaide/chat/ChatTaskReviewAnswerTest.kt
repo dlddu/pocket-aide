@@ -259,6 +259,18 @@ class ChatTaskReviewAnswerTest {
         assertEquals(ChatRailStage.List, vm.panel.value.railStage)
     }
 
+    @Test
+    fun closingATaskShownAloneAlsoStepsBackToTheList() = runTest {
+        val vm = ChatViewModel(api())
+        vm.openTask("t4")
+        vm.stepRail(ChatRailStage.DetailOnly)
+
+        vm.closeTask()
+
+        assertNull(vm.panel.value.openTaskId)
+        assertEquals(ChatRailStage.List, vm.panel.value.railStage)
+    }
+
     // 다만 대화 칸에 서 있는 사람을 끌어오지는 않는다 — 열어 둔 작업이 조용히
     // 닫히는 일이 창을 움직이는 일이 되어서는 안 된다.
     @Test

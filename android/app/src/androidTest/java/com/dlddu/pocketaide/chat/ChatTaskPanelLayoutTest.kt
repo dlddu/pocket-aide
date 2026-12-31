@@ -186,6 +186,17 @@ class ChatTaskPanelLayoutTest {
         assertRatio("상세의 왼쪽 가장자리", detail.left.value / window, 0.5f)
     }
 
+    // 홀수 폭도 본다 — 반으로 나눈 칸의 반올림이 어긋나면 밀려난 목록의 끝이 샌다.
+    @Test
+    fun theDetailAloneStageFillsAnOddWideWindow() {
+        start(801.dp, stage = ChatRailStage.DetailOnly, openTask = tasks.value.tasks.first())
+        compose.onAllNodesWithTagCount("chat.tasks.panel", 0)
+        compose.onAllNodesWithTagCount("chat.messages.pane", 0)
+        val detail = compose.onNodeWithTag("chat.tasks.detail").getUnclippedBoundsInRoot()
+        assertRatio("상세의 왼쪽 가장자리", detail.left.value / windowWidth(), 0f)
+        assertRatio("작업 상세", (detail.right - detail.left).value / windowWidth(), 1f)
+    }
+
     // 좁은 창에서 목록 칸으로 나아가면 목록이 창을 꽉 채운다 — 반으로 갈리지도,
     // 대화 옆에 끼지도 않는다.
     @Test
