@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/go-chi/chi/v5"
 
@@ -42,10 +43,10 @@ import (
 
 const (
 	// manualApprovalMaxTargets bounds how many of a task's pull requests are
-	// read from GitHub for one screen. Each costs a handful of API calls, and a
-	// task that produced more than this has a reviewer problem this screen
-	// cannot solve. Reaching it is answered as a partial list rather than a
-	// whole one.
+	// read from GitHub for one screen, and with it how many are read at once.
+	// Each costs a handful of API calls, and a task that produced more than
+	// this has a reviewer problem this screen cannot solve. Reaching it is
+	// answered as a partial list rather than a whole one.
 	manualApprovalMaxTargets = 5
 	// manualApprovalState is the only state a human approval writes. A request
 	// that could carry `failure` would be a rejection written as an approval,
@@ -197,37 +198,81 @@ func GetChatTaskManualApproval(
 		if len(pulls) > manualApprovalMaxTargets {
 			pulls, out.Truncated = pulls[:manualApprovalMaxTargets], true
 		}
+		repos := readManualApprovalRepos(r.Context(), u.ID, reviewer, store, pulls)
 		for _, pull := range pulls {
-			out.Targets = append(out.Targets, manualApprovalTargetOf(r.Context(), u.ID, reviewer, store, target, pull))
+			out.Targets = append(out.Targets, manualApprovalTargetOf(repos[pull.Repo], target, pull))
 		}
 		attachManualApprovalRequests(r.Context(), u.ID, store, out.Targets)
 		writeJSON(w, http.StatusOK, out)
 	}
 }
 
-// manualApprovalTargetOf reads one pull request and says what it needs.
-func manualApprovalTargetOf(
+// manualApprovalRepo is what one repository answered about the task's pull
+// requests in it, and the requests already waiting there.
+type manualApprovalRepo struct {
+	reads      map[int]commitstatus.PullRequestRead
+	waiting    []commitstatus.Request
+	waitingErr error
+}
+
+// readManualApprovalRepos reads each repository the pull requests name once,
+// all of them at the same time. A repository whose name cannot be read has no
+// entry.
+func readManualApprovalRepos(
 	ctx context.Context, userID int64, reviewer commitstatus.Reviewer, store ManualApprovalStore,
-	task chat.TaskReviewTarget, pull chat.TaskPullRequest,
+	pulls []chat.TaskPullRequest,
+) map[string]*manualApprovalRepo {
+	numbers := map[string][]int{}
+	for _, pull := range pulls {
+		numbers[pull.Repo] = append(numbers[pull.Repo], pull.Number)
+	}
+	out := map[string]*manualApprovalRepo{}
+	var wg sync.WaitGroup
+	for full, asked := range numbers {
+		owner, repo, ok := splitRepo(full)
+		if !ok {
+			continue
+		}
+		entry := &manualApprovalRepo{}
+		out[full] = entry
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			entry.reads = reviewer.ReadPullRequests(ctx, owner, repo, asked)
+			for _, read := range entry.reads {
+				if read.Err == nil {
+					entry.waiting, entry.waitingErr = store.PendingForRepository(ctx, userID, owner, repo)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	return out
+}
+
+// manualApprovalTargetOf says what one pull request needs, from what its
+// repository answered.
+func manualApprovalTargetOf(
+	from *manualApprovalRepo, task chat.TaskReviewTarget, pull chat.TaskPullRequest,
 ) chatManualApprovalTarget {
 	out := chatManualApprovalTarget{
 		Repo: pull.Repo, Number: pull.Number, URL: pull.URL, TurnID: pull.TurnID,
 		Contexts: []chatManualApprovalContext{},
 	}
-	owner, repo, ok := splitRepo(pull.Repo)
-	if !ok {
+	if from == nil {
 		out.Error = "저장소 이름을 읽을 수 없어요."
 		return out
 	}
-	review, err := reviewer.ReadPullRequest(ctx, owner, repo, pull.Number)
-	if err != nil {
-		out.ErrorCode, out.Error = manualApprovalReadFailure(err)
+	read, ok := from.reads[pull.Number]
+	if !ok || read.Err != nil {
+		out.ErrorCode, out.Error = manualApprovalReadFailure(read.Err)
 		return out
 	}
+	review := read.Review
 	out.Title, out.State, out.Merged = review.Title, review.State, review.Merged
 	out.HeadSHA, out.BaseRef = review.HeadSHA, review.BaseRef
-	waiting, err := store.PendingForRepository(ctx, userID, owner, repo)
-	if err != nil {
+	if from.waitingErr != nil {
 		out.Error = "대기 중인 승인 요청을 읽지 못했어요."
 		return out
 	}
@@ -240,7 +285,7 @@ func manualApprovalTargetOf(
 			State:     review.StatusOf(required.Context),
 			Satisfied: review.StatusOf(required.Context) == "success",
 		}
-		for _, held := range waiting {
+		for _, held := range from.waiting {
 			if held.Context != required.Context {
 				continue
 			}
