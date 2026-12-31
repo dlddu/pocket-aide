@@ -34,6 +34,8 @@ type StatusWrite struct {
 	Context     string
 	Description string
 	TargetURL   string
+	// InstallationID is the App's installation on this repository when the caller has just read it, or 0 to have it looked up. It names where to mint and grants nothing: the write still mints its own token.
+	InstallationID int64
 }
 
 // Writer writes one commit status and returns GitHub's id for it.
@@ -85,7 +87,7 @@ func (a *App) appJWT() (string, error) {
 	return signed, nil
 }
 
-// WriteStatus finds the App's installation on the repository, mints a token for that repository with statuses: write only, writes the status and revokes the token.
+// WriteStatus finds the App's installation on the repository unless the write names it, mints a token for that repository with statuses: write only, writes the status and revokes the token.
 func (a *App) WriteStatus(ctx context.Context, w StatusWrite) (int64, error) {
 	appToken, err := a.appJWT()
 	if err != nil {
@@ -93,17 +95,21 @@ func (a *App) WriteStatus(ctx context.Context, w StatusWrite) (int64, error) {
 	}
 	repoPath := "/repos/" + url.PathEscape(w.Owner) + "/" + url.PathEscape(w.Repo)
 
-	var installation struct {
-		ID int64 `json:"id"`
-	}
-	if err := a.do(ctx, http.MethodGet, repoPath+"/installation", appToken, nil, &installation); err != nil {
-		return 0, fmt.Errorf("find the app installation on %s/%s: %w", w.Owner, w.Repo, err)
+	installationID := w.InstallationID
+	if installationID == 0 {
+		var installation struct {
+			ID int64 `json:"id"`
+		}
+		if err := a.do(ctx, http.MethodGet, repoPath+"/installation", appToken, nil, &installation); err != nil {
+			return 0, fmt.Errorf("find the app installation on %s/%s: %w", w.Owner, w.Repo, err)
+		}
+		installationID = installation.ID
 	}
 
 	var minted struct {
 		Token string `json:"token"`
 	}
-	if err := a.do(ctx, http.MethodPost, fmt.Sprintf("/app/installations/%d/access_tokens", installation.ID), appToken, map[string]any{
+	if err := a.do(ctx, http.MethodPost, fmt.Sprintf("/app/installations/%d/access_tokens", installationID), appToken, map[string]any{
 		"repositories": []string{w.Repo},
 		"permissions":  map[string]string{"statuses": "write"},
 	}, &minted); err != nil {

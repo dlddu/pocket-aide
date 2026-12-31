@@ -84,8 +84,8 @@ func NewDecider(store *Store, writer Writer) *Decider {
 	return &Decider{store: store, writer: writer}
 }
 
-// Check refuses a decision on a still-pending request; its error is returned unchanged and nothing is written.
-type Check func(ctx context.Context, r Request) error
+// Check refuses a decision on a still-pending request; its error is returned unchanged and nothing is written. The id is the App's installation on the request's repository when the check already looked it up, 0 otherwise.
+type Check func(ctx context.Context, r Request) (installationID int64, err error)
 
 // Approve writes the request's status to GitHub and marks it approved.
 func (d *Decider) Approve(ctx context.Context, userID int64, id string) (Request, error) {
@@ -96,7 +96,7 @@ func (d *Decider) Approve(ctx context.Context, userID int64, id string) (Request
 func (d *Decider) ApproveIf(ctx context.Context, userID int64, id string, check Check) (Request, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	r, err := d.pending(ctx, userID, id, check)
+	r, installationID, err := d.pending(ctx, userID, id, check)
 	if err != nil {
 		return r, err
 	}
@@ -105,7 +105,7 @@ func (d *Decider) ApproveIf(ctx context.Context, userID int64, id string, check 
 	}
 	statusID, werr := d.writer.WriteStatus(ctx, StatusWrite{
 		Owner: r.Owner, Repo: r.Repo, SHA: r.SHA, State: r.State,
-		Context: r.Context, Description: r.Description, TargetURL: r.TargetURL,
+		Context: r.Context, Description: r.Description, TargetURL: r.TargetURL, InstallationID: installationID,
 	})
 	if werr != nil {
 		msg := truncate(werr.Error(), maxWriteErrorRunes)
@@ -133,7 +133,7 @@ func (d *Decider) Reject(ctx context.Context, userID int64, id string) (Request,
 func (d *Decider) RejectIf(ctx context.Context, userID int64, id string, check Check) (Request, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	r, err := d.pending(ctx, userID, id, check)
+	r, _, err := d.pending(ctx, userID, id, check)
 	if err != nil {
 		return r, err
 	}
@@ -143,20 +143,19 @@ func (d *Decider) RejectIf(ctx context.Context, userID int64, id string, check C
 	return d.store.Get(ctx, userID, id)
 }
 
-func (d *Decider) pending(ctx context.Context, userID int64, id string, check Check) (Request, error) {
+func (d *Decider) pending(ctx context.Context, userID int64, id string, check Check) (Request, int64, error) {
 	r, err := d.store.Get(ctx, userID, id)
 	if err != nil {
-		return r, err
+		return r, 0, err
 	}
 	if r.Status != StatusPending {
-		return r, ErrNotPending
+		return r, 0, ErrNotPending
 	}
-	if check != nil {
-		if err := check(ctx, r); err != nil {
-			return r, err
-		}
+	if check == nil {
+		return r, 0, nil
 	}
-	return r, nil
+	installationID, err := check(ctx, r)
+	return r, installationID, err
 }
 
 func truncate(s string, max int) string {

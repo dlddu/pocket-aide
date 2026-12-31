@@ -216,9 +216,9 @@ func decideChatTaskManualApproval(
 				"이 작업 기록에 적힌 PR 이 아니에요.")
 			return
 		}
-		check := func(ctx context.Context, held commitstatus.Request) error {
+		check := func(ctx context.Context, held commitstatus.Request) (int64, error) {
 			if held.Owner != owner || held.Repo != repo || held.SHA != sha || held.Context != wanted {
-				return &manualApprovalRefusal{status: http.StatusConflict, code: "manual_approval_request_mismatch",
+				return 0, &manualApprovalRefusal{status: http.StatusConflict, code: "manual_approval_request_mismatch",
 					message: "확인한 PR·커밋의 요청이 아니에요."}
 			}
 			return checkManualApprovalHead(ctx, reviewer, held, number)
@@ -229,43 +229,44 @@ func decideChatTaskManualApproval(
 }
 
 // checkManualApprovalHead reads the pull request again and refuses unless the
-// held request is still a decision about its current head.
+// held request is still a decision about its current head. It answers the
+// installation it read through, for the write that follows.
 func checkManualApprovalHead(
 	ctx context.Context, reviewer commitstatus.Reviewer, held commitstatus.Request, number int,
-) error {
+) (int64, error) {
 	review, err := reviewer.ReadPullRequest(ctx, held.Owner, held.Repo, number)
 	if err != nil {
 		code, message := manualApprovalReadFailure(err)
 		if code == manualApprovalReadForbidden {
-			return &manualApprovalRefusal{status: http.StatusServiceUnavailable, code: "manual_approval_forbidden", message: message}
+			return 0, &manualApprovalRefusal{status: http.StatusServiceUnavailable, code: "manual_approval_forbidden", message: message}
 		}
-		return &manualApprovalRefusal{status: http.StatusServiceUnavailable, code: "manual_approval_unreadable", message: message}
+		return 0, &manualApprovalRefusal{status: http.StatusServiceUnavailable, code: "manual_approval_unreadable", message: message}
 	}
 	if review.HeadSHA != held.SHA {
-		return &manualApprovalRefusal{status: http.StatusConflict, code: "manual_approval_head_moved",
+		return 0, &manualApprovalRefusal{status: http.StatusConflict, code: "manual_approval_head_moved",
 			message: "이 PR 의 head 가 바뀌었어요. 새 커밋을 확인해요.", headSHA: review.HeadSHA}
 	}
 	required, ok := review.RequiredContextOf(held.Context)
 	if !ok {
-		return &manualApprovalRefusal{status: http.StatusConflict, code: "manual_approval_not_required",
+		return 0, &manualApprovalRefusal{status: http.StatusConflict, code: "manual_approval_not_required",
 			message: "이 PR 의 기준 브랜치가 요구하지 않는 승인이에요."}
 	}
 	open := review.State == "open" && !review.Merged
 	switch manualApprovalUndecidable(held, review.StatusOf(held.Context), required.IntegrationID != nil, open) {
 	case manualApprovalReasonOtherState:
-		return &manualApprovalRefusal{status: http.StatusConflict, code: "manual_approval_other_state",
+		return 0, &manualApprovalRefusal{status: http.StatusConflict, code: "manual_approval_other_state",
 			message: "승인(success)이 아닌 상태를 쓰는 요청이에요. 승인함에서 확인해요."}
 	case manualApprovalReasonSatisfied:
-		return &manualApprovalRefusal{status: http.StatusConflict, code: "manual_approval_already_approved",
+		return 0, &manualApprovalRefusal{status: http.StatusConflict, code: "manual_approval_already_approved",
 			message: "이 커밋에는 이미 승인이 붙어 있어요."}
 	case manualApprovalReasonClosed:
-		return &manualApprovalRefusal{status: http.StatusConflict, code: "manual_approval_closed",
+		return 0, &manualApprovalRefusal{status: http.StatusConflict, code: "manual_approval_closed",
 			message: "이미 닫힌 PR 이에요."}
 	case manualApprovalReasonPinned:
-		return &manualApprovalRefusal{status: http.StatusConflict, code: "manual_approval_pinned_integration",
+		return 0, &manualApprovalRefusal{status: http.StatusConflict, code: "manual_approval_pinned_integration",
 			message: "이 저장소는 정해진 앱만 이 승인을 쓸 수 있어요."}
 	}
-	return nil
+	return review.InstallationID, nil
 }
 
 func writeManualApprovalDecision(w http.ResponseWriter, got commitstatus.Request, err error) {

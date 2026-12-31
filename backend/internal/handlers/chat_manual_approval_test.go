@@ -182,6 +182,7 @@ func taskRowOf(turnsPage string) string {
 
 type manualApprovalEnv struct {
 	router   http.Handler
+	engine   *chat.Engine
 	reviewer *stubReviewer
 	requests *commitstatus.Store
 	callers  *approvals.Store
@@ -255,6 +256,7 @@ func manualApprovalRouter(t *testing.T, turnsPage string, withReviewer bool) *ma
 		t.Fatalf("bind session: %v", err)
 	}
 	env := &manualApprovalEnv{
+		engine:   engine,
 		reviewer: newStubReviewer(),
 		requests: commitstatus.New(conn),
 		callers:  approvals.New(conn),
@@ -264,7 +266,12 @@ func manualApprovalRouter(t *testing.T, turnsPage string, withReviewer bool) *ma
 	if withReviewer {
 		reviewer = env.reviewer
 	}
-	decider := commitstatus.NewDecider(env.requests, env.writes)
+	env.route(reviewer, env.writes)
+	return env
+}
+
+func (env *manualApprovalEnv) route(reviewer commitstatus.Reviewer, writer commitstatus.Writer) {
+	engine, decider := env.engine, commitstatus.NewDecider(env.requests, writer)
 	r := chi.NewRouter()
 	r.Get("/api/chat/tasks/{taskID}/manual-approval",
 		handlers.GetChatTaskManualApproval(engine, reviewer, env.requests))
@@ -278,7 +285,6 @@ func manualApprovalRouter(t *testing.T, turnsPage string, withReviewer bool) *ma
 	r.Post("/api/commit-status-requests/{id}/approve", handlers.ApproveCommitStatusRequest(decider))
 	r.Post("/api/commit-status-requests/{id}/reject", handlers.RejectCommitStatusRequest(decider))
 	env.router = r
-	return env
 }
 
 type manualApprovalView struct {
