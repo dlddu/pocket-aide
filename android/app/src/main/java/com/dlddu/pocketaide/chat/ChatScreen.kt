@@ -95,7 +95,6 @@ import com.dlddu.pocketaide.designsystem.Area
 import com.dlddu.pocketaide.designsystem.DesignTokens
 import com.dlddu.pocketaide.designsystem.components.AreaLabel
 import com.dlddu.pocketaide.designsystem.components.Sheet
-import com.dlddu.pocketaide.designsystem.components.PlainTextField
 
 // docs/mockups/screen-chat-text.html — header, bubbles, composer. The header's
 // three actions sync the conversation on demand, refresh plugin skills (one
@@ -284,6 +283,7 @@ fun ChatScreen(api: ApiClient, onManualApprovalDecided: () -> Unit = {}) {
         onCancelQueued = viewModel::cancelQueued,
         onLoadOlder = viewModel::loadOlder,
         onAttach = viewModel::attach,
+        onPastePhotos = viewModel::attachPasted,
         onAttachRefused = viewModel::reportAttachmentRefusal,
         onRemoveAttachment = viewModel::removeAttachment,
         onDismissAttachmentError = viewModel::dismissAttachmentError,
@@ -599,6 +599,7 @@ internal fun ChatPanes(
     // The composer's photos (AC1): one picked file in, one id out, and the
     // message about a pick that could not be attached.
     onAttach: (String, ByteArray?) -> Unit = { _, _ -> },
+    onPastePhotos: (List<PastedPhotoReader>) -> Unit = {},
     onAttachRefused: (ChatAttachmentError) -> Unit = {},
     onRemoveAttachment: (String) -> Unit = {},
     onDismissAttachmentError: () -> Unit = {},
@@ -711,6 +712,7 @@ internal fun ChatPanes(
                         onTogglePanel = onTogglePanel,
                         onOpenRequests = onOpenRequests,
                         onAttach = onAttach,
+                        onPastePhotos = onPastePhotos,
                         onAttachRefused = onAttachRefused,
                         onRemoveAttachment = onRemoveAttachment,
                         onDismissAttachmentError = onDismissAttachmentError,
@@ -794,6 +796,7 @@ internal fun ChatPanes(
                 onTogglePanel = onTogglePanel,
                 onOpenRequests = onOpenRequests,
                 onAttach = onAttach,
+                onPastePhotos = onPastePhotos,
                 onAttachRefused = onAttachRefused,
                 onRemoveAttachment = onRemoveAttachment,
                 onDismissAttachmentError = onDismissAttachmentError,
@@ -905,6 +908,7 @@ private fun Conversation(
     onTogglePanel: () -> Unit,
     onOpenRequests: () -> Unit = {},
     onAttach: (String, ByteArray?) -> Unit = { _, _ -> },
+    onPastePhotos: (List<PastedPhotoReader>) -> Unit = {},
     onAttachRefused: (ChatAttachmentError) -> Unit = {},
     onRemoveAttachment: (String) -> Unit = {},
     onDismissAttachmentError: () -> Unit = {},
@@ -956,6 +960,7 @@ private fun Conversation(
             state = state,
             onSend = onSend,
             onAttach = onAttach,
+            onPastePhotos = onPastePhotos,
             onAttachRefused = onAttachRefused,
             onRemoveAttachment = onRemoveAttachment,
             onDismissAttachmentError = onDismissAttachmentError,
@@ -1683,6 +1688,7 @@ private fun Composer(
     state: ChatUiState,
     onSend: () -> Unit,
     onAttach: (String, ByteArray?) -> Unit = { _, _ -> },
+    onPastePhotos: (List<PastedPhotoReader>) -> Unit = {},
     onAttachRefused: (ChatAttachmentError) -> Unit = {},
     onRemoveAttachment: (String) -> Unit = {},
     onDismissAttachmentError: () -> Unit = {},
@@ -1800,9 +1806,11 @@ private fun Composer(
                     .border(RULE_WIDTH, DesignTokens.Colors.rule(CHAT_AREA), fieldShape)
                     .padding(horizontal = DesignTokens.Spacing.lg, vertical = COMPOSER_VERTICAL),
             ) {
-                PlainTextField(
-                    value = draft,
-                    onValueChange = onDraftChange,
+                ChatComposerField(
+                    draft = draft,
+                    onDraftChange = onDraftChange,
+                    onPastePhotos = onPastePhotos,
+                    onPasteRefused = onAttachRefused,
                     placeholder = "메시지를 입력하세요",
                     textStyle = DesignTokens.Typography.style(DesignTokens.Typography.bodyLg),
                     textColor = ink,

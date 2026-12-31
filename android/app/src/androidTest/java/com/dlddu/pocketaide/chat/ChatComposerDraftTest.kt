@@ -71,9 +71,7 @@ class ChatComposerDraftTest {
 
         compose.onNodeWithTag("chat.composer.field").assertTextContains("쓰다 만 메시지")
         // 돌아온 칸은 읽기 전용 복원이 아니라 계속 쓰는 칸이다. 들어가는 자리를
-        // 단정하지는 않는다 — 다시 그려진 칸의 커서는 글 끝이 아니라 맨 앞이고,
-        // 실제로는 사용자가 칸을 눌러 커서를 두고 쓴다(AC14 가 커서 자리를
-        // 보장하지 않는 이유).
+        // 단정하지는 않는다 — AC14 가 커서 자리를 보장하지 않는다.
         compose.onNodeWithTag("chat.composer.field").performTextInput("이어서")
         compose.onNodeWithTag("chat.composer.field").assertTextContains("쓰다 만 메시지", substring = true)
         compose.onNodeWithTag("chat.composer.field").assertTextContains("이어서", substring = true)
