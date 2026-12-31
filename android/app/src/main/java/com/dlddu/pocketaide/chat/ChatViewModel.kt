@@ -805,15 +805,14 @@ class ChatViewModel(
     fun closeTask() {
         // 상세가 닫히면 레일도 목록 칸으로 물러난다 — 작업이 기록에서 사라져
         // 닫히는 경우가 있어서, 그대로 두면 빈 상세 칸이 서 있게 된다. 아직
-        // 상세 칸에 서 있을 때만 물러나므로, 대화 칸에 있던 사람을 끌어오지는
-        // 않는다.
+        // 상세 칸에 서 있을 때만(상세만 보던 때도) 물러나므로, 대화 칸에 있던
+        // 사람을 끌어오지는 않는다.
         _panel.update {
             it.copy(
                 openTaskId = null,
-                railStage = if (it.railStage == ChatRailStage.Detail) {
-                    ChatRailStage.List
-                } else {
-                    it.railStage
+                railStage = when (it.railStage) {
+                    ChatRailStage.Detail, ChatRailStage.DetailOnly -> ChatRailStage.List
+                    else -> it.railStage
                 },
             )
         }

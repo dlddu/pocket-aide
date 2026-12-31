@@ -13,13 +13,35 @@ class ChatRailTest {
 
     @Test
     fun theRailStepsOneColumnAtATime() {
-        assertNull("첫 칸에서는 더 뒤가 없다", ChatRail.back(ChatRailStage.Chat))
-        assertEquals(ChatRailStage.Chat, ChatRail.back(ChatRailStage.List))
-        assertEquals(ChatRailStage.List, ChatRail.back(ChatRailStage.Detail))
+        for (wide in listOf(true, false)) {
+            assertNull("첫 칸에서는 더 뒤가 없다", ChatRail.back(ChatRailStage.Chat, wide))
+            assertEquals(ChatRailStage.Chat, ChatRail.back(ChatRailStage.List, wide))
+            assertEquals(ChatRailStage.List, ChatRail.back(ChatRailStage.Detail, wide))
 
-        assertEquals(ChatRailStage.List, ChatRail.forward(ChatRailStage.Chat))
-        assertEquals(ChatRailStage.Detail, ChatRail.forward(ChatRailStage.List))
-        assertNull("마지막 칸에서는 더 앞이 없다", ChatRail.forward(ChatRailStage.Detail))
+            assertEquals(ChatRailStage.List, ChatRail.forward(ChatRailStage.Chat, wide))
+            assertEquals(ChatRailStage.Detail, ChatRail.forward(ChatRailStage.List, wide))
+        }
+    }
+
+    @Test
+    fun onlyAWideWindowHasAStepPastTheSplit() {
+        assertEquals(ChatRailStage.DetailOnly, ChatRail.forward(ChatRailStage.Detail, wide = true))
+        assertEquals(ChatRailStage.Detail, ChatRail.back(ChatRailStage.DetailOnly, wide = true))
+        assertNull(ChatRail.forward(ChatRailStage.DetailOnly, wide = true))
+
+        assertNull(ChatRail.forward(ChatRailStage.Detail, wide = false))
+        assertEquals(ChatRailStage.List, ChatRail.back(ChatRailStage.DetailOnly, wide = false))
+    }
+
+    @Test
+    fun theLastStageGivesTheDetailTheWholeWideWindow() {
+        assertEquals(setOf(ChatRailStage.Detail), ChatRail.visible(ChatRailStage.DetailOnly, wide = true))
+        assertEquals(
+            window,
+            ChatRail.paneWidth(ChatRailStage.Detail, ChatRailStage.DetailOnly, wide = true, window = window),
+        )
+        assertEquals("4단계 작업 상세만 · 보이는 칸 작업 상세", chatRailAnnouncement(ChatRailStage.DetailOnly, true))
+        assertEquals("3단계 작업 상세 · 보이는 칸 작업 상세", chatRailAnnouncement(ChatRailStage.DetailOnly, false))
     }
 
     @Test
@@ -38,7 +60,8 @@ class ChatRailTest {
     @Test
     fun aNarrowWindowShowsExactlyOneColumn() {
         for (stage in ChatRailStage.entries) {
-            assertEquals("좁은 창은 한 칸만", setOf(stage), ChatRail.visible(stage, wide = false))
+            val pane = ChatRail.settled(stage, wide = false)
+            assertEquals("좁은 창은 한 칸만", setOf(pane), ChatRail.visible(stage, wide = false))
         }
     }
 
@@ -100,12 +123,14 @@ class ChatRailTest {
         assertEquals(0.dp, ChatRail.offset(ChatRailStage.Chat, wide = true, window = window))
         assertEquals(0.dp, ChatRail.offset(ChatRailStage.List, wide = true, window = window))
         assertEquals(-(window / 2), ChatRail.offset(ChatRailStage.Detail, wide = true, window = window))
+        assertEquals(-window, ChatRail.offset(ChatRailStage.DetailOnly, wide = true, window = window))
 
         val narrow = 393.dp
         // 0dp 여야 한다 — -0dp 가 아니다. Dp 의 같음은 비트 단위라 둘이 다르다.
         assertEquals(0.dp, ChatRail.offset(ChatRailStage.Chat, wide = false, window = narrow))
         assertEquals(-narrow, ChatRail.offset(ChatRailStage.List, wide = false, window = narrow))
         assertEquals(-(narrow * 2f), ChatRail.offset(ChatRailStage.Detail, wide = false, window = narrow))
+        assertEquals(-(narrow * 2f), ChatRail.offset(ChatRailStage.DetailOnly, wide = false, window = narrow))
     }
 
     // 창의 왼쪽 가장자리에 와야 하는 칸이 실제로 거기 오는지 — 앞 칸들의 폭 합에

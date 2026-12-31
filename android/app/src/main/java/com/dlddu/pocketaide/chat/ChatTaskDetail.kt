@@ -6,16 +6,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowLeft
@@ -116,6 +115,10 @@ fun ChatTaskDetailPane(
     onRetryManualApproval: () -> Unit,
     onRequestManualApproval: (ChatManualApprovalTarget, String) -> Unit,
     onBack: () -> Unit,
+    // 상세가 창을 혼자 쓰는가, 그리고 거기로 가는 길. 길은 목록과 나란히 선
+    // 넓은 창에만 있다 — 그 밖에서는 null 이라 버튼을 그리지 않는다.
+    alone: Boolean = false,
+    onExpand: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     // The outcome belongs to the task it was sent about; another task's result
@@ -163,7 +166,7 @@ fun ChatTaskDetailPane(
             .background(DesignTokens.Colors.surface(DETAIL_AREA))
             .testTag("chat.tasks.detail"),
     ) {
-        DetailHeader(task, onBack, identityShown = answered)
+        DetailHeader(task, onBack, alone, onExpand, identityShown = answered)
         if (!answered) {
             // The way back is the one thing that does not wait: a pane that is
             // still reading must not be a pane nobody can leave.
@@ -175,12 +178,13 @@ fun ChatTaskDetailPane(
                 )
             }
         } else {
-            Column(
-                Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = DesignTokens.Spacing.xl, vertical = DesignTokens.Spacing.lg),
-                verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.md),
+            ChatReadingColumn(
+                spacing = DesignTokens.Spacing.md,
+                contentPadding = PaddingValues(
+                    horizontal = DesignTokens.Spacing.xl,
+                    vertical = DesignTokens.Spacing.lg,
+                ),
+                modifier = Modifier.weight(1f),
             ) {
                 // What the task is for and how it will be known to be done. Both
                 // come from the task row the panel polls rather than from the
@@ -291,7 +295,13 @@ fun ChatTaskDetailPane(
  * with no title yet.
  */
 @Composable
-private fun DetailHeader(task: ChatTask, onBack: () -> Unit, identityShown: Boolean) {
+private fun DetailHeader(
+    task: ChatTask,
+    onBack: () -> Unit,
+    alone: Boolean,
+    onExpand: (() -> Unit)?,
+    identityShown: Boolean,
+) {
     val ink = DesignTokens.Colors.ink(DETAIL_AREA)
     Column(
         Modifier
@@ -306,7 +316,7 @@ private fun DetailHeader(task: ChatTask, onBack: () -> Unit, identityShown: Bool
                     .clip(RoundedCornerShape(DesignTokens.Radius.chip))
                     .border(RULE, DesignTokens.Colors.rule(DETAIL_AREA), RoundedCornerShape(DesignTokens.Radius.chip))
                     .clickable(role = Role.Button, onClick = onBack)
-                    .semantics { contentDescription = "작업 목록으로" }
+                    .semantics { contentDescription = if (alone) "작업 목록과 나란히 보기" else "작업 목록으로" }
                     .testTag("chat.tasks.detail.back"),
                 contentAlignment = Alignment.Center,
             ) {
@@ -318,10 +328,19 @@ private fun DetailHeader(task: ChatTask, onBack: () -> Unit, identityShown: Bool
                 )
             }
             Text(
-                "작업 목록",
+                if (alone) "목록과 나란히" else "작업 목록",
                 style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
                 color = ink.copy(alpha = MUTED_OPACITY),
+                modifier = Modifier.weight(1f),
             )
+            if (onExpand != null) {
+                RailStep(
+                    label = "상세만 보기",
+                    description = "작업 상세만 전체 너비로 보기",
+                    tag = "chat.rail.toDetailOnly",
+                    onClick = onExpand,
+                )
+            }
         }
         if (identityShown) {
             Row(

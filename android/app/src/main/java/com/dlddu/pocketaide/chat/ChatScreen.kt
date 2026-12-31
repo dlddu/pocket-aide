@@ -650,11 +650,14 @@ internal fun ChatPanes(
         // 목록 칸이 창 안에 있을 때만 읽는다. 「보이지 않는 창은 네트워크를 쓰지
         // 않는다」는 계약은 레일이 되어도 같다.
         val panelShown = railShown && ChatRailStage.List in ChatRail.visible(stage, wide)
+        // 상세의 상태·질문·선택지도 그 읽기에서 온다. 분할에서 갱신되던 상세가
+        // 넓혔다는 이유로 멈추지 않게, 넓은 창의 상세 단독에서도 이어서 읽는다.
+        val ledgerRead = panelShown || (railShown && wide && stage == ChatRailStage.DetailOnly)
 
         // Polling follows what is on screen: this effect exists only while the
         // panel does, so a narrow window or a collapsed panel costs no requests
         // at all — cancelling it is what stops the reads.
-        if (panelShown) {
+        if (ledgerRead) {
             LaunchedEffect(Unit) { pollTasks() }
         }
         // The summary line is on screen in both layouts, so its read runs with
@@ -667,7 +670,7 @@ internal fun ChatPanes(
         if (railShown) {
             // 뒤로 가기는 레일을 한 칸 되돌린다. 첫 칸에서는 넘겨, 탭을 떠나는
             // 평소 동작이 된다.
-            val previous = ChatRail.back(stage)
+            val previous = ChatRail.back(stage, wide)
             BackHandler(enabled = previous != null) { previous?.let(onStage) }
             // 단계가 바뀌면 지금 무엇이 보이는지 말해 준다 — 화면이 미끄러지는
             // 것은 보이지 않는 사람에게는 아무 일도 아니기 때문이다.
@@ -754,9 +757,15 @@ internal fun ChatPanes(
                                 if (artifact.openable) uriHandler.openUri(artifact.url)
                             },
                             onStore = onStoreRequest,
-                            // 뒤로는 목록으로 — 고른 작업은 그대로 둔다. 그래야
-                            // 목록의 선택 표시가 남고 「상세로 바로」가 살아 있다.
-                            onBack = { onStage(ChatRailStage.List) },
+                            // 뒤로는 바로 앞 단계로 — 고른 작업은 그대로 둔다. 그래야
+                            // 「상세로 바로」가 살아 있다. 시스템 백과 같은 길이다.
+                            onBack = { previous?.let(onStage) },
+                            alone = wide && stage == ChatRailStage.DetailOnly,
+                            onExpand = if (wide && stage == ChatRailStage.Detail) {
+                                { onStage(ChatRailStage.DetailOnly) }
+                            } else {
+                                null
+                            },
                         )
                     }
                 },
@@ -1073,7 +1082,7 @@ private fun Header(
  * 오른쪽 하나뿐이다 — 누르면 창이 그쪽으로 밀린다.
  */
 @Composable
-private fun RailStep(
+internal fun RailStep(
     label: String,
     description: String,
     tag: String,

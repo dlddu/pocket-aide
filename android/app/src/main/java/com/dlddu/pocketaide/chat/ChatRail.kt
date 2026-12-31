@@ -30,66 +30,82 @@ import com.dlddu.pocketaide.designsystem.DesignTokens
  * 레일의 순서는 고정이다 — 대화 · 작업 목록 · 작업 상세. 단계가 나아가면 창이
  * 오른쪽으로 밀리고(왼쪽 칸이 빠지고 오른쪽 칸이 들어온다), 뒤로 가면 반대로
  * 되돌아온다. 그래서 대화와 상세는 두 칸 떨어져 있어 같은 화면에 서지 않는다.
+ *
+ * [DetailOnly] 는 칸이 아니라 단계다 — 넓은 창에서 목록까지 밀어내고 상세 칸
+ * 하나만 남긴다. 좁은 창의 상세는 이미 창 전체라 둘이 같은 자리다([ChatRail.settled]).
  */
-enum class ChatRailStage { Chat, List, Detail }
+enum class ChatRailStage { Chat, List, Detail, DetailOnly }
 
 /**
  * 레일의 자리 계산. 화면을 그리지 않는 순수 함수라서 단위 테스트로 본다 —
  * 폭·이동량·보이는 칸이 어긋나면 에뮬레이터 없이도 잡힌다.
  */
 object ChatRail {
-    /** 한 칸 뒤. 첫 칸에서는 더 갈 곳이 없어 null 이다(뒤로 가기를 넘긴다). */
-    fun back(stage: ChatRailStage): ChatRailStage? = when (stage) {
+    /**
+     * 그 폭에서 실제로 서는 단계. 상세만 보던 창이 좁아지면 그냥 상세다 — 그러지
+     * 않으면 좁은 창에서 뒤로를 한 번 눌러도 화면이 그대로인 헛걸음이 생긴다.
+     */
+    fun settled(stage: ChatRailStage, wide: Boolean): ChatRailStage =
+        if (!wide && stage == ChatRailStage.DetailOnly) ChatRailStage.Detail else stage
+
+    /** 한 단계 뒤. 첫 칸에서는 더 갈 곳이 없어 null 이다(뒤로 가기를 넘긴다). */
+    fun back(stage: ChatRailStage, wide: Boolean): ChatRailStage? = when (settled(stage, wide)) {
         ChatRailStage.Chat -> null
         ChatRailStage.List -> ChatRailStage.Chat
         ChatRailStage.Detail -> ChatRailStage.List
+        ChatRailStage.DetailOnly -> ChatRailStage.Detail
     }
 
-    /** 한 칸 앞. 마지막 칸에서는 null 이다. */
-    fun forward(stage: ChatRailStage): ChatRailStage? = when (stage) {
+    /** 한 단계 앞. 마지막에서는 null 이다. */
+    fun forward(stage: ChatRailStage, wide: Boolean): ChatRailStage? = when (settled(stage, wide)) {
         ChatRailStage.Chat -> ChatRailStage.List
         ChatRailStage.List -> ChatRailStage.Detail
-        ChatRailStage.Detail -> null
+        ChatRailStage.Detail -> if (wide) ChatRailStage.DetailOnly else null
+        ChatRailStage.DetailOnly -> null
     }
 
     /**
      * 그 단계에서 **창 안에 실제로 보이는** 칸들.
      *
-     * 좁은 창은 언제나 한 칸이다. 넓은 창은 두 칸이되, 대화와 상세가 함께 서는
-     * 조합은 없다 — 레일에서 두 칸 떨어져 있기 때문이다.
+     * 좁은 창은 언제나 한 칸이다. 넓은 창은 양 끝 단계만 한 칸이고 그 사이는 두
+     * 칸이되, 대화와 상세가 함께 서는 조합은 없다 — 두 칸 떨어져 있기 때문이다.
      */
     fun visible(stage: ChatRailStage, wide: Boolean): Set<ChatRailStage> =
         if (!wide) {
-            setOf(stage)
+            setOf(settled(stage, wide))
         } else {
             when (stage) {
                 ChatRailStage.Chat -> setOf(ChatRailStage.Chat)
                 ChatRailStage.List -> setOf(ChatRailStage.Chat, ChatRailStage.List)
                 ChatRailStage.Detail -> setOf(ChatRailStage.List, ChatRailStage.Detail)
+                ChatRailStage.DetailOnly -> setOf(ChatRailStage.Detail)
             }
         }
 
     /**
-     * 한 칸의 폭. 넓은 창에서 대화는 ① 에서만 창 전체를 쓰고 그 뒤로는 절반이다.
+     * 한 칸의 폭. 넓은 창에서 대화는 ① 에서만, 상세는 ④ 에서만 창 전체를 쓰고
+     * 나머지는 절반이다. 목록은 ④ 에서 밀려나도 절반 폭 그대로라 다시 재지 않는다.
      * 비율은 `split.ratio` 1:1 그대로다(2:3 은 쓰지 않는다 — 토큰 개정이 선결).
      */
     fun paneWidth(pane: ChatRailStage, stage: ChatRailStage, wide: Boolean, window: Dp): Dp = when {
         !wide -> window
         pane == ChatRailStage.Chat && stage == ChatRailStage.Chat -> window
+        pane == ChatRailStage.Detail && stage == ChatRailStage.DetailOnly -> window
         else -> window / 2
     }
 
     /**
-     * 레일 전체를 왼쪽으로 미는 양(음수). 좁은 창은 한 칸씩, 넓은 창은 ③ 에서만
-     * 절반 칸 밀린다 — ② 는 대화와 목록이 창을 꽉 채우므로 밀 필요가 없다.
+     * 레일 전체를 왼쪽으로 미는 양(음수). 좁은 창은 한 칸씩, 넓은 창은 ③ 부터
+     * 절반씩 밀린다 — ② 는 대화와 목록이 창을 꽉 채우므로 밀 필요가 없다.
      */
     fun offset(stage: ChatRailStage, wide: Boolean, window: Dp): Dp = when {
         // 첫 칸은 밀지 않는다. 곱셈으로 0 을 만들면 -0dp 가 나오는데, Dp 는 Float
         // 을 감싼 값 클래스라 같음 비교가 비트 단위다 — -0dp 와 0dp 가 서로
         // 다르다고 나온다.
         stage == ChatRailStage.Chat -> 0.dp
-        !wide -> -(window * stage.ordinal.toFloat())
+        !wide -> -(window * settled(stage, wide).ordinal.toFloat())
         stage == ChatRailStage.Detail -> -(window / 2)
+        stage == ChatRailStage.DetailOnly -> -window
         else -> 0.dp
     }
 
@@ -108,14 +124,16 @@ internal fun chatRailAnnouncement(stage: ChatRailStage, wide: Boolean): String {
     val names = ChatRail.visible(stage, wide)
         .sortedBy { it.ordinal }
         .joinToString(", ") { chatRailName(it) }
-    val step = stage.ordinal + 1
-    return "${step}단계 ${chatRailName(stage)} · 보이는 칸 $names"
+    val standing = ChatRail.settled(stage, wide)
+    val step = standing.ordinal + 1
+    return "${step}단계 ${chatRailName(standing)} · 보이는 칸 $names"
 }
 
 private fun chatRailName(stage: ChatRailStage): String = when (stage) {
     ChatRailStage.Chat -> "대화"
     ChatRailStage.List -> "작업 목록"
     ChatRailStage.Detail -> "작업 상세"
+    ChatRailStage.DetailOnly -> "작업 상세만"
 }
 
 /**
@@ -190,17 +208,16 @@ internal fun ChatRailPanes(
     ) { measured, constraints ->
         // 레일이 서는 자리는 언제나 높이가 정해진 상자다(탭의 본문 칸).
         val height = constraints.maxHeight
-        val pixels = widths.map { it.roundToPx().coerceAtLeast(0) }
-        // 자리 잡는 블록 안에는 밀도가 없다 — dp 는 여기서 미리 픽셀로 바꾼다.
-        val slidePixels = slide.roundToPx()
+        // 폭을 따로 반올림해 더하면 홀수 픽셀 창에서 합이 1px 어긋나 밀려난 칸의
+        // 구분선이 가장자리에 샌다. 칸의 경계를 먼저 픽셀로 정하고 폭은 그 차로 둔다.
+        val edges = widths.runningFold(slide) { edge, width -> edge + width }.map { it.roundToPx() }
         val placed = measured.mapIndexed { i, pane ->
-            pane.map { it.measure(Constraints.fixed(pixels[i], height)) }
+            val width = (edges[i + 1] - edges[i]).coerceAtLeast(0)
+            pane.map { it.measure(Constraints.fixed(width, height)) }
         }
         layout(constraints.maxWidth, height) {
-            var x = slidePixels
             placed.forEachIndexed { i, pane ->
-                pane.forEach { it.place(x, 0) }
-                x += pixels[i]
+                pane.forEach { it.place(edges[i], 0) }
             }
         }
     }
