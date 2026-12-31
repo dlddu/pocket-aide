@@ -157,6 +157,7 @@ class ChatTaskTitleCopyTest {
             onLoadManualApproval = {},
             onRetryManualApproval = {},
             onRequestManualApproval = { _, _ -> },
+            onDecideManualApproval = { _, _, _ -> },
             onBack = {},
         )
     }
