@@ -176,6 +176,19 @@ func (e *Engine) Monitor(ctx context.Context, userID int64) (MonitorView, error)
 }
 
 func (e *Engine) monitorOf(ctx context.Context, sessionID string) (MonitorView, error) {
+	out, err := e.monitorLanesOf(ctx, sessionID)
+	if err != nil || !out.Paired {
+		return out, err
+	}
+	// The round is its own hop and its own half: one that could not be read
+	// leaves the two above standing rather than failing the panel (AC-P5).
+	out.Round = e.monitorRoundOf(ctx, sessionID)
+	return out, nil
+}
+
+// monitorLanesOf is the view without the regular round, which costs a second
+// hop only the panel shows.
+func (e *Engine) monitorLanesOf(ctx context.Context, sessionID string) (MonitorView, error) {
 	decoded, err := e.workMonitorPage(ctx, sessionID)
 	if err != nil {
 		return MonitorView{}, err
@@ -231,9 +244,6 @@ func (e *Engine) monitorOf(ctx context.Context, sessionID string) (MonitorView, 
 		return activity.Turns[i].Turn > activity.Turns[j].Turn
 	})
 	out.Activity = &activity
-	// The round is its own hop and its own half: one that could not be read
-	// leaves the two above standing rather than failing the panel (AC-P5).
-	out.Round = e.monitorRoundOf(ctx, sessionID)
 	return out, nil
 }
 

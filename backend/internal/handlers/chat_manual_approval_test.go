@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -46,6 +47,10 @@ type stubReviewer struct {
 	reviews map[string]commitstatus.PullRequestReview
 	errs    map[string]error
 	reads   map[string]int
+	// batches is each repository read, as "owner/repo" and the numbers it asked for.
+	batches map[string][][]int
+	// onBatch, when set, runs before a repository read answers.
+	onBatch func(repo string)
 }
 
 func newStubReviewer() *stubReviewer {
@@ -53,6 +58,7 @@ func newStubReviewer() *stubReviewer {
 		reviews: map[string]commitstatus.PullRequestReview{},
 		errs:    map[string]error{},
 		reads:   map[string]int{},
+		batches: map[string][][]int{},
 	}
 }
 
@@ -99,6 +105,24 @@ func (s *stubReviewer) ReadPullRequest(
 		return commitstatus.PullRequestReview{}, fmt.Errorf("no such pull request: %s", key)
 	}
 	return review, nil
+}
+
+func (s *stubReviewer) ReadPullRequests(
+	ctx context.Context, owner, repo string, numbers []int,
+) map[int]commitstatus.PullRequestRead {
+	full := owner + "/" + repo
+	s.mu.Lock()
+	s.batches[full] = append(s.batches[full], numbers)
+	s.mu.Unlock()
+	if s.onBatch != nil {
+		s.onBatch(full)
+	}
+	out := map[int]commitstatus.PullRequestRead{}
+	for _, number := range numbers {
+		review, err := s.ReadPullRequest(ctx, owner, repo, number)
+		out[number] = commitstatus.PullRequestRead{Review: review, Err: err}
+	}
+	return out
 }
 
 // reviewOf is the ordinary case: an open pull request whose base branch
@@ -710,6 +734,75 @@ func TestManualApprovalCanBeRetriedAfterAFailedRead(t *testing.T) {
 	}
 	if rows := pendingRows(t, env, 1); len(rows) != 1 {
 		t.Fatalf("pending rows = %d, want one after the retry", len(rows))
+	}
+}
+
+// Pull requests of several repositories come back in the task's own order, each
+// repository is read once, and all of them are read at the same time.
+func TestManualApprovalReadsEachRepositoryOnceInTheTasksOrder(t *testing.T) {
+	const other = "dlddu/session-platform"
+	refs := []string{"dlddu/pocket-aide/pull/411", other + "/pull/291", "dlddu/pocket-aide/pull/412",
+		other + "/pull/292", "dlddu/pocket-aide/pull/413", "dlddu/pocket-aide/pull/414"}
+	page := strings.Replace(manualApprovalTurnsPage,
+		`"https://github.com/dlddu/pocket-aide/pull/411",
+                   "https://github.com/dlddu/pocket-aide/pull/412"`,
+		`"https://github.com/`+strings.Join(refs, `", "https://github.com/`)+`"`, 1)
+	env := manualApprovalRouter(t, page, true)
+	for i, number := range []int{411, 412, 413} {
+		env.reviewer.set(reviewOf(number, fmt.Sprintf("%040x", i+1)))
+	}
+	platform := reviewOf(292, manualOtherPR)
+	platform.Repo = "session-platform"
+	env.reviewer.set(platform)
+	env.reviewer.fail("dlddu", "session-platform", 291, fmt.Errorf("GitHub answered 403: Resource not accessible by integration"))
+	if code, _ := postManualApproval(t, env, requestBody(412, fmt.Sprintf("%040x", 2))); code != http.StatusCreated {
+		t.Fatalf("file a request = %d", code)
+	}
+
+	var arrived sync.WaitGroup
+	arrived.Add(2)
+	env.reviewer.onBatch = func(repo string) {
+		arrived.Done()
+		both := make(chan struct{})
+		go func() { arrived.Wait(); close(both) }()
+		select {
+		case <-both:
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s was read alone", repo)
+		}
+	}
+	view := getManualApproval(t, env)
+
+	want := []struct {
+		repo   string
+		number int
+		failed bool
+		reason string
+	}{
+		{"dlddu/pocket-aide", 411, false, ""}, {other, 291, true, ""}, {"dlddu/pocket-aide", 412, false, "pending"},
+		{other, 292, false, ""}, {"dlddu/pocket-aide", 413, false, ""},
+	}
+	if len(view.Targets) != len(want) || !view.Truncated {
+		t.Fatalf("targets = %+v truncated %v, want the first %d and the rest said to be left out", view.Targets, view.Truncated, len(want))
+	}
+	for i, w := range want {
+		got := view.Targets[i]
+		if got.Repo != w.repo || got.Number != w.number || (got.Error != "") != w.failed {
+			t.Errorf("targets[%d] = %+v, want %+v", i, got, w)
+			continue
+		}
+		if w.failed {
+			if len(got.Contexts) != 0 || got.HeadSHA != "" {
+				t.Errorf("targets[%d] = %+v, want nothing claimed about an unreadable pull request", i, got)
+			}
+			continue
+		}
+		if len(got.Contexts) != 1 || got.Contexts[0].Reason != w.reason || got.Contexts[0].Requestable != (w.reason == "") {
+			t.Errorf("targets[%d].contexts = %+v, want reason %q", i, got.Contexts, w.reason)
+		}
+	}
+	if got := fmt.Sprint(env.reviewer.batches); got != "map[dlddu/pocket-aide:[[411 412 413]] dlddu/session-platform:[[291 292]]]" {
+		t.Errorf("repository reads = %s", got)
 	}
 }
 
