@@ -151,6 +151,7 @@ class ChatTaskTurnsRenderTest {
                     onLoadManualApproval = {},
                     onRetryManualApproval = {},
                     onRequestManualApproval = { _, _ -> },
+                    onDecideManualApproval = { _, _, _ -> },
                     onBack = {},
                 )
             }
@@ -198,6 +199,7 @@ class ChatTaskTurnsRenderTest {
                     onLoadManualApproval = {},
                     onRetryManualApproval = {},
                     onRequestManualApproval = { _, _ -> },
+                    onDecideManualApproval = { _, _, _ -> },
                     onBack = {},
                 )
             }

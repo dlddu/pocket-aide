@@ -155,6 +155,7 @@ class ChatTaskDetailMaterialsLoadingTest {
                     onLoadManualApproval = { approvalLoads++ },
                     onRetryManualApproval = {},
                     onRequestManualApproval = { _, _ -> },
+                    onDecideManualApproval = { _, _, _ -> },
                     onBack = {},
                 )
             }

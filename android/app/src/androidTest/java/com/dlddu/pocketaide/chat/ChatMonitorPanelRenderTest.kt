@@ -99,6 +99,8 @@ class ChatMonitorPanelRenderTest {
                     onRetryMonitorLog = {},
                     filter = ChatTaskFilter(),
                     onFilterChange = {},
+                    // 고정은 자기 테스트가 본다. 여기서는 모니터 영역만 본다.
+                    onTogglePin = {},
                     openTask = null,
                     onOpenTask = {},
                     onCloseTask = {},
@@ -119,6 +121,7 @@ class ChatMonitorPanelRenderTest {
                     onLoadManualApproval = {},
                     onRetryManualApproval = {},
                     onRequestManualApproval = { _, _ -> },
+                    onDecideManualApproval = { _, _, _ -> },
                     onStoreRequest = {},
                 )
             }
