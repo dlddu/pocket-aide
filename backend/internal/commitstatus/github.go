@@ -129,6 +129,14 @@ func (a *App) WriteStatus(ctx context.Context, w StatusWrite) (int64, error) {
 	return created.ID, nil
 }
 
+// APIError is a request GitHub answered with a refusal, as opposed to one that never got an answer.
+type APIError struct {
+	Status  int
+	Message string
+}
+
+func (e *APIError) Error() string { return fmt.Sprintf("GitHub answered %d: %s", e.Status, e.Message) }
+
 func (a *App) do(ctx context.Context, method, path, token string, in, out any) error {
 	var reader io.Reader
 	if in != nil {
@@ -156,7 +164,7 @@ func (a *App) do(ctx context.Context, method, path, token string, in, out any) e
 	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("GitHub answered %d: %s", resp.StatusCode, githubMessage(raw))
+		return &APIError{Status: resp.StatusCode, Message: githubMessage(raw)}
 	}
 	if out == nil {
 		return nil

@@ -200,12 +200,26 @@ struct ChatTab: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.md) {
+                        // Drawn from what can actually be read rather than from
+                        // hasOlder alone, so there is no handle for a page
+                        // nobody can ask for; a read in flight and a read that
+                        // failed keep it there, as the spinner and the retry.
+                        if viewModel.canLoadOlder || viewModel.isLoadingOlder || viewModel.olderError != nil {
+                            olderPage
+                        }
                         ForEach(viewModel.messages) { message in
-                            if message.isMine {
-                                myBubble(message.content)
-                            } else {
-                                aiBubble(message.content, pending: false)
+                            Group {
+                                if message.isMine {
+                                    myMessage(message)
+                                } else {
+                                    aiBubble(message.content, pending: false)
+                                }
                             }
+                            // Each bubble is addressable by its message, so a
+                            // prepended page can put the one being read back
+                            // where it was (AC1 2026-11-28 개정 · AC9 「앞선
+                            // 메시지도 제자리에 있다」).
+                            .id(message.id)
                         }
                         if let pending = viewModel.pending {
                             aiBubble(pending.content, pending: true)
@@ -237,7 +251,21 @@ struct ChatTab: View {
                 } action: { _, atEnd in
                     showsListEnd = !atEnd
                 }
-                .onChange(of: viewModel.messages.count) { _, _ in follow(proxy) }
+                // A page of the past arriving is the one change of the list
+                // that must not follow the end: somebody scrolled back to read,
+                // and the messages that went in above theirs would otherwise
+                // carry the list away from what they were reading. Putting the
+                // message that was at the top back at the top is what keeps
+                // their place, since the content above it is new and taller.
+                // With no page prepended this is exactly follow(proxy), which
+                // is what 「맨 아래로」 and the streaming reply rely on.
+                .onChange(of: viewModel.messages.count) { _, _ in
+                    if let anchor = viewModel.consumePrependAnchor() {
+                        proxy.scrollTo(anchor, anchor: .top)
+                    } else {
+                        follow(proxy)
+                    }
+                }
                 .onChange(of: viewModel.pending) { _, _ in follow(proxy) }
                 // A message held for after the reply is the newest thing on
                 // screen, so following the end (AC9) covers it too.
@@ -250,6 +278,51 @@ struct ChatTab: View {
                 }
             }
         }
+    }
+
+    /// The top of the list: reading the conversation's past one page at a time.
+    ///
+    /// Fetching, failed (tap to try again) and "there is more" are three
+    /// different things, and none of them takes the conversation off the screen
+    /// — a read of the past that fails leaves exactly what was being read.
+    @ViewBuilder
+    private var olderPage: some View {
+        HStack {
+            Spacer()
+            if viewModel.isLoadingOlder {
+                ProgressView()
+                    .tint(DesignTokens.Color.ink(area).opacity(Self.mutedOpacity))
+                    .accessibilityIdentifier("chat.older.loading")
+            } else if let failure = viewModel.olderError {
+                VStack(spacing: DesignTokens.Spacing.xs) {
+                    Text(failure.message)
+                        .font(DesignTokens.Typography.font(size: DesignTokens.Typography.captionSm))
+                        .foregroundStyle(DesignTokens.StatusColor.failure)
+                        .accessibilityIdentifier("chat.older.error")
+                    olderPageButton("다시 시도", identifier: "chat.older.retry")
+                }
+            } else {
+                olderPageButton("이전 대화 더 보기", identifier: "chat.older.more")
+            }
+            Spacer()
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func olderPageButton(_ label: String, identifier: String) -> some View {
+        Button {
+            Task { await viewModel.loadOlder() }
+        } label: {
+            Text(label)
+                .font(DesignTokens.Typography.font(size: DesignTokens.Typography.captionSm))
+                .foregroundStyle(DesignTokens.Color.ink(area).opacity(0.75))
+                .padding(.horizontal, DesignTokens.Spacing.md)
+                .padding(.vertical, DesignTokens.Spacing.xs)
+                .background(Capsule().fill(DesignTokens.Color.card(area)))
+                .overlay(Capsule().stroke(DesignTokens.Color.rule(area), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
     }
 
     /// The way back to the newest message, over the list's bottom corner.
@@ -324,6 +397,54 @@ struct ChatTab: View {
             .padding(.trailing, Self.bubbleInset)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("chat.message.mine")
+    }
+
+    /// One of the user's own messages: the words, the files it carried, or both.
+    ///
+    /// A message that carried nothing renders exactly as it did before files
+    /// could be sent — the same single bubble, not a VStack holding one — so
+    /// the common case keeps its layout.
+    ///
+    /// With files, the chips go *under* the bubble: they are what the message
+    /// carried, and above the words they would read as something being
+    /// composed. A message of files with no words has no bubble at all rather
+    /// than an empty one, because an empty bubble is what this whole change
+    /// exists to stop showing.
+    @ViewBuilder
+    private func myMessage(_ message: ChatMessage) -> some View {
+        if message.attachments.isEmpty {
+            myBubble(message.content)
+        } else {
+            VStack(alignment: .trailing, spacing: DesignTokens.Spacing.xs) {
+                if !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    myBubble(message.content)
+                }
+                ForEach(Array(message.attachments.enumerated()), id: \.offset) { _, attachment in
+                    sentAttachmentChip(attachment)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .accessibilityIdentifier("chat.message.mine.sent")
+        }
+    }
+
+    /// What one sent file was, under the message that carried it.
+    ///
+    /// It looks like the composer's chip and does none of its things: no
+    /// remove, no tap. The photo itself is not here to show — the transfer
+    /// copy is deleted a day after the send — so the chip says the name, the
+    /// format and the size, which is what tells the sender which file this was.
+    private func sentAttachmentChip(_ attachment: SentAttachment) -> some View {
+        let label = "\(attachment.filename) · \(attachment.kind.uppercased()) · \(formatAttachmentSize(attachment.bytes))"
+        return Text(label)
+            .font(DesignTokens.Typography.font(size: DesignTokens.Typography.captionSm))
+            .foregroundStyle(DesignTokens.Color.ink(area).opacity(0.75))
+            .padding(.horizontal, DesignTokens.Spacing.md)
+            .padding(.vertical, DesignTokens.Spacing.xs)
+            .background(Capsule().fill(DesignTokens.Color.card(area)))
+            .overlay(Capsule().stroke(DesignTokens.Color.rule(area), lineWidth: 1))
+            .accessibilityLabel("보낸 첨부: \(label)")
+            .accessibilityIdentifier("chat.message.attachment")
     }
 
     /// A message held for after the reply in progress (PRD-1 AC1, 2026-11-09

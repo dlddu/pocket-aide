@@ -28,6 +28,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import kotlin.math.abs
 
 // 작업 패널을 실제로 눌러 본다: 칩과 완료 숨김으로 목록을 좁히고, 한 작업으로
@@ -109,9 +113,14 @@ class ChatTaskPanelInteractionTest {
                 // 이력 영역의 접힘도 화면이 쥐는 그대로 둔다: 상세에 들어갈
                 // 때와 다른 작업으로 바꿀 때 접힌다.
                 var turnsOpen by remember { mutableStateOf(false) }
+                // 고정도 화면 밖에서 쥔다. 실제로는 뷰모델이 기기 설정에 쓰고
+                // 상태로 돌려주는 자리이고, 여기서는 이 상태가 그 몫을 맡아
+                // 누른 결과가 진짜 다시 그려진다 — 어느 설정 파일에도 쓰지
+                // 않는다.
+                var pinned by remember { mutableStateOf(tasks.pinned) }
                 ChatPanes(
                     state = chat,
-                    tasks = tasks,
+                    tasks = tasks.copy(pinned = pinned),
                     draft = "",
                     onDraftChange = {},
                     onSend = {},
@@ -130,6 +139,7 @@ class ChatTaskPanelInteractionTest {
                     taskListState = rememberLazyListState(),
                     filter = chosen,
                     onFilterChange = { chosen = it },
+                    onTogglePin = { pinned = if (it.id in pinned) pinned - it.id else pinned + it.id },
                     openTask = tasks.tasks.firstOrNull { it.id == openId },
                     onOpenTask = {
                         stage = ChatRailStage.Detail
@@ -170,6 +180,17 @@ class ChatTaskPanelInteractionTest {
                     materials = ChatTaskMaterialsUiState(taskId = openId.orEmpty(), hasLoaded = true),
                     onLoadMaterials = {},
                     onRetryMaterials = {},
+                    // 수동 승인도 같은 한 로딩 상태에 든다(사용자 결정 2026-12-21)
+                    // — 바로 위 자료와 **같은 열린 작업의** 읽은 상태여야 본문이
+                    // 선다. 둘 중 하나라도 답이 없으면 게이트가 열리지 않는다.
+                    manualApproval = ChatTaskManualApprovalUiState(
+                        taskId = openId.orEmpty(),
+                        hasLoaded = true,
+                    ),
+                    onLoadManualApproval = {},
+                    onRetryManualApproval = {},
+                    onRequestManualApproval = { _, _ -> },
+                    onDecideManualApproval = { _, _, _ -> },
                     onStoreRequest = {
                         stores++
                         sentPick = pickTurn
@@ -307,6 +328,73 @@ class ChatTaskPanelInteractionTest {
         compose.onNodeWithTag("chat.tasks.empty.undo").performClick()
         compose.waitForIdle()
         assertEquals(6, rows())
+    }
+
+    // ── 이 기기가 맨 위에 두는 작업 ─────────────────────────────────────────
+
+    /**
+     * 목록에 그려진 한 작업 줄의 위쪽 좌표.
+     *
+     * 카드가 `clickable` 이라 자손 의미가 합쳐지므로(그 줄의 testTag 는 합친
+     * 트리에 없다) 줄 안쪽은 `useUnmergedTree` 로 본다. 순서는 좌표로 재는
+     * 것이 트리 순서를 믿는 것보다 정확하다.
+     */
+    private fun topOfRow(taskId: String): Float =
+        compose.onNodeWithTag("chat.tasks.item.pin.$taskId", useUnmergedTree = true)
+            .getUnclippedBoundsInRoot().top.value
+
+    private fun pin(taskId: String) {
+        compose.onNodeWithTag("chat.tasks.item.pin.$taskId", useUnmergedTree = true).performClick()
+        compose.waitForIdle()
+    }
+
+    // 고정하면 그 줄이 맨 위로 오고, 올라갔다는 것을 아이콘의 색·채움뿐 아니라
+    // 말로도 적는다. 목록의 구성은 그대로다 — 순서만 바뀐다.
+    @Test
+    fun pinningATaskPutsItAtTheTopAndSaysSoInAWord() {
+        start()
+        assertEquals("원장의 여섯 줄", 6, rows())
+        assertTrue("고정 전에는 세션이 준 자리", topOfRow("t-done2") > topOfRow("t-blocked"))
+        compose.onAllNodesWithTag("chat.tasks.item.pinned.t-done2", useUnmergedTree = true)
+            .assertCountEquals(0)
+
+        pin("t-done2")
+
+        assertEquals("줄이 늘지도 줄지도 않는다", 6, rows())
+        assertTrue("고정한 줄이 맨 위", topOfRow("t-done2") < topOfRow("t-blocked"))
+        compose.onNodeWithTag("chat.tasks.item.pinned.t-done2", useUnmergedTree = true)
+            .assertTextContains("고정")
+    }
+
+    // 다시 누르면 세션이 준 자리로 돌아간다 — 고정은 순서에 대한 이 기기의
+    // 메모일 뿐이므로, 되돌릴 것도 순서뿐이다.
+    @Test
+    fun unpinningPutsTheRowBackWhereTheSessionHadIt() {
+        start()
+        val gap = topOfRow("t-done2") - topOfRow("t-blocked")
+
+        pin("t-done2")
+        pin("t-done2")
+
+        assertEquals("원래 간격 그대로", gap, topOfRow("t-done2") - topOfRow("t-blocked"), 0.5f)
+        compose.onAllNodesWithTag("chat.tasks.item.pinned.t-done2", useUnmergedTree = true)
+            .assertCountEquals(0)
+    }
+
+    // 고정은 필터 **위**의 순서이고 필터를 넘는 통행권이 아니다: 숨긴 끝난
+    // 작업은 고정되어 있어도 목록으로 돌아오지 않는다.
+    @Test
+    fun aPinDoesNotPullARowPastTheFilter() {
+        start()
+        pin("t-done2")
+        assertTrue(topOfRow("t-done2") < topOfRow("t-blocked"))
+
+        compose.onNodeWithTag("chat.tasks.hideFinished").performClick()
+        compose.waitForIdle()
+
+        assertEquals("끝난 세 줄(완료 2·취소 1)이 빠진다", 3, rows())
+        compose.onAllNodesWithTag("chat.tasks.item.pin.t-done2", useUnmergedTree = true)
+            .assertCountEquals(0)
     }
 
     // ── 한 작업으로 들어가기 ────────────────────────────────────────────────
@@ -794,5 +882,57 @@ class ChatTaskPanelInteractionTest {
 
     private fun assertRatio(what: String, got: Float, want: Float) {
         assertTrue("$what 가 창 폭의 $want 배여야 한다 (실측 $got)", abs(got - want) <= 0.02f)
+    }
+
+    // ── 목록이 언제 읽힌 것인지 ────────────────────────────────────────────
+
+    /** 화면이 쓰는 그 형식으로 이 기기에서 그 시각을 적은 문자열. */
+    private fun shown(at: Instant): String =
+        DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).format(at.atZone(ZoneId.systemDefault()))
+
+    // 목록 위에 「마지막 갱신 HH:MM」이 있고, 그 시각은 **이 목록을 읽어 온**
+    // 시각이다(지금 시각이 아니다) — 패널이 조용히 폴링하는 화면에서 사람이
+    // 「이게 지금 상태인가」를 물을 수 있는 유일한 자리다.
+    @Test
+    fun theTaskListSaysWhenItWasRead() {
+        val read = Instant.parse("2026-11-29T01:31:00Z")
+        start(tasks = ledger.copy(lastRefreshedAt = read))
+
+        compose.onNodeWithTag("chat.tasks.lastRefreshed")
+            .assertIsDisplayed()
+            .assertTextContains("마지막 갱신 ${shown(read)}")
+    }
+
+    // 첫 읽기가 아직 답하지 않았으면 말할 시각이 없다 — 「불러오는 중」 위에
+    // 아무 시각도 올리지 않는다.
+    @Test
+    fun beforeAnyReadThereIsNoTimeOnScreen() {
+        start(tasks = ChatTasksUiState())
+
+        compose.onNodeWithTag("chat.tasks.loading").assertIsDisplayed()
+        compose.onAllNodesWithTag("chat.tasks.lastRefreshed").assertCountEquals(0)
+    }
+
+    // 읽기가 실패해 목록이 치워졌으면 시각도 없다 — 치우지 않으면 오류 문구
+    // 위에서 「없는 목록」의 나이를 읽게 된다. (뷰모델이 함께 비우고, 화면은
+    // 그 빈 값을 그대로 지킨다.)
+    @Test
+    fun anUnreadableLedgerShowsNoTimeEither() {
+        start(tasks = ChatTasksUiState(hasLoaded = true, error = ChatTaskError.UNREACHABLE))
+
+        compose.onNodeWithTag("chat.tasks.error").assertIsDisplayed()
+        compose.onAllNodesWithTag("chat.tasks.lastRefreshed").assertCountEquals(0)
+    }
+
+    // 행이 없는 것도 읽기의 결과다 — 「아직 기록된 작업이 없어요」를 보는
+    // 사람이 가장 묻고 싶은 것이 바로 그 시각이므로 함께 보인다.
+    @Test
+    fun anEmptyListStillSaysWhenItWasRead() {
+        val read = Instant.parse("2026-11-29T02:05:00Z")
+        start(tasks = ChatTasksUiState(sessionId = "cx1", hasLoaded = true, lastRefreshedAt = read))
+
+        compose.onNodeWithTag("chat.tasks.empty").assertIsDisplayed()
+        compose.onNodeWithTag("chat.tasks.lastRefreshed")
+            .assertTextContains("마지막 갱신 ${shown(read)}")
     }
 }

@@ -60,10 +60,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -83,11 +84,13 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dlddu.pocketaide.api.ApiClient
+import com.dlddu.pocketaide.approvals.ApprovalDecision
 import com.dlddu.pocketaide.designsystem.Area
 import com.dlddu.pocketaide.designsystem.DesignTokens
 import com.dlddu.pocketaide.designsystem.components.AreaLabel
@@ -122,13 +125,20 @@ private const val CHIP_TEXT_OPACITY = 0.75f
 private const val DISABLED_OPACITY = 0.4f
 
 @Composable
-fun ChatScreen(api: ApiClient) {
-    val viewModel: ChatViewModel = viewModel(key = "chat") { ChatViewModel(api) }
+fun ChatScreen(api: ApiClient, onManualApprovalDecided: () -> Unit = {}) {
+    val context = LocalContext.current.applicationContext
+    val viewModel: ChatViewModel = viewModel(key = "chat") {
+        // The pins are this device's own, so the only store the real screen
+        // gets is the device's settings — no request carries them and no other
+        // device sees them (user decision, 2026-11-25).
+        ChatViewModel(api, SharedPreferencesChatTaskPinStore(context))
+    }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
     val taskReviewAnswer by viewModel.taskReviewAnswer.collectAsStateWithLifecycle()
     val taskTurns by viewModel.taskTurns.collectAsStateWithLifecycle()
     val taskMaterials by viewModel.taskMaterials.collectAsStateWithLifecycle()
+    val taskManualApproval by viewModel.taskManualApproval.collectAsStateWithLifecycle()
     val draft by viewModel.draft.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     // Two things on this screen outlive a fold, a rotation and a trip through
@@ -212,6 +222,11 @@ fun ChatScreen(api: ApiClient) {
     }
 
     val openTask = tasks.tasks.firstOrNull { it.id == openTaskId }
+    // Back from the approval inbox or another app, a request may have been
+    // decided there, and the task's own signal does not move for that.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        openTask?.let { viewModel.reloadTaskManualApproval(it) }
+    }
     // A task the ledger no longer carries — finished and dropped, or a session
     // we can no longer read — closes for good rather than waiting to reappear
     // under a request the user wrote against the row it used to be. Only once
@@ -227,6 +242,7 @@ fun ChatScreen(api: ApiClient) {
             viewModel.dismissTaskReviewAnswer()
             viewModel.clearTaskTurns()
             viewModel.clearTaskMaterials()
+            viewModel.clearTaskManualApproval()
         }
     }
 
@@ -266,6 +282,7 @@ fun ChatScreen(api: ApiClient) {
         onDismissNotice = viewModel::dismissNotice,
         onDismissArchiveError = viewModel::dismissArchiveError,
         onCancelQueued = viewModel::cancelQueued,
+        onLoadOlder = viewModel::loadOlder,
         onAttach = viewModel::attach,
         onAttachRefused = viewModel::reportAttachmentRefusal,
         onRemoveAttachment = viewModel::removeAttachment,
@@ -353,6 +370,7 @@ fun ChatScreen(api: ApiClient) {
         // the rule.
         filter = ChatTaskFilter(ChatTaskStatus.normaliseFilter(panel.filter.status), panel.filter.hideFinished),
         onFilterChange = viewModel::narrowTasks,
+        onTogglePin = viewModel::toggleTaskPin,
         openTask = openTask,
         onOpenTask = { task ->
             // 레일도 함께 상세 칸으로 간다 — 그 한 걸음은 `openTask` 안에 있다.
@@ -371,7 +389,6 @@ fun ChatScreen(api: ApiClient) {
             turnsOpen = false
             viewModel.dismissTaskReviewAnswer()
             viewModel.clearTaskTurns()
-            viewModel.clearTaskMaterials()
         },
         onCloseTask = {
             viewModel.closeTask()
@@ -379,6 +396,7 @@ fun ChatScreen(api: ApiClient) {
             viewModel.dismissTaskReviewAnswer()
             viewModel.clearTaskTurns()
             viewModel.clearTaskMaterials()
+            viewModel.clearTaskManualApproval()
         },
         taskReviewAnswer = taskReviewAnswer,
         requestDraft = requestDraft,
@@ -416,6 +434,18 @@ fun ChatScreen(api: ApiClient) {
         // this task's answer for the same exchange signal. Retry reads anyway.
         onLoadMaterials = { openTask?.let { viewModel.loadTaskMaterials(it) } },
         onRetryMaterials = { openTask?.let { viewModel.reloadTaskMaterials(it) } },
+        manualApproval = taskManualApproval,
+        // The same one read per open task, on the same signal.
+        onLoadManualApproval = { openTask?.let { viewModel.loadTaskManualApproval(it) } },
+        onRetryManualApproval = { openTask?.let { viewModel.reloadTaskManualApproval(it) } },
+        onRequestManualApproval = { target, context ->
+            openTask?.let { viewModel.requestTaskManualApproval(it, target, context) }
+        },
+        onDecideManualApproval = { target, request, decision ->
+            openTask?.let {
+                viewModel.decideTaskManualApproval(it, target, request.id, decision, onManualApprovalDecided)
+            }
+        },
         // The draft is cleared only once the backend has stored the request,
         // and the next request gets a new key then; a failure leaves both as
         // they are, so the same words retry as the same request.
@@ -519,6 +549,9 @@ internal fun ChatPanes(
     onDismissNotice: () -> Unit,
     onDismissArchiveError: () -> Unit,
     onCancelQueued: () -> Unit,
+    // Defaulted like Messages' own callbacks, so a test about the task panel
+    // does not have to say anything about reading the conversation's past.
+    onLoadOlder: () -> Unit = {},
     listState: androidx.compose.foundation.lazy.LazyListState,
     // Defaulted so a caller that only exercises the panes' layout gets a memory
     // of its own, which reads as "nothing remembered" and lands at the end.
@@ -571,6 +604,7 @@ internal fun ChatPanes(
     onDismissAttachmentError: () -> Unit = {},
     filter: ChatTaskFilter,
     onFilterChange: (ChatTaskFilter) -> Unit,
+    onTogglePin: (ChatTask) -> Unit,
     // The task whose detail the right pane is showing, or null for the list.
     // Resolved from the ledger each read, so a task that leaves the ledger
     // closes rather than freezing on a row that no longer exists.
@@ -593,6 +627,13 @@ internal fun ChatPanes(
     materials: ChatTaskMaterialsUiState,
     onLoadMaterials: () -> Unit,
     onRetryMaterials: () -> Unit,
+    // What the open task's pull requests are waiting on from a person, and the
+    // request the pane can file for one of them.
+    manualApproval: ChatTaskManualApprovalUiState,
+    onLoadManualApproval: () -> Unit,
+    onRetryManualApproval: () -> Unit,
+    onRequestManualApproval: (ChatManualApprovalTarget, String) -> Unit,
+    onDecideManualApproval: (ChatManualApprovalTarget, ChatManualApprovalRequest, ApprovalDecision) -> Unit,
     onStoreRequest: () -> Unit,
 ) {
     // Opening a recorded address is the platform's own browser handoff — the
@@ -662,6 +703,7 @@ internal fun ChatPanes(
                         onDismissNotice = onDismissNotice,
                         onDismissArchiveError = onDismissArchiveError,
                         onCancelQueued = onCancelQueued,
+                        onLoadOlder = onLoadOlder,
                         listState = listState,
                         memory = memory,
                         // 레일에는 접는 토글이 없다 — 다음 칸으로 나아가는 길만 있다.
@@ -694,6 +736,7 @@ internal fun ChatPanes(
                         filter = filter,
                         onFilterChange = onFilterChange,
                         onSelect = onOpenTask,
+                        onTogglePin = onTogglePin,
                         listState = taskListState,
                     )
                 },
@@ -714,6 +757,11 @@ internal fun ChatPanes(
                             materials = materials,
                             onLoadMaterials = onLoadMaterials,
                             onRetryMaterials = onRetryMaterials,
+                            manualApproval = manualApproval,
+                            onLoadManualApproval = onLoadManualApproval,
+                            onRetryManualApproval = onRetryManualApproval,
+                            onRequestManualApproval = onRequestManualApproval,
+                            onDecideManualApproval = onDecideManualApproval,
                             onOpenArtifact = { artifact ->
                                 if (artifact.openable) uriHandler.openUri(artifact.url)
                             },
@@ -739,6 +787,7 @@ internal fun ChatPanes(
                 onDismissNotice = onDismissNotice,
                 onDismissArchiveError = onDismissArchiveError,
                 onCancelQueued = onCancelQueued,
+                onLoadOlder = onLoadOlder,
                 listState = listState,
                 memory = memory,
                 panelOpen = if (wide) panelOpen else null,
@@ -849,6 +898,7 @@ private fun Conversation(
     onDismissNotice: () -> Unit,
     onDismissArchiveError: () -> Unit,
     onCancelQueued: () -> Unit,
+    onLoadOlder: () -> Unit,
     listState: androidx.compose.foundation.lazy.LazyListState,
     memory: ChatScrollMemory,
     panelOpen: Boolean?,
@@ -892,7 +942,14 @@ private fun Conversation(
                 onDismiss = onDismissArchiveError,
             )
         }
-        Messages(state, Modifier.weight(1f), listState, onCancelQueued = onCancelQueued, memory = memory)
+        Messages(
+            state,
+            Modifier.weight(1f),
+            listState,
+            onCancelQueued = onCancelQueued,
+            onLoadOlder = onLoadOlder,
+            memory = memory,
+        )
         Composer(
             draft = draft,
             onDraftChange = onDraftChange,
@@ -1133,6 +1190,7 @@ internal fun Messages(
     // layout changing — folding, unfolding, or collapsing the task panel.
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
     onCancelQueued: () -> Unit = {},
+    onLoadOlder: () -> Unit = {},
     // The default is a memory of its own, which reads as "nothing remembered"
     // and lands at the end — what a caller without a conversation to return to
     // wants. The screen passes the view model's, which outlives the tab.
@@ -1141,11 +1199,25 @@ internal fun Messages(
     // The queued bubble is one more item, so following the list end (AC9)
     // reaches it too — a message held for after the reply is the newest thing
     // on screen and must not sit below the fold.
-    val count = state.messages.size + (if (state.isReplying) 1 else 0) + (if (state.queued != null) 1 else 0)
+    val bubbles = state.messages.size + (if (state.isReplying) 1 else 0) + (if (state.queued != null) 1 else 0)
+    // The row that reads the conversation's past sits at the top of the list,
+    // where the past is. It is an item like any other, so following the end has
+    // to count it — the end is the list's last index, not the last bubble.
+    //
+    // Drawn from what can actually be read rather than from hasOlder alone, so
+    // there is no handle for a page nobody can ask for; a read in flight and a
+    // read that failed keep it there, as the spinner and the retry.
+    val readsBack = state.canLoadOlder || state.isLoadingOlder || state.olderError != null
+    val leading = if (readsBack) 1 else 0
     val follows = rememberFollowsListEnd(memory)
-    FollowLatestMessage(listState, count, state.pending?.content, follows)
-    KeepReadingPosition(listState, state.messages, memory, follows)
-    if (state.hasLoaded && count == 0) {
+    FollowLatestMessage(listState, bubbles + leading, state.pending?.content, follows)
+    // The reading position is remembered as a *message*, so the memory has to
+    // be told how many items sit in front of them (AC11 · AC1 2026-11-28 개정).
+    // Without that, the row above the first bubble would make the recorded
+    // anchor and the restored index disagree by one — the conversation would
+    // come back one message off whenever the handle is on screen.
+    KeepReadingPosition(listState, state.messages, memory, follows, leading)
+    if (state.hasLoaded && bubbles == 0) {
         Box(modifier.fillMaxWidth().padding(DesignTokens.Spacing.xl), contentAlignment = Alignment.Center) {
             Text(
                 "무엇이든 물어보세요. 첫 메시지를 보내면 ChatGPT 로그인 안내가 이 대화에 나와요.",
@@ -1177,9 +1249,16 @@ internal fun Messages(
                 vertical = DesignTokens.Spacing.lg,
             ),
         ) {
+            // Keyed, like the bubbles below it, so prepending a page does not
+            // move what somebody is reading: the list finds the item it was
+            // anchored on by its key and keeps it where it was (AC1 2026-11-28
+            // 개정 · AC9 「앞선 메시지도 제자리에 있다」).
+            if (readsBack) {
+                item(key = "older") { OlderPage(state, onLoadOlder) }
+            }
             items(state.messages, key = { it.id }) { message ->
                 if (message.isMine) {
-                    MyBubble(message.content, Modifier.widthIn(max = width * ME_MAX_FRACTION))
+                    MyMessage(message, Modifier.widthIn(max = width * ME_MAX_FRACTION))
                 } else {
                     AiBubble(message.content, pending = false, Modifier.widthIn(max = width * AI_MAX_FRACTION))
                 }
@@ -1242,6 +1321,42 @@ private fun ListEndButton(onClick: () -> Unit, modifier: Modifier) {
     }
 }
 
+/**
+ * The top of the list: reading the conversation's past one page at a time.
+ *
+ * Fetching, failed (tap to try again) and «there is more» are three different
+ * things, and none of them takes the conversation off the screen — a read of
+ * the past that fails leaves exactly what was being read.
+ */
+@Composable
+private fun OlderPage(state: ChatUiState, onLoadOlder: () -> Unit) {
+    val ink = DesignTokens.Colors.ink(CHAT_AREA)
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        when {
+            state.isLoadingOlder -> CircularProgressIndicator(
+                color = ink.copy(alpha = MUTED_OPACITY),
+                strokeWidth = SPINNER_STROKE,
+                modifier = Modifier.size(SPINNER_SIZE).testTag("chat.older.loading"),
+            )
+
+            state.olderError != null -> Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
+            ) {
+                Text(
+                    state.olderError.message,
+                    style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
+                    color = DesignTokens.StatusColors.failure(),
+                    modifier = Modifier.testTag("chat.older.error"),
+                )
+                Chip("다시 시도", tag = "chat.older.retry", onClick = onLoadOlder)
+            }
+
+            else -> Chip("이전 대화 더 보기", tag = "chat.older.more", onClick = onLoadOlder)
+        }
+    }
+}
+
 @Composable
 private fun MyBubble(text: String, modifier: Modifier) {
     val shape = RoundedCornerShape(
@@ -1278,6 +1393,64 @@ private fun MyBubble(text: String, modifier: Modifier) {
                 .testTag("chat.message.mine"),
         )
     }
+}
+
+/**
+ * One of the user's own messages: the words, the files it carried, or both.
+ *
+ * A message that carried nothing renders exactly as it did before files could
+ * be sent — the same single bubble, not a Column holding one — so the common
+ * case keeps its layout and its diagnostic zones unchanged.
+ *
+ * With files, the chips go *under* the bubble: they are what the message
+ * carried, and above the words they would read as something being composed. A
+ * message of files with no words has no bubble at all rather than an empty
+ * one, because an empty bubble is what this whole change exists to stop
+ * showing.
+ */
+@Composable
+private fun MyMessage(message: ChatMessage, modifier: Modifier) {
+    if (message.attachments.isEmpty()) {
+        MyBubble(message.content, modifier)
+        return
+    }
+    Column(
+        Modifier.fillMaxWidth().testTag("chat.message.mine.sent"),
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
+    ) {
+        if (message.content.isNotBlank()) {
+            MyBubble(message.content, modifier)
+        }
+        message.attachments.forEach { SentAttachmentChip(it) }
+    }
+}
+
+/**
+ * What one sent file was, under the message that carried it.
+ *
+ * It looks like the composer's chip and does none of its things: no remove, no
+ * tap. The photo itself is not here to show — the transfer copy is deleted a
+ * day after the send — so the chip says the name, the format and the size,
+ * which is what tells the sender which file this was.
+ */
+@Composable
+private fun SentAttachmentChip(attachment: SentAttachment) {
+    val shape = RoundedCornerShape(DesignTokens.Radius.chip)
+    val label = attachment.filename + " · " + attachment.kind.uppercase() +
+        " · " + formatAttachmentSize(attachment.bytes)
+    Text(
+        label,
+        style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
+        color = DesignTokens.Colors.ink(CHAT_AREA).copy(alpha = CHIP_TEXT_OPACITY),
+        modifier = Modifier
+            .clip(shape)
+            .background(DesignTokens.Colors.card(CHAT_AREA))
+            .border(RULE_WIDTH, DesignTokens.Colors.rule(CHAT_AREA), shape)
+            .padding(horizontal = DesignTokens.Spacing.sm, vertical = DesignTokens.Spacing.xs)
+            .semantics { contentDescription = "보낸 첨부: " + label }
+            .testTag("chat.message.attachment"),
+    )
 }
 
 /** This bubble's entry in the screen's zone registry, dropped when it leaves. */
