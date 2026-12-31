@@ -121,6 +121,59 @@ class ChatTaskMaterialsTest {
         assertEquals("pull/42", bare.label)
     }
 
+    private fun linksIn(text: String) = chatTaskArtifactLinks(text).map { text.substring(it) }
+
+    @Test
+    fun aSentenceThatOpensWithAnAddressIsWordsAroundThatAddress() = runTest {
+        val sentence = "https://github.com/dlddu/pocket-aide/pull/552 는 초안으로 남아 있음"
+        server.enqueue(
+            json("""{"task_id":"t1","artifacts":[{"ref":"$sentence","url":"$sentence","turn_id":1048}]}"""),
+        )
+        val artifact = api().chatTaskMaterials("t1").artifacts.single()
+
+        assertFalse(artifact.openable)
+        assertEquals(sentence, artifact.label)
+        assertEquals(listOf("https://github.com/dlddu/pocket-aide/pull/552"), linksIn(sentence))
+    }
+
+    @Test
+    fun everyAddressInAMixedSentenceIsItsOwnLink() {
+        val pull = "https://github.com/dlddu/pocket-aide/pull/567"
+        val run = "https://github.com/dlddu/pocket-aide/actions/runs/52454741414"
+        assertEquals(
+            listOf(pull, run),
+            linksIn("선행 작업 1099 결과 $pull 자체 CI 통과. $run 에서 결합 검증."),
+        )
+        assertEquals(listOf(pull, run), linksIn("($pull), ${run}에서 확인"))
+        assertEquals(emptyList<String>(), linksIn("후속 근거 — dnw8ciawfj0r-47 미배정 확인 후 #567 저장함."))
+    }
+
+    @Test
+    fun aParticleRunOntoANumberedPageIsNotPartOfTheAddress() {
+        val pull = "https://github.com/dlddu/pocket-aide/pull/567"
+        assertEquals(listOf(pull), linksIn("${pull}에서"))
+        assertEquals(listOf(pull), linksIn("$pull,https://github.com/dlddu/pocket-aide/pull/552"))
+        for (tail in listOf("에서", ".", ".에서", "?", ")", ":")) {
+            val recorded = "$pull$tail"
+            assertFalse(recorded, ChatTaskArtifact(ref = recorded, url = recorded).openable)
+            assertEquals(recorded, listOf(pull), linksIn(recorded))
+        }
+        for (page in listOf("$pull/files#diff-1", "$pull.diff", "$pull?w=1")) {
+            assertTrue(page, ChatTaskArtifact(ref = page, url = page).openable)
+            assertEquals(page, listOf(page), linksIn(page))
+        }
+        assertEquals(listOf("$pull/files#diff-1"), linksIn("$pull/files#diff-1"))
+        assertEquals(listOf("https://ko.wikipedia.org/wiki/서울"), linksIn("https://ko.wikipedia.org/wiki/서울"))
+    }
+
+    @Test
+    fun anAddressWithNowhereToGoIsNotALink() {
+        for (bad in listOf("https://", "https:///pull/1", "https://?q=1", "https://a:99999/", "javascript:alert(1)")) {
+            assertEquals(bad, emptyList<String>(), linksIn(bad))
+            assertFalse(bad, ChatTaskArtifact(ref = bad, url = bad).openable)
+        }
+    }
+
     @Test
     fun decidedAndStillOpenAreDifferentLists() = runTest {
         server.enqueue(json(reviewed))

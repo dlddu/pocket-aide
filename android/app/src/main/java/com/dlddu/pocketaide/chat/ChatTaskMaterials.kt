@@ -4,6 +4,7 @@ import com.dlddu.pocketaide.api.ApiClient
 import com.dlddu.pocketaide.api.ApiException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * What a person needs in order to review one task, in one small answer
@@ -66,8 +67,8 @@ data class ChatTaskMaterials(
  * One thing the work produced, as the records name it.
  *
  * [ref] is the recorded string verbatim and is always there — it is the fact.
- * [url] is set only when the ref is itself an absolute address, so a row
- * without one is shown as the identifier it is rather than as a dead tap. [repo]
+ * [url] is set when the ref starts as an absolute address, which a sentence that
+ * opens with one also does — [openable] is what tells the two apart. [repo]
  * and [number] are read out of the ref itself, and [title] only ever comes from
  * a record that already ties that exact repository and number to a title.
  */
@@ -80,8 +81,11 @@ data class ChatTaskArtifact(
     val number: Int = 0,
     @SerialName("turn_id") val turnId: Long = 0,
 ) {
-    /** Whether a tap has somewhere to go. */
-    val openable: Boolean get() = url.isNotBlank()
+    /**
+     * Whether the whole of this is one address, so the row itself is the link.
+     * Anything else is words, whose addresses are [chatTaskArtifactLinks].
+     */
+    val openable: Boolean get() = isWebAddress(url) && url.length == exactLinkLength(url)
 
     /**
      * The line to show. The recorded title when there is one, otherwise the
@@ -97,6 +101,28 @@ data class ChatTaskArtifact(
     /** Whether [label] is the recorded title rather than an identifier. */
     val titled: Boolean get() = title.isNotBlank()
 }
+
+/**
+ * The addresses written inside [text], found by the same rule as a message's
+ * ([chatLinkRanges]) and dropped when there is no host to go to.
+ */
+fun chatTaskArtifactLinks(text: String): List<IntRange> = chatLinkRanges(text)
+    .map { it.first until it.first + exactLinkLength(text.substring(it)) }
+    .filter { isWebAddress(text.substring(it)) }
+
+private val WEB_ADDRESS = Regex("""https?://[^\s/?#]\S*""", RegexOption.IGNORE_CASE)
+
+// A numbered GitHub page or a commit with a Korean particle or a separator run
+// onto it (`…/pull/567에서`). The number is where the address ends; taking the
+// rest along opens a page nobody named.
+private val GITHUB_PAGE_WITH_TAIL = Regex(
+    """(https?://github\.com/[^/\s]+/[^/\s]+/(?:pull/\d+|issues/\d+|actions/runs/\d+|commit/[0-9a-f]{7,64}))(?:[^\x00-\x7F]|[,;:!)\]]|[.?](?:$|[^\x00-\x7F])).*""",
+)
+
+private fun isWebAddress(url: String): Boolean = WEB_ADDRESS.matches(url) && url.toHttpUrlOrNull() != null
+
+private fun exactLinkLength(url: String): Int =
+    GITHUB_PAGE_WITH_TAIL.matchEntire(url)?.groupValues?.get(1)?.length ?: url.length
 
 /**
  * One settled point, in the author's own words.
