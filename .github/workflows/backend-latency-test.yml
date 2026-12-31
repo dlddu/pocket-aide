@@ -1,0 +1,38 @@
+name: Backend API latency tests
+
+on:
+  workflow_call:
+
+jobs:
+  latency:
+    name: Backend API latency (mocked)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-go-backend
+      - name: Vet
+        run: go vet -tags=latency ./cmd/server
+      # The mail API always dials the IMAPS port, so the IMAP fake has to listen on 993.
+      - name: Allow the IMAP fake to listen on 993
+        run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=993
+      - name: Latency tests
+        env:
+          LATENCY_REPORT_DIR: ${{ runner.temp }}/api-latency
+        run: go test -tags=latency -count=1 -timeout=15m -run '^TestLatency' -v ./cmd/server
+      - name: Publish the report
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/api-latency/api-latency.md" ]; then
+            cat "$RUNNER_TEMP/api-latency/api-latency.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: api-latency
+          path: ${{ runner.temp }}/api-latency/
+          if-no-files-found: warn
+          retention-days: 30
