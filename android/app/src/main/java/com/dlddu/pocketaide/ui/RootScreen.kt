@@ -205,7 +205,7 @@ private fun SignedInRoot(auth: AuthViewModel, pushDenied: Boolean) {
                         openedRequestId = openedCommitStatusId,
                         onOpenedRequestConsumed = { openedCommitStatusId = null },
                     )
-                    RootTab.Chat -> ChatScreen(api = auth.api)
+                    RootTab.Chat -> ChatScreen(api = auth.api, onManualApprovalDecided = commitStatuses::load)
                 }
             }
         }

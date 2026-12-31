@@ -792,7 +792,7 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   (`aFinishedTaskOffersNoRequestBox`, `aTaskNotInReviewOffersNoAnswerBox`)
 
 
-### 시나리오 13: 검토 작업의 PR 이 사람 승인에서 멈춰 있으면 그 커밋에 대한 승인을 **요청만** 한다
+### 시나리오 13: 검토 작업의 PR 이 사람 승인에서 멈춰 있으면 그 커밋에 대한 승인을 요청하고, 기다리는 요청을 그 자리에서 결정한다
 - **사전 조건**: 기록에 `예시-검토`(`review`)가 있고, 그 작업의 예전 턴이 `dlddu/pocket-aide#411`·`#412` 를 올렸다.
   두 PR 모두 열려 있고 기준 브랜치 `main` 의 ruleset 이 `review/manual-approval` 을 required 로 요구한다
   (`docs/review-policy.md`). `#411` 의 head 는 `H1`, `#412` 의 head 는 `H2` 이고 둘 다 그 context 의 status 가 없다.
@@ -806,15 +806,19 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   5. `#412` 에 새 커밋이 푸시돼 head 가 `H2` 에서 `H3` 로 바뀐 뒤, 사용자가 3단계에서 열어 둔 화면의 `#412` 버튼을 누른다.
   6. 승인함 소유자가 2단계의 요청을 승인한다. 다른 사용자가 같은 요청을 승인함에서 찾아 승인해 본다.
   7. `예시-자동` 과 `예시-진행` 의 상세를 차례로 연다.
+  8. (6단계 대신) 소유자가 상세의 `#411` 요청에서 「승인」을 누르고 확인을 취소한 뒤, 다시 눌러 확정한다.
+  9. `#412` 의 대기 요청에서 「거절」을 확정한다. 이어 이미 승인함에서 처리된 요청을 열어 둔 화면에서 승인해 본다.
+  10. head 가 바뀐 PR 의 요청을 열어 둔 화면에서 승인해 본다.
 - **기대 결과**:
   - 1단계: 「수동 승인」 칸이 **PR 마다 하나씩 둘** 있고, 각각 `dlddu/pocket-aide#411`·`#412`, 현재 head 의 **40자 전체
-    SHA**(`H1`·`H2`), 기준 브랜치 `main`, context `review/manual-approval` 을 적는다. 버튼 아래에 「승인함에 요청만
-    올려요. 승인·머지는 하지 않고, 승인하는 사람이 결정해요.」가 있다. 이력은 여전히 접혀 있다.
-  - 2단계: 첫 누름이 `H1` 에 대한 **대기 중** 요청 한 건을 접수하고 「승인 요청을 올렸어요 · 승인함에서 승인해야 이
+    SHA**(`H1`·`H2`), 기준 브랜치 `main`, context `review/manual-approval` 을 적는다. 아래에 「요청은 승인함에
+    올라가고, 승인·거절은 확인한 뒤에만 반영돼요. 머지와 작업 완료는 하지 않아요.」가 있고, 요청이 없는 칸은
+    「이 커밋에 올린 승인 요청이 승인함에 없어요.」라고 말한다. 이력은 여전히 접혀 있다.
+  - 2단계: 첫 누름이 `H1` 에 대한 **대기 중** 요청 한 건을 접수하고 「승인함에 요청을 올렸어요 · 승인해야 이
     커밋에 status 가 붙어요」로 말한다. **GitHub 에는 아무것도 쓰이지 않는다**(`H1` 의 statuses 는 그대로다). 두 번째
     누름은 **아무것도 보내지 않는다** — 앞선 요청이 나가 있는 동안 버튼이 막힌다. 접수된 요청은 끝내 **한 건**이다.
-  - 3단계: `#411` 칸에 버튼 대신 「이미 요청해 두었어요. 승인함에서 결정하면 반영돼요.」와 「대기 중인 요청 · `H1`
-    커밋」이 보인다. 다시 들어온 것만으로 **요청이 늘지 않는다**.
+  - 3단계: `#411` 칸에 버튼 대신 「이미 요청해 두었어요. 여기나 승인함에서 결정하면 반영돼요.」와 「승인 대기 중」
+    요청 한 줄이 「거절」·「승인」과 함께 보인다. 다시 들어온 것만으로 **요청이 늘지 않는다**.
   - 4단계: 첫 누름은 「PR 의 현재 head 를 읽지 못했어요. 다시 시도해요.」로 거절되고 **대기 요청을 남기지 않으며**,
     버튼은 「다시 요청」이 된다. 「다시 요청」이 `H2` 에 대한 요청 한 건을 접수한다. 이미 승인된 커밋의 거절과 달리
     이 거절은 **재시도할 수 있다고 구분해** 말한다.
@@ -828,6 +832,12 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   - 7단계: `예시-자동` 의 칸에는 버튼이 없고 「이 PR 은 사람 승인을 요구하지 않아요」가 있다. `예시-진행` 의 칸에는
     「검토 중인 작업에서만 요청할 수 있어요」가 있고, 열어 둔 화면에서 눌려도 서버가 409 `manual_approval_not_in_review`
     로 거절한다. 두 경우 모두 **대기 요청이 생기지 않는다**.
+  - 8단계: 확인에 `#411`·`H1` 전체·context·요청 번호가 적힌다. 취소하면 **아무것도 나가지 않는다**. 확정하면 `H1` 에
+    `success` 가 **한 번** 쓰이고 상세는 「승인됨」을, GitHub 에서 읽히기 전에는 「반영 확인 중」을 말한다. 승인함의
+    대기 수도 줄어든다. 작업은 여전히 `review` 이고 PR 은 머지되지 않는다.
+  - 9단계: 거절은 GitHub 에 아무것도 쓰지 않고 「거절됨」으로 남으며 다시 요청할 수 있다. 이미 처리된 요청은 409 와
+    함께 실제 결과(「이미 승인된 요청이에요」)를 말하고 두 번 쓰이지 않는다.
+  - 10단계: 「이 PR 의 head 가 바뀌어 결정하지 않았어요. 새 커밋을 확인해요.」로 거절되고 요청은 대기로 남는다.
 - **검증 AC**: AC10
 - **구현 상태**: 구현됨 (앱·백엔드) — 요청의 접수·승인·기록은 PRD-12 AC18~AC21 이 소유하고 이 시나리오는 그것을
   재사용하는 쪽만 고정한다. 사람의 실제 승인(6단계 앞부분)은 승인함 쪽 시나리오가 다룬다.
@@ -848,6 +858,14 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   `TestManualApprovalIsRefusedOnAClosedPullRequest`,
   `TestManualApprovalIsRefusedWhenTheRulePinsTheContextToAnotherApp`,
   `TestManualApprovalSaysItCannotTellWithoutAppCredentials`),
+  `backend/internal/handlers/chat_manual_approval_decision_test.go`
+  (`TestManualApprovalDecisionApprovesFromTheTaskThroughTheInbox`,
+  `TestManualApprovalDecisionRejectsWithoutWriting`,
+  `TestManualApprovalDecisionRefusesWhatWasNotConfirmed`,
+  `TestManualApprovalDecisionLandsOnceAgainstTheInbox`,
+  `TestManualApprovalDecisionKeepsAFailedWritePending`,
+  `TestManualApprovalTellsAForbiddenReadFromAFailedOne`),
+  `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskManualApprovalDecisionTest.kt`,
   `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskManualApprovalTest.kt`
   (`eachLinkedPullRequestCarriesItsOwnHeadAndRequiredContext`,
   `onePressFilesOneRequestForThatCommitAndTheScreenIsReadAgain`,
@@ -856,7 +874,10 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   `aMovedHeadIsRefusedAndTheEarlierCommitsRequestStaysWithThatCommit`,
   `aFailedPressCanBeRetriedAndTheRetryFilesTheRequest`,
   `nothingIsSentForATaskThatIsNotInReview`,
-  `reopeningTheSameTaskReadsNothingAndAsksForNothing`)
+  `reopeningTheSameTaskReadsNothingAndAsksForNothing`,
+  `aDecisionNamesWhatWasConfirmedAndReadsTheResultBack`,
+  `aLostAnswerIsReadBackAndNotCalledAFailure`, `aSecondTapWhileDecidingSendsNothing`,
+  `aRequestThatMovedUnderTheDialogIsNotDecided`)
 
 
 ### 시나리오 14: 목록이 **언제 읽힌 것인지**를 화면이 말한다
