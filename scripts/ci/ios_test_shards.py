@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 UI_TARGET = "PocketAideTests"
 UNIT_TARGET = "PocketAideUnitTests"
+APP_TARGET = "PocketAideAppTests"
 DURATIONS = Path(__file__).with_name("ios-test-durations.json")
 CLASS_RE = re.compile(r"^(?:final )?class (\w+)\s*:\s*XCTestCase\b", re.M)
 
@@ -32,6 +33,7 @@ def plan(total):
             print(f"::warning title=ios-test shards::{c} is missing from {DURATIONS.name}; planned at the median {default:.0f}s")
     units = [(f"{UI_TARGET}/{c}", known.get(c, default)) for c in ui_classes()]
     units.append((UNIT_TARGET, data[UNIT_TARGET]))
+    units.append((APP_TARGET, data.get(APP_TARGET, data[UNIT_TARGET])))
     shards = [[] for _ in range(total)]
     loads = [0.0] * total
     for ident, weight in sorted(units, key=lambda u: (-u[1], u[0])):

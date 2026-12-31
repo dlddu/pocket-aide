@@ -144,19 +144,21 @@ struct RootView: View {
                 ScratchpadTab(viewModel: scratchpad)
             }
             .badge(scratchpad.unclassifiedCount)
-            Tab("개인", systemImage: "person", value: RootTab.personal) {
-                PersonalTab()
+            Group {
+                Tab("개인", systemImage: "person", value: RootTab.personal) {
+                    PersonalTab()
+                }
+                Tab("회사", systemImage: "briefcase", value: RootTab.work) {
+                    WorkTab()
+                }
+                Tab("루틴", systemImage: "arrow.triangle.2.circlepath", value: RootTab.routines) {
+                    RoutinesTab()
+                }
+                Tab("커밋 상태", systemImage: "arrow.triangle.branch", value: RootTab.commitStatus) {
+                    CommitStatusRequestsView(viewModel: commitStatuses, openedRequestID: $openedCommitStatusID)
+                }
+                .badge(commitStatuses.pendingCount)
             }
-            Tab("회사", systemImage: "briefcase", value: RootTab.work) {
-                WorkTab()
-            }
-            Tab("루틴", systemImage: "arrow.triangle.2.circlepath", value: RootTab.routines) {
-                RoutinesTab()
-            }
-            Tab("커밋 상태", systemImage: "arrow.triangle.branch", value: RootTab.commitStatus) {
-                CommitStatusRequestsView(viewModel: commitStatuses, openedRequestID: $openedCommitStatusID)
-            }
-            .badge(commitStatuses.pendingCount)
         }
         .tint(activeTint)
         .task {

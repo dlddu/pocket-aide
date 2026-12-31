@@ -89,9 +89,11 @@ struct ChatTab: View {
                         read: { try await viewModel.original(photo.key, attachment: photo.attachment) }
                     )
                 }
-                .sheet(item: $saver.export, onDismiss: { saver.finish(saved: false) }) { export in
-                    ChatFileExporter(url: export.url) { saver.finish(saved: $0) }
-                }
+                .sheet(
+                    item: $saver.export,
+                    onDismiss: { saver.finish(saved: false) },
+                    content: { ChatFileExporter(url: $0.url, onFinish: saver.finish(saved:)) }
+                )
             composer
         }
         .background(DesignTokens.Color.surface(area).ignoresSafeArea())
