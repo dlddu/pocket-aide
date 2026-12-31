@@ -118,6 +118,21 @@
 | Q-120 | `insert chat_message_attachments \| - \| - \| -` | — | `backend/internal/chat/store.go::Store::appendMessage` |
 | Q-121 | `select chat_message_attachments,chat_messages \| eq(chat_message_attachments.message_id, chat_messages.session_id) \| range(chat_messages.id) \| order(chat_message_attachments.message_id asc, chat_message_attachments.position asc)` | chat_message_attachments: PK(chat_message_attachments); chat_messages: idx_chat_messages_session | `backend/internal/chat/store.go::loadAttachments` |
 | Q-122 | `select chat_message_attachments \| eq(message_id) \| - \| order(position asc)` | PK(chat_message_attachments) | `backend/internal/chat/store.go::loadMessageAttachments` |
+| Q-130 | `select app_installations,app_update_requests \| eq(app_installations.id=app_update_requests.installation_ref, app_update_requests.installation_ref, app_update_requests.state) \| - \| -` | app_installations: PK(app_installations); app_update_requests: idx_app_update_requests_active | `backend/internal/appupdate/store.go::Store::Active` |
+| Q-131 | `select app_releases \| eq(version_code) \| - \| -` | PK(app_releases) | `backend/internal/appupdate/store.go::Store::AddRelease` |
+| Q-132 | `upsert app_releases \| eq(version_code) \| - \| -` | — | `backend/internal/appupdate/store.go::Store::AddRelease` |
+| Q-133 | `update app_update_requests \| eq(id, state, user_id) \| - \| -` | PK(app_update_requests) | `backend/internal/appupdate/store.go::Store::Advance` |
+| Q-134 | `select app_installations,app_update_requests \| eq(app_installations.id=app_update_requests.installation_ref, app_update_requests.id, app_update_requests.user_id) \| - \| -` | app_installations: PK(app_installations); app_update_requests: PK(app_update_requests) | `backend/internal/appupdate/store.go::Store::Get` |
+| Q-135 | `select app_installations \| eq(user_id) \| - \| order(reported_at desc)` | UNIQUE(app_installations.user_id,app_installations.installation_id) | `backend/internal/appupdate/store.go::Store::Installations` |
+| Q-136 | `select app_releases \| eq(available) \| - \| order(version_code desc)` | idx_app_releases_available_version | `backend/internal/appupdate/store.go::Store::Latest`, `backend/internal/appupdate/store.go::Store::Retire` |
+| Q-137 | `select app_installations,app_update_requests \| eq(app_installations.id=app_update_requests.installation_ref, app_update_requests.user_id) \| - \| order(app_update_requests.created_at desc)` | app_installations: PK(app_installations); app_update_requests: idx_app_update_requests_user_created | `backend/internal/appupdate/store.go::Store::Recent` |
+| Q-138 | `select app_releases \| eq(available, version_code) \| - \| -` | PK(app_releases) | `backend/internal/appupdate/store.go::Store::Release` |
+| Q-139 | `update app_update_requests \| eq(installation_ref, state) \| range(target_version) \| -` | idx_app_update_requests_active | `backend/internal/appupdate/store.go::Store::Report` |
+| Q-140 | `upsert app_installations \| eq(installation_id, user_id) \| - \| -` | — | `backend/internal/appupdate/store.go::Store::Report` |
+| Q-141 | `update app_releases \| eq(version_code) \| - \| -` | PK(app_releases) | `backend/internal/appupdate/store.go::Store::Retire` |
+| Q-142 | `insert app_update_requests \| - \| - \| -` | — | `backend/internal/appupdate/store.go::Store::Start` |
+| Q-143 | `update app_update_requests \| eq(state, user_id) \| range(updated_at) \| -` | idx_app_update_requests_user_created | `backend/internal/appupdate/store.go::Store::expire` |
+| Q-144 | `select app_installations \| eq(installation_id, user_id) \| - \| -` | UNIQUE(app_installations.user_id,app_installations.installation_id) | `backend/internal/appupdate/store.go::Store::installation` |
 
 ## 수동 형태
 
