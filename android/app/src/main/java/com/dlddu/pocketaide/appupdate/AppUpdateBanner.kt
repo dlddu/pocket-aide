@@ -21,8 +21,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.dlddu.pocketaide.designsystem.Area
 import com.dlddu.pocketaide.designsystem.DesignTokens
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val POLL_MILLIS = 15_000L
 
@@ -51,7 +53,7 @@ fun AppUpdatePolling(updater: AppUpdater, enabled: Boolean) {
             if (enabled) updater.refreshPermission()
             do {
                 updater.check()
-                delay(POLL_MILLIS)
+                withContext(Dispatchers.Default) { delay(POLL_MILLIS) }
             } while (enabled)
         }
     }

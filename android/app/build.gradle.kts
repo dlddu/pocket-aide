@@ -27,7 +27,6 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        buildConfigField("boolean", "DIRECT_UPDATE", "$directUpdate")
         buildConfigField("String", "FIREBASE_PROJECT_ID", quoted(config("firebaseProjectId", "dlddu-play-console")))
         buildConfigField("String", "FIREBASE_API_KEY", quoted(config("firebaseApiKey")))
         buildConfigField("String", "FIREBASE_SENDER_ID", quoted(config("firebaseSenderId", "657421381831")))
@@ -48,6 +47,7 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
+            buildConfigField("boolean", "DIRECT_UPDATE", "true")
             buildConfigField("String", "BACKEND_BASE_URL", quoted(config("backendBaseUrl", "http://10.0.2.2:8080")))
             buildConfigField("String", "FIREBASE_APP_ID", quoted(config("firebaseAppId", "1:657421381831:android:16491d777af54099e84ee2")))
             // mock-exception: EXT — 실 GitHub 은 전용 테스트 계정 PAT 가 CI 시크릿에 없어 E2E 가 부를 수 없다; 디버그 빌드만 GITHUB_API_BASE_URL 이 있을 때 앱의 GitHubClient 를 로컬 GitHub API 스텁으로 향하게 한다 (docs/e2e-mocking-policy.md)
@@ -55,6 +55,7 @@ android {
         }
         release {
             isMinifyEnabled = true
+            buildConfigField("boolean", "DIRECT_UPDATE", "$directUpdate")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("release").takeIf { it.storeFile != null }
             buildConfigField("String", "BACKEND_BASE_URL", quoted(config("backendBaseUrl")))
@@ -82,9 +83,9 @@ android {
     }
 }
 
-if (directUpdate) {
-    androidComponents {
-        onVariants { variant ->
+androidComponents {
+    onVariants { variant ->
+        if (directUpdate || variant.buildType == "debug") {
             variant.sources.manifests.addStaticManifestFile("src/directUpdate/AndroidManifest.xml")
         }
     }
