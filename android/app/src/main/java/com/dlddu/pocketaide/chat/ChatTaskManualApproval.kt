@@ -11,6 +11,7 @@ import kotlinx.serialization.Serializable
 // only for a sentence that has to fit beside other words.
 private const val SHORT_SHA = 7
 private const val SHORT_ID = 8
+private const val LOST_ANSWER = "결과를 받지 못했어요. 아래의 최신 상태를 확인해요."
 
 /**
  * What one task's pull requests are waiting on from a person, and the one thing
@@ -284,7 +285,7 @@ fun chatManualApprovalFiledNote(duplicate: Boolean): String =
     if (duplicate) {
         "이미 올려 둔 요청이에요 · 여기나 승인함에서 결정하면 반영돼요"
     } else {
-        "승인 요청을 올렸어요 · 승인해야 이 커밋에 status 가 붙어요"
+        "승인함에 요청을 올렸어요 · 승인해야 이 커밋에 status 가 붙어요"
     }
 
 /** What the button promises before it is pressed. */
@@ -335,7 +336,7 @@ data class ChatManualApprovalDecisionResult(val message: String, val failed: Boo
 /** Reads a decision's answer. A lost answer never says it failed: it may have landed. */
 fun chatManualApprovalDecisionResult(e: Exception): ChatManualApprovalDecisionResult {
     val refused = (e as? ApiException.BadStatus)
-        ?: return ChatManualApprovalDecisionResult("결과를 받지 못했어요. 아래의 최신 상태를 확인해요.", true)
+        ?: return ChatManualApprovalDecisionResult(LOST_ANSWER, true)
     val body = try {
         ApiClient.json.decodeFromString(ChatManualApprovalRefusal.serializer(), refused.body)
     } catch (_: IllegalArgumentException) {
@@ -350,8 +351,7 @@ fun chatManualApprovalDecisionResult(e: Exception): ChatManualApprovalDecisionRe
         "manual_approval_write_failed" -> "GitHub 에 기록하지 못했어요. 요청은 대기 중이라 다시 승인할 수 있어요."
         "manual_approval_head_moved" -> "이 PR 의 head 가 바뀌어 결정하지 않았어요. 새 커밋을 확인해요."
         "manual_approval_request_not_found" -> "내 승인함에 없는 요청이에요."
-        "" -> "결정하지 못했어요. 아래의 최신 상태를 확인해요."
-        else -> body.error.ifBlank { "결정하지 못했어요. 아래의 최신 상태를 확인해요." }
+        else -> body.error.ifBlank { LOST_ANSWER }
     }
     return ChatManualApprovalDecisionResult(message, true)
 }
