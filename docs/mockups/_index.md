@@ -1,6 +1,6 @@
 ---
 type: mockup-index
-last_updated: 2026-11-06
+last_updated: 2026-12-31
 ---
 
 # Mockup 인덱스

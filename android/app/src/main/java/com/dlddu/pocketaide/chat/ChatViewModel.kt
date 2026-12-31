@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.time.Instant
 import kotlin.coroutines.coroutineContext
 
 /**
@@ -104,6 +105,21 @@ data class ChatTasksUiState(
     val truncated: Boolean = false,
     val hasLoaded: Boolean = false,
     val error: ChatTaskError? = null,
+    // The tasks this device keeps at the top, read from its own settings for
+    // [sessionId]. It is not part of the ledger's answer, so a task that is
+    // pinned and a task that is not are the same row to the backend.
+    val pinned: Set<String> = emptySet(),
+    // When the rows on screen were read. The panel polls on its own while it is
+    // visible, so a list that stopped being refreshed looks exactly like one
+    // that was refreshed a second ago — this is the only thing that tells the
+    // two apart.
+    //
+    // It is the app's own read time, not a ledger timestamp: the question it
+    // answers is "is what I am looking at current", and no field of the records
+    // says when they were last fetched. Only a read that delivered rows sets it
+    // (see ChatViewModel.loadTasks), so it always describes the list that is
+    // being drawn and never claims a freshness the screen does not have.
+    val lastRefreshedAt: Instant? = null,
 ) {
     val isLoading: Boolean get() = !hasLoaded && error == null
     val isEmpty: Boolean get() = hasLoaded && error == null && tasks.isEmpty()
@@ -376,7 +392,16 @@ data class ChatPanelUiState(
     val railStage: ChatRailStage = ChatRailStage.Chat,
 )
 
-class ChatViewModel(private val api: ApiClient) : ViewModel() {
+class ChatViewModel(
+    private val api: ApiClient,
+    // Device-local by the user's decision, so it defaults to a store that
+    // outlives nothing: a test, a preview or any caller that has no device
+    // settings to speak for gets pins that work and are never written down.
+    private val pins: ChatTaskPinStore = InMemoryChatTaskPinStore(),
+    // Injected so a test can say what time a read happened at instead of
+    // asserting against the wall clock.
+    private val clock: () -> Instant = Instant::now,
+) : ViewModel() {
     private val _state = MutableStateFlow(ChatUiState())
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
 
@@ -765,6 +790,13 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
      * screen is what decides which reads that position asks for.
      */
     fun openTask(taskId: String) {
+        // The rail keeps the detail pane composed off screen, so stepping back
+        // into the task that is already open restarts none of its reads.
+        // Forgetting that task's answers would leave the pane loading for good.
+        if (_panel.value.openTaskId != taskId) {
+            clearTaskMaterials()
+            clearTaskManualApproval()
+        }
         // 상세로 들어가는 것은 레일에서 상세 칸으로 가는 것이기도 하다. 둘이 따로
         // 움직이면 탭을 다녀왔을 때 「열어 둔 상세」가 열린 채로 창 밖에 서 있다.
         _panel.update { it.copy(openTaskId = taskId, railStage = ChatRailStage.Detail) }
@@ -1222,6 +1254,23 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
         }
     }
 
+    /**
+     * Pins [task] to the top of the panel, or takes the pin off.
+     *
+     * It changes this device's settings and nothing else — no request is sent,
+     * the task's own records are untouched, and another device signed in to the
+     * same account keeps its own pins. A session the panel has not named yet
+     * cannot be pinned in, because a pin with no session to hang on could not
+     * be read back and would look like a pin that was quietly dropped.
+     */
+    fun toggleTaskPin(task: ChatTask) {
+        val current = _tasks.value
+        if (current.sessionId.isEmpty()) return
+        val next = if (task.id in current.pinned) current.pinned - task.id else current.pinned + task.id
+        _tasks.update { it.copy(pinned = next) }
+        pins.save(current.sessionId, next)
+    }
+
     /** Clears the last request's outcome once the panel has shown it. */
     fun dismissTaskReviewAnswer() {
         _taskReviewAnswer.update { it.copy(stored = null, replayed = false, error = null) }
@@ -1435,6 +1484,13 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
             // A reply that lost its race is stale; applying it would move the
             // panel backwards.
             if (mine != taskReadSeq) return
+            // The pins on screen are the ones this device wrote for the session
+            // the rows came from, so they are read again only when that session
+            // changes: a poll every few seconds does not go back to the
+            // settings for an answer it already has, and a pin made between two
+            // polls is not undone by the older one.
+            val current = _tasks.value
+            val pinned = if (current.sessionId == list.sessionId) current.pinned else pins.load(list.sessionId)
             _tasks.update {
                 // A reply for another session replaces the list outright — two
                 // sessions' tasks are never shown together, and the conversation
@@ -1446,6 +1502,12 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
                     truncated = list.truncated,
                     hasLoaded = true,
                     error = null,
+                    pinned = pinned,
+                    // Stamped here and nowhere else: this is the one place rows
+                    // the panel is going to draw arrive. A read that lost its
+                    // race returned above without touching it, so the time on
+                    // screen belongs to the list on screen.
+                    lastRefreshedAt = clock(),
                 )
             }
         } catch (e: CancellationException) {
@@ -1454,8 +1516,20 @@ class ChatViewModel(private val api: ApiClient) : ViewModel() {
             if (mine != taskReadSeq) return
             val failure = ChatTaskError.from(e)
             // The list that is on screen belongs to a session we can no longer
-            // read, so it is cleared rather than left to look current.
-            _tasks.update { it.copy(tasks = emptyList(), counts = emptyMap(), truncated = false, hasLoaded = true, error = failure) }
+            // read, so it is cleared rather than left to look current. The read
+            // time goes with it: a "last updated" line over a list that has
+            // been taken away would date rows nobody can see any more, and the
+            // failure itself is what the panel owes the user instead.
+            _tasks.update {
+                it.copy(
+                    tasks = emptyList(),
+                    counts = emptyMap(),
+                    truncated = false,
+                    hasLoaded = true,
+                    error = failure,
+                    lastRefreshedAt = null,
+                )
+            }
         }
     }
 
