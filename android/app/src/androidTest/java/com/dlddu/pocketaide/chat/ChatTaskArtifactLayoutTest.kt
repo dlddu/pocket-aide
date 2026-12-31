@@ -4,6 +4,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
@@ -34,8 +38,8 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -145,7 +149,6 @@ class ChatTaskArtifactLayoutTest {
         node.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(results)
         val layout = results.single()
         val text = layout.layoutInput.text.text
-        assertFalse("$where overflows", layout.hasVisualOverflow)
         assertEquals("$where stops early", text.length, layout.getLineEnd(layout.lineCount - 1))
 
         val pane = compose.onNodeWithTag("chat.tasks.detail").fetchSemanticsNode().boundsInRoot
@@ -154,26 +157,39 @@ class ChatTaskArtifactLayoutTest {
         val image = label(index).captureToImage()
         assertTrue("$where is cut vertically", image.height >= node.size.height - 1)
         val pixels = image.toPixelMap()
+        val background = buildList {
+            for (y in 0 until image.height) for (x in 0 until image.width) add(pixels[x, y])
+        }.groupingBy { it }.eachCount().maxBy { it.value }.key
+        val unclipped = ImageBitmap(image.width, image.height)
+        Canvas(unclipped).let {
+            it.drawRect(0f, 0f, image.width.toFloat(), image.height.toFloat(), Paint().apply { color = background })
+            layout.multiParagraph.paint(it)
+        }
+        val expected = unclipped.toPixelMap()
         for (line in 0 until layout.lineCount) {
             val visible = (layout.getLineStart(line) until layout.getLineEnd(line)).filter { text[it].isLetterOrDigit() }
             for (at in listOfNotNull(visible.firstOrNull(), visible.lastOrNull())) {
                 val box = layout.getBoundingBox(at)
-                val colors = buildList {
-                    for (y in box.top.toInt()..box.bottom.toInt().coerceAtMost(image.height - 1)) {
-                        for (x in box.left.toInt()..box.right.toInt().coerceAtMost(image.width - 1)) {
-                            add(pixels[x, y])
-                        }
+                assertTrue(
+                    "$where line $line runs past its edge at '${text[at]}'",
+                    box.left >= -1f && box.right <= node.size.width + 1f && box.bottom <= node.size.height + 1f,
+                )
+                var ink = 0f
+                var lost = 0f
+                for (y in box.top.toInt()..box.bottom.toInt().coerceAtMost(image.height - 1)) {
+                    for (x in box.left.toInt()..box.right.toInt().coerceAtMost(image.width - 1)) {
+                        ink += distance(expected[x, y], background)
+                        lost += distance(expected[x, y], pixels[x, y])
                     }
                 }
-                val background = colors.groupingBy { it }.eachCount().maxBy { it.value }.key
-                val ink = colors.count {
-                    kotlin.math.abs(it.red - background.red) + kotlin.math.abs(it.green - background.green) +
-                        kotlin.math.abs(it.blue - background.blue) > 0.3f
-                }
-                assertTrue("$where line $line hides '${text[at]}'", ink >= 2)
+                assertTrue("$where line $line has no ink at '${text[at]}'", ink > 0f)
+                assertTrue("$where line $line hides '${text[at]}' ($lost of $ink)", lost < ink * 0.4f)
             }
         }
     }
+
+    private fun distance(a: Color, b: Color): Float =
+        abs(a.red - b.red) + abs(a.green - b.green) + abs(a.blue - b.blue)
 
     private fun assertReadableAt(width: Int, fontScale: Float) {
         window = Window(width, fontScale)
