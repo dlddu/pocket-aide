@@ -2,6 +2,7 @@ package com.dlddu.pocketaide.chat
 
 import com.dlddu.pocketaide.api.ApiClient
 import com.dlddu.pocketaide.api.ApiException
+import com.dlddu.pocketaide.approvals.ApprovalDecision
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -9,6 +10,8 @@ import kotlinx.serialization.Serializable
 // request is filed against and what the card prints in its own field; this is
 // only for a sentence that has to fit beside other words.
 private const val SHORT_SHA = 7
+private const val SHORT_ID = 8
+private const val LOST_ANSWER = "결과를 받지 못했어요. 아래의 최신 상태를 확인해요."
 
 /**
  * What one task's pull requests are waiting on from a person, and the one thing
@@ -21,11 +24,10 @@ private const val SHORT_SHA = 7
  * task is the person who can approve it. Until now that meant leaving the app,
  * finding the commit and writing the status by hand.
  *
- * The button files a *request*, and only a request. It goes to the same approval
- * inbox an agent's `github_commit_status_request` goes to (PRD-12 AC18), is
- * decided by the same person through the same permission, and reaches GitHub
- * only when they approve it. Nothing here approves, merges, or steps around a
- * branch rule.
+ * The request button files a *request*, and only a request. It goes to the same
+ * approval inbox an agent's `github_commit_status_request` goes to (PRD-12
+ * AC18). A request waiting there can be decided here too, through the inbox's
+ * own decision (AC20). Nothing here merges or steps around a branch rule.
  *
  * Everything the screen states about GitHub is read from GitHub: the current
  * head, what the base branch requires on it, and what is already on it. The app
@@ -92,6 +94,7 @@ data class ChatManualApprovalTarget(
     // that gates nothing on a person.
     val contexts: List<ChatManualApprovalContext> = emptyList(),
     val error: String = "",
+    @SerialName("error_code") val errorCode: String = "",
 ) {
     /** `owner/name#number`, which is what names a pull request without ambiguity. */
     val label: String get() = if (repo.isNotBlank() && number > 0) "$repo#$number" else repo
@@ -122,7 +125,28 @@ data class ChatManualApprovalContext(
     val reason: String = "",
     val pending: ChatManualApprovalPending? = null,
     val stale: List<ChatManualApprovalPending> = emptyList(),
+    // Null when the backend did not say, which is not "none asked".
+    val requests: List<ChatManualApprovalRequest>? = null,
 )
+
+/** One request in the owner's approval inbox about this head. */
+@Serializable
+data class ChatManualApprovalRequest(
+    val id: String = "",
+    val status: String = "",
+    val sha: String = "",
+    val state: String = "",
+    val context: String = "",
+    val requester: String = "",
+    val reason: String = "",
+    @SerialName("last_error") val lastError: String = "",
+    @SerialName("created_at") val createdAt: Long = 0,
+    @SerialName("processed_at") val processedAt: Long? = null,
+    val decidable: Boolean = false,
+    val blocked: String = "",
+) {
+    val shortId: String get() = id.take(SHORT_ID)
+}
 
 /** One request waiting on the owner, and the commit it is about. */
 @Serializable
@@ -171,6 +195,7 @@ enum class ChatManualApprovalError(val message: String, val retryable: Boolean) 
     TASK_GONE("이 작업이 목록에서 사라졌어요.", false),
     CONTEXT_NOT_ALLOWED("사람이 승인하는 context 가 아니에요.", false),
     UNAVAILABLE("이 서버는 GitHub 앱 자격이 없어 필수 승인을 확인할 수 없어요.", false),
+    REFLECTING("이미 승인했고 GitHub 반영을 확인하고 있어요.", false),
     UNREADABLE("PR 의 현재 head 를 읽지 못했어요. 다시 시도해요.", true),
     UNREACHABLE("승인 요청을 접수하지 못했어요. 다시 시도해요.", true),
     ;
@@ -197,6 +222,7 @@ enum class ChatManualApprovalError(val message: String, val retryable: Boolean) 
             body.contains("manual_approval_pr_not_linked") -> NOT_LINKED
             body.contains("manual_approval_context_not_allowed") -> CONTEXT_NOT_ALLOWED
             body.contains("manual_approval_unavailable") -> UNAVAILABLE
+            body.contains("manual_approval_reflecting") -> REFLECTING
             body.contains("manual_approval_unreadable") -> UNREADABLE
             body.contains("task_not_found") -> TASK_GONE
             status == 404 -> TASK_GONE
@@ -239,7 +265,8 @@ enum class ChatManualApprovalReadError(val message: String) {
  */
 fun chatManualApprovalReasonNote(reason: String): String = when (reason) {
     "satisfied" -> "이 커밋에는 이미 승인이 붙어 있어요."
-    "pending" -> "이미 요청해 두었어요. 승인함에서 결정하면 반영돼요."
+    "pending" -> "이미 요청해 두었어요. 여기나 승인함에서 결정하면 반영돼요."
+    "reflecting" -> "승인했고 GitHub 반영을 확인하고 있어요. 잠시 뒤 새로고침해요."
     "not_in_review" -> "검토 중인 작업에서만 요청할 수 있어요."
     "closed" -> "이미 닫힌 PR 이라 승인이 필요 없어요."
     "pinned_integration" -> "이 저장소는 정해진 앱만 이 승인을 쓸 수 있어요."
@@ -256,14 +283,102 @@ fun chatManualApprovalReasonNote(reason: String): String = when (reason) {
  */
 fun chatManualApprovalFiledNote(duplicate: Boolean): String =
     if (duplicate) {
-        "이미 올려 둔 요청이에요 · 승인함에서 결정하면 반영돼요"
+        "이미 올려 둔 요청이에요 · 여기나 승인함에서 결정하면 반영돼요"
     } else {
-        "승인 요청을 올렸어요 · 승인함에서 승인해야 이 커밋에 status 가 붙어요"
+        "승인함에 요청을 올렸어요 · 승인해야 이 커밋에 status 가 붙어요"
     }
 
 /** What the button promises before it is pressed. */
 fun chatManualApprovalHint(): String =
-    "승인함에 요청만 올려요. 승인·머지는 하지 않고, 승인하는 사람이 결정해요."
+    "요청은 승인함에 올라가고, 승인·거절은 확인한 뒤에만 반영돼요. 머지와 작업 완료는 하지 않아요."
+
+/** Where one request stands, telling an approval from its arrival on GitHub. */
+fun chatManualApprovalRequestStatus(request: ChatManualApprovalRequest, headState: String): String =
+    when (request.status) {
+        "PENDING" -> "승인 대기 중"
+        "REJECTED" -> "거절됨 · GitHub 에는 기록하지 않아요"
+        "APPROVED" -> when (headState) {
+            "success" -> "승인됨 · GitHub 에 반영됐어요"
+            "" -> "승인됨 · GitHub 반영 확인 중"
+            else -> "승인됨 · 지금 GitHub 상태는 $headState"
+        }
+        else -> "상태를 알 수 없어요"
+    }
+
+/** Why a waiting request has no buttons here. */
+fun chatManualApprovalBlockedNote(blocked: String): String = when (blocked) {
+    "satisfied" -> "이 커밋에는 이미 승인이 붙어 있어 결정할 것이 없어요."
+    "closed" -> "이미 닫힌 PR 이라 여기서 결정할 수 없어요."
+    "pinned_integration" -> "이 저장소는 정해진 앱만 이 승인을 쓸 수 있어요."
+    "other_state" -> "승인(success)이 아닌 상태를 쓰는 요청이에요. 승인함에서 확인해요."
+    else -> "여기서는 결정할 수 없어요. 승인함에서 확인해요."
+}
+
+fun chatManualApprovalConfirmTitle(decision: ApprovalDecision): String =
+    if (decision == ApprovalDecision.APPROVE) "이 커밋을 승인할까요?" else "이 요청을 거절할까요?"
+
+fun chatManualApprovalConfirmMessage(
+    decision: ApprovalDecision,
+    target: ChatManualApprovalTarget,
+    request: ChatManualApprovalRequest,
+): String {
+    val about = "${target.label}\n커밋 ${target.headSha}\n${request.context} · 요청 ${request.shortId}\n\n"
+    return about + if (decision == ApprovalDecision.APPROVE) {
+        "GitHub 에 ${request.state} 로 기록해요. 확정하면 되돌릴 수 없어요. 머지는 하지 않아요."
+    } else {
+        "GitHub 에는 아무것도 기록하지 않아요."
+    }
+}
+
+/** What came of one decision, in words. */
+data class ChatManualApprovalDecisionResult(val message: String, val failed: Boolean, val target: String = "")
+
+/** Reads a decision's answer. A lost answer never says it failed: it may have landed. */
+fun chatManualApprovalDecisionResult(e: Exception): ChatManualApprovalDecisionResult {
+    val refused = (e as? ApiException.BadStatus)
+        ?: return ChatManualApprovalDecisionResult(LOST_ANSWER, true)
+    val body = try {
+        ApiClient.json.decodeFromString(ChatManualApprovalRefusal.serializer(), refused.body)
+    } catch (_: IllegalArgumentException) {
+        ChatManualApprovalRefusal()
+    }
+    val message = when (body.code) {
+        "manual_approval_already_decided" -> when (body.request?.status) {
+            "APPROVED" -> "이미 승인된 요청이에요."
+            "REJECTED" -> "이미 거절된 요청이에요."
+            else -> "이미 처리된 요청이에요."
+        }
+        "manual_approval_write_failed" -> "GitHub 에 기록하지 못했어요. 요청은 대기 중이라 다시 승인할 수 있어요."
+        "manual_approval_head_moved" -> "이 PR 의 head 가 바뀌어 결정하지 않았어요. 새 커밋을 확인해요."
+        "manual_approval_request_not_found" -> "내 승인함에 없는 요청이에요."
+        else -> body.error.ifBlank { LOST_ANSWER }
+    }
+    return ChatManualApprovalDecisionResult(message, true)
+}
+
+@Serializable
+private data class ChatManualApprovalRefusal(
+    val code: String = "",
+    val error: String = "",
+    val request: ChatManualApprovalRequest? = null,
+)
+
+@Serializable
+private data class ChatManualApprovalDecided(val request: ChatManualApprovalRequest)
+
+/** Decides one waiting request; the backend checks every field against it and the current head first. */
+suspend fun ApiClient.decideChatTaskManualApproval(
+    taskId: String,
+    target: ChatManualApprovalTarget,
+    request: ChatManualApprovalRequest,
+    decision: ApprovalDecision,
+): ChatManualApprovalRequest =
+    post(
+        "/api/chat/tasks/$taskId/manual-approval-requests/${request.id}/${decision.wire}",
+        ChatManualApprovalPayload(target.repo, target.number, target.headSha, request.context),
+        ChatManualApprovalPayload.serializer(),
+        ChatManualApprovalDecided.serializer(),
+    ).request
 
 /** What this task's pull requests are waiting on. One read, for the one open task. */
 suspend fun ApiClient.chatTaskManualApproval(taskId: String): ChatTaskManualApproval =
