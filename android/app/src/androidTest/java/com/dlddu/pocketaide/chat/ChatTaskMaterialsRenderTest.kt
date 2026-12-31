@@ -164,6 +164,7 @@ class ChatTaskMaterialsRenderTest {
                     onLoadManualApproval = {},
                     onRetryManualApproval = {},
                     onRequestManualApproval = { _, _ -> },
+                    onDecideManualApproval = { _, _, _ -> },
                     onBack = {},
                 )
             }

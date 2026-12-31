@@ -195,11 +195,15 @@ type manualApprovalEnv struct {
 type recordingWriter struct {
 	mu      sync.Mutex
 	written []commitstatus.StatusWrite
+	err     error
 }
 
 func (w *recordingWriter) WriteStatus(_ context.Context, in commitstatus.StatusWrite) (int64, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.err != nil {
+		return 0, w.err
+	}
 	w.written = append(w.written, in)
 	return int64(len(w.written)), nil
 }
@@ -266,6 +270,10 @@ func manualApprovalRouter(t *testing.T, turnsPage string, withReviewer bool) *ma
 		handlers.GetChatTaskManualApproval(engine, reviewer, env.requests))
 	r.Post("/api/chat/tasks/{taskID}/manual-approval-requests",
 		handlers.PostChatTaskManualApprovalRequest(engine, reviewer, env.requests, env.callers))
+	r.Post("/api/chat/tasks/{taskID}/manual-approval-requests/{requestID}/approve",
+		handlers.ApproveChatTaskManualApprovalRequest(engine, reviewer, decider))
+	r.Post("/api/chat/tasks/{taskID}/manual-approval-requests/{requestID}/reject",
+		handlers.RejectChatTaskManualApprovalRequest(engine, reviewer, decider))
 	r.Get("/api/commit-status-requests", handlers.ListCommitStatusRequests(env.requests))
 	r.Post("/api/commit-status-requests/{id}/approve", handlers.ApproveCommitStatusRequest(decider))
 	r.Post("/api/commit-status-requests/{id}/reject", handlers.RejectCommitStatusRequest(decider))

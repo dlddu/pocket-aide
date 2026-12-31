@@ -25,7 +25,8 @@ import (
 // reading the task is the person who can approve it, and until now they had to
 // leave the app, find the commit and write the status by hand.
 //
-// What this adds is the *request*, and only the request. It files the same row
+// What the two routes here add is the *request*, and only the request; deciding
+// one is chat_manual_approval_decision.go. Filing stores the same row
 // an agent's `github_commit_status_request` files (PRD-12 AC18), so it lands in
 // the same approval inbox, is decided by the same person through the same
 // permission, and is written to GitHub by the same App when and only when they
@@ -99,6 +100,9 @@ type chatManualApprovalTarget struct {
 	// still answered: one unreadable repository must not blank a screen that
 	// has something to say about the rest.
 	Error string `json:"error,omitempty"`
+	// ErrorCode tells a repository the App may not read from one that could not
+	// be read this time: only the second is worth trying again.
+	ErrorCode string `json:"error_code,omitempty"`
 }
 
 type chatManualApprovalContext struct {
@@ -119,6 +123,12 @@ type chatManualApprovalContext struct {
 	// the head, and an approval of the commit named there would not satisfy this
 	// one.
 	Stale []commitstatus.Request `json:"stale,omitempty"`
+	// Requests are the undecided requests for this head, each with whether it
+	// can be decided here, and the latest decided one. An empty list is "none in
+	// your inbox"; a list that could not be read is the target's Error instead.
+	Requests []chatManualApprovalRequest `json:"requests"`
+
+	pinned bool
 }
 
 // Reasons a context cannot be asked about. They are codes rather than sentences
@@ -130,6 +140,8 @@ const (
 	manualApprovalReasonNotReview = "not_in_review"
 	manualApprovalReasonClosed    = "closed"
 	manualApprovalReasonPinned    = "pinned_integration"
+	// Approved here, and GitHub's own answer does not show it yet.
+	manualApprovalReasonReflecting = "reflecting"
 )
 
 // AppCallers hands out the caller row a request the person filed in the app is
@@ -145,6 +157,7 @@ type AppCallers interface {
 type ManualApprovalStore interface {
 	CreateForTarget(ctx context.Context, caller approvals.Caller, in commitstatus.NewRequest) (commitstatus.Request, bool, error)
 	PendingForRepository(ctx context.Context, userID int64, owner, repo string) ([]commitstatus.Request, error)
+	ForTarget(ctx context.Context, userID int64, owner, repo, sha, context string) ([]commitstatus.Request, error)
 }
 
 // GetChatTaskManualApproval handles GET
@@ -189,6 +202,7 @@ func GetChatTaskManualApproval(
 		for _, pull := range pulls {
 			out.Targets = append(out.Targets, manualApprovalTargetOf(repos[pull.Repo], target, pull))
 		}
+		attachManualApprovalRequests(r.Context(), u.ID, store, out.Targets)
 		writeJSON(w, http.StatusOK, out)
 	}
 }
@@ -252,7 +266,7 @@ func manualApprovalTargetOf(
 	}
 	read, ok := from.reads[pull.Number]
 	if !ok || read.Err != nil {
-		out.Error = "이 PR 의 현재 head 와 필수 승인을 읽지 못했어요."
+		out.ErrorCode, out.Error = manualApprovalReadFailure(read.Err)
 		return out
 	}
 	review := read.Review
@@ -283,6 +297,7 @@ func manualApprovalTargetOf(
 			entry.Stale = append(entry.Stale, held)
 		}
 		entry.Requestable, entry.Reason = manualApprovalRequestable(task, review, required, entry)
+		entry.pinned = required.IntegrationID != nil
 		out.Contexts = append(out.Contexts, entry)
 	}
 	return out
@@ -438,6 +453,17 @@ func PostChatTaskManualApprovalRequest(
 		if review.StatusOf(askedContext) == "success" {
 			writeManualApprovalError(w, http.StatusConflict, "manual_approval_already_approved",
 				"이 커밋에는 이미 승인이 붙어 있어요.")
+			return
+		}
+		filed, err := store.ForTarget(r.Context(), u.ID, owner, repo, review.HeadSHA, askedContext)
+		if err != nil {
+			writeManualApprovalError(w, http.StatusInternalServerError, "manual_approval_store_failed",
+				"승인 요청을 접수하지 못했어요. 다시 시도해요.")
+			return
+		}
+		if manualApprovalReflecting(filed, review.StatusOf(askedContext)) {
+			writeManualApprovalError(w, http.StatusConflict, "manual_approval_reflecting",
+				"이미 승인했고 GitHub 반영을 확인하고 있어요.")
 			return
 		}
 		caller, err := callers.AppCaller(r.Context(), u.ID)

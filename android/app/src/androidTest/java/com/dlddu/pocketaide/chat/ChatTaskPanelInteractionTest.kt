@@ -190,6 +190,7 @@ class ChatTaskPanelInteractionTest {
                     onLoadManualApproval = {},
                     onRetryManualApproval = {},
                     onRequestManualApproval = { _, _ -> },
+                    onDecideManualApproval = { _, _, _ -> },
                     onStoreRequest = {
                         stores++
                         sentPick = pickTurn
