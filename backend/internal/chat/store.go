@@ -64,6 +64,11 @@ type Message struct {
 	CreatedAt   int64  `json:"created_at"`
 	Interrupted bool   `json:"interrupted"`
 
+	// Attachments is what this message carried, named so the sender can tell
+	// later what they sent. Omitted when empty, which keeps a text-only
+	// message byte-identical to what an older app already knows how to read.
+	Attachments []MessageAttachment `json:"attachments,omitempty"`
+
 	// ticket is the platform receipt the write returned for the turn this
 	// message became, and seq the turn number it was accepted as (AC-N11's
 	// `<run>-<n>`). They are unexported because they are not the app's to
@@ -208,7 +213,11 @@ func (s *Store) LatestMessages(ctx context.Context, userID, sessionID int64, lim
 	if err != nil {
 		return MessagePage{}, err
 	}
-	return pageOf(newestFirst, limit), nil
+	page := pageOf(newestFirst, limit)
+	if err := loadAttachments(ctx, s.db, sessionID, page.Messages); err != nil {
+		return MessagePage{}, err
+	}
+	return page, nil
 }
 
 // MessagesBefore returns the page of a session's messages right before
@@ -225,7 +234,11 @@ func (s *Store) MessagesBefore(ctx context.Context, userID, sessionID, beforeID 
 	if err != nil {
 		return MessagePage{}, err
 	}
-	return pageOf(newestFirst, limit), nil
+	page := pageOf(newestFirst, limit)
+	if err := loadAttachments(ctx, s.db, sessionID, page.Messages); err != nil {
+		return MessagePage{}, err
+	}
+	return page, nil
 }
 
 // MessagesAfter returns a session's messages whose id is greater than afterID,
@@ -242,7 +255,16 @@ func (s *Store) MessagesAfter(ctx context.Context, userID, sessionID, afterID in
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT `+messageColumns+` FROM chat_messages WHERE session_id = ? AND id > ? ORDER BY id LIMIT ?`,
 		sessionID, afterID, messagePageLimit(limit))
-	return scanMessages(rows, err)
+	out, err := scanMessages(rows, err)
+	if err != nil {
+		return nil, err
+	}
+	// The incremental read carries them too: a message first seen here is a
+	// message the screen will keep, and it has to arrive whole.
+	if err := loadAttachments(ctx, s.db, sessionID, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func messagePageLimit(limit int) int {
@@ -317,6 +339,96 @@ func (s *Store) Request(ctx context.Context, userID, sessionID, messageID int64)
 	return m, nil
 }
 
+// MessageAttachment is one file a sent message carried, as the history
+// remembers it: enough to say which file it was, and nothing more.
+//
+// Not the transfer copy's id, deliberately. That id names a row and a file
+// that the twenty-four hour sweep deletes, so after the sweep it would name
+// nothing — a handle that looks live and is not. What is left is what
+// identifies the file to the person who sent it: its name, its format, its
+// size, and the digest that tells two files of the same name apart.
+type MessageAttachment struct {
+	Filename string         `json:"filename"`
+	Kind     AttachmentKind `json:"kind"`
+	Bytes    int64          `json:"bytes"`
+	SHA256   string         `json:"sha256"`
+}
+
+// loadAttachments fills in what each of these messages carried, in one query
+// rather than one per message: a page is up to MessagePageLimitMax messages,
+// and a query per bubble would be that many round trips.
+//
+// The session and the page's id range are named rather than the messages, so
+// the SQL is one fixed statement instead of an `IN (?,?,…)` built per call — a
+// shape a reader can see whole, and the one the data-model check reads. The
+// range is what keeps it to the page: the conversation only grows (AC4), and
+// a page must not pay for the files of the messages it does not show.
+func loadAttachments(ctx context.Context, q queryer, sessionID int64, msgs []Message) error {
+	at := make(map[int64]int, len(msgs))
+	var first, last int64
+	for i, m := range msgs {
+		// Only a user's own message can carry anything, so a page of replies
+		// asks nothing at all.
+		if m.Role != RoleUser {
+			continue
+		}
+		if len(at) == 0 {
+			first, last = m.ID, m.ID
+		}
+		first, last = min(first, m.ID), max(last, m.ID)
+		at[m.ID] = i
+	}
+	if len(at) == 0 {
+		return nil
+	}
+	rows, err := q.QueryContext(ctx,
+		`SELECT message_id, filename, kind, bytes, sha256 FROM chat_message_attachments
+		 WHERE message_id IN (SELECT id FROM chat_messages WHERE session_id = ? AND id >= ? AND id <= ?)
+		 ORDER BY message_id, position`, sessionID, first, last)
+	if err != nil {
+		return fmt.Errorf("list chat message attachments: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id int64
+		var a MessageAttachment
+		if err := rows.Scan(&id, &a.Filename, &a.Kind, &a.Bytes, &a.SHA256); err != nil {
+			return fmt.Errorf("scan chat message attachment: %w", err)
+		}
+		if i, ok := at[id]; ok {
+			msgs[i].Attachments = append(msgs[i].Attachments, a)
+		}
+	}
+	return rows.Err()
+}
+
+// loadMessageAttachments is the same load for one message, which is what an
+// append's own read-back needs: the row is not committed yet, so the session
+// query above cannot see it from outside the transaction.
+func loadMessageAttachments(ctx context.Context, q queryer, m *Message) error {
+	rows, err := q.QueryContext(ctx,
+		`SELECT filename, kind, bytes, sha256 FROM chat_message_attachments
+		 WHERE message_id = ? ORDER BY position`, m.ID)
+	if err != nil {
+		return fmt.Errorf("list chat message attachments: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var a MessageAttachment
+		if err := rows.Scan(&a.Filename, &a.Kind, &a.Bytes, &a.SHA256); err != nil {
+			return fmt.Errorf("scan chat message attachment: %w", err)
+		}
+		m.Attachments = append(m.Attachments, a)
+	}
+	return rows.Err()
+}
+
+// queryer is the part of *sql.DB and *sql.Tx that these loads need, so the
+// same code serves a read and the read-back inside an append's transaction.
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
 func scanMessages(rows *sql.Rows, err error) ([]Message, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list chat messages: %w", err)
@@ -345,29 +457,35 @@ const messageColumns = `id, role, content, created_at, interrupted, platform_tic
 // reply, and a message that joined a turn already running (that turn's receipt
 // belongs to the request that started it, not to this one).
 func (s *Store) AppendMessage(ctx context.Context, userID, sessionID int64, role Role, content string) (Message, error) {
-	return s.appendMessage(ctx, userID, sessionID, role, content, false, "", 0)
+	return s.appendMessage(ctx, userID, sessionID, role, content, false, "", 0, nil)
 }
 
 // AppendRequest stores a user message together with the receipt the platform
 // returned for the turn it became, so a later intent can name this request
 // (stop.go). A write the platform took without answering a receipt stores an
 // empty one rather than a guess.
+//
+// attachments is what the message carried, recorded in the same transaction as
+// the message: a bubble that says it has a photo and a record that says it
+// does not would be worse than neither, and the two can only disagree if they
+// are written apart.
 func (s *Store) AppendRequest(
 	ctx context.Context, userID, sessionID int64, content, ticket string, seq int,
+	attachments ...Attachment,
 ) (Message, error) {
-	return s.appendMessage(ctx, userID, sessionID, RoleUser, content, false, ticket, seq)
+	return s.appendMessage(ctx, userID, sessionID, RoleUser, content, false, ticket, seq, attachments)
 }
 
 // AppendReply stores a codex reply, saying whether the turn behind it was
 // interrupted. Separate from AppendMessage so a caller that has no turn — a
 // user's own message — cannot accidentally claim one way or the other.
 func (s *Store) AppendReply(ctx context.Context, userID, sessionID int64, content string, interrupted bool) (Message, error) {
-	return s.appendMessage(ctx, userID, sessionID, RoleAssistant, content, interrupted, "", 0)
+	return s.appendMessage(ctx, userID, sessionID, RoleAssistant, content, interrupted, "", 0, nil)
 }
 
 func (s *Store) appendMessage(
 	ctx context.Context, userID, sessionID int64, role Role, content string, interrupted bool,
-	ticket string, seq int,
+	ticket string, seq int, attachments []Attachment,
 ) (Message, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -395,8 +513,22 @@ func (s *Store) appendMessage(
 	if err != nil {
 		return Message{}, fmt.Errorf("last insert id: %w", err)
 	}
+	for i, att := range attachments {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO chat_message_attachments (message_id, position, filename, kind, bytes, sha256)
+			 VALUES (?, ?, ?, ?, ?, ?)`,
+			id, i, att.Filename, string(att.Kind), att.Bytes, att.SHA256); err != nil {
+			return Message{}, fmt.Errorf("insert chat message attachment: %w", err)
+		}
+	}
 	if title == "" && role == RoleUser {
 		title = deriveTitle(content)
+		// A conversation that opens with a photo and no words has no words to
+		// take a title from, and an untitled row in the list is one the sender
+		// cannot pick out. The first file's name is what they chose it by.
+		if title == "" && len(attachments) > 0 {
+			title = deriveTitle(attachments[0].Filename)
+		}
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE chat_sessions SET title = ?, updated_at = unixepoch() WHERE id = ?`, title, sessionID); err != nil {
@@ -407,6 +539,11 @@ func (s *Store) appendMessage(
 		`SELECT `+messageColumns+` FROM chat_messages WHERE id = ?`, id,
 	).Scan(&m.ID, &m.Role, &m.Content, &m.CreatedAt, &m.Interrupted, &m.ticket, &m.seq); err != nil {
 		return Message{}, fmt.Errorf("reload chat message: %w", err)
+	}
+	// Read back rather than built from the argument, so what the send's own
+	// response shows is what a later re-open will show — one source, not two.
+	if err := loadMessageAttachments(ctx, tx, &m); err != nil {
+		return Message{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return Message{}, fmt.Errorf("commit: %w", err)
@@ -445,11 +582,19 @@ func (s *Store) GetQueued(ctx context.Context, userID, sessionID int64) (*Queued
 	if err != nil {
 		return nil, fmt.Errorf("get queued message: %w", err)
 	}
-	if !content.Valid || content.String == "" {
+	if !queuedWaiting(content, attachments) {
 		return nil, nil
 	}
 	return &QueuedMessage{ID: id.String, Content: content.String, QueuedAt: queuedAt.Int64,
 		AttachmentIDs: decodeAttachmentIDs(attachments)}, nil
+}
+
+// queuedWaiting reports whether a session row holds a waiting message. Files
+// with no words are one: reading empty content alone as "nothing waiting"
+// dropped a photo-only message sent during a reply — never delivered, and
+// absent from the history.
+func queuedWaiting(content, attachments sql.NullString) bool {
+	return content.Valid && (content.String != "" || len(decodeAttachmentIDs(attachments)) > 0)
 }
 
 // SetQueued holds content for after the session's turn in progress ends. It
@@ -501,7 +646,7 @@ func (s *Store) TakeQueued(ctx context.Context, userID, sessionID int64) (*Queue
 	if err != nil {
 		return nil, fmt.Errorf("get queued message: %w", err)
 	}
-	if !content.Valid || content.String == "" {
+	if !queuedWaiting(content, attachments) {
 		return nil, nil
 	}
 	if _, err := tx.ExecContext(ctx,
