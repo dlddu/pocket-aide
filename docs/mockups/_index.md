@@ -171,7 +171,7 @@ last_updated: 2027-01-01
   - 컴포넌트: `IPhoneFrame`, `StatusBar`, `DynamicIsland`, `HomeIndicator`, `ChatBubble.me`, `ChatBubble.ai`, `Avatar`, `Chip`, `Composer`, `TabBar`
   - 토큰: 영역=AI 채팅 (tokens.md §1.3)
 - **변형**: 좁은 화면 8장, 넓은 화면 분할 2장(라이트·다크), 다크 4장, 폭 320에 큰 글씨 4장, 키보드가 올라온 작은 화면 1장. 카피는 `_copy-map.md` 에 대조했다
-- **구조**: 요소 순서와 여백·반경·글자 크기를 `ChatTopicViews.kt`·`ChatScreen.kt` 와 눈으로 대조했다. 헤더 버튼·아이콘·탭바는 간략히 그렸다
+- **구조**: 요소 순서와 여백·반경·글자 크기를 `ChatTopicViews.kt`·`ChatScreen.kt` 와 눈으로 대조했다. 헤더 버튼·아이콘·탭바는 간략히 그렸고, 헤더 버튼은 제목 아래로 내려가는 폭 320 큰 글씨 장에만, 모니터 줄은 헤더·주제 줄과 함께 스크롤되는 키보드 장에만 그렸다
 - **남은 일**: `_structure-map.md` 의 기계 대조표는 아직 없다
 
 ## screen-chat-voice.html
