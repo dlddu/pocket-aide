@@ -191,8 +191,14 @@ func TestTopics_InvestigationAndArchive(t *testing.T) {
 	engine.ResumeInvestigations(ctx, 1)
 	engine.ResumeInvestigations(ctx, 1)
 	engine.Wait()
-	if n := strings.Count(attributed(messages(t, store, 1)), "사전 조사 요청: 셋"); n != 1 {
-		t.Fatalf("the investigation went out %d times", n)
+	sent := 0
+	for _, m := range messages(t, store, 1) {
+		if m.Role == chat.RoleUser && m.TopicID == third.ID {
+			sent++
+		}
+	}
+	if sent != 1 {
+		t.Fatalf("the investigation went out %d times: %q", sent, attributed(messages(t, store, 1)))
 	}
 	for _, before := range []chat.Topic{wantDone, second, third} {
 		got, _ := store.Topic(ctx, 1, before.ID)
