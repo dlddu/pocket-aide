@@ -212,6 +212,7 @@
 | 2026-11-28 | `ios/PocketAide/RootView.swift` | 6 | `05533842df50` | — |  등재 — 2026-11-28 신규 등재(쓰다 만 메시지를 탭 이동 동안 보존 — PRD-AI채팅.AC14 신설). 채팅 뷰모델을 탭 뷰보다 오래 사는 자리로 올린 근거가 새로 둔 주석이다. 필요성 기준 판정 대기 *2026-12-09 재측정(쓰다 만 메시지를 탭 이동 동안 보존 — PRD-AI채팅.AC14 신설, AC11 은 main 의 모니터 AC 가 가져가 번호를 AC14 로 정합화; origin/main(`ac5b202`)을 이 브랜치에 합친 뒤 측정): 줄 수는 4줄 그대로이고 내용(AC 번호)이 바뀌었다. 판정하지 않았다 — 판정 칸 `—`.* *2026-12-17 재측정(탭 개정 — 알림 기록 넷째 칸·다짐 「더 보기」 이동 분기를 최신 main 과 합치며: 「`Tab` 선언 순서가 곧 하단 노출 순서」 주석 2줄이 더해져 4→6줄). 판정하지 않았다 — 판정 칸 `—`.* |
 | 2026-11-04 | `ios/PocketAide/Sessions/SessionDetailView.swift` | 3 | `9e0793f3dfec` | 완료 | 필요성 판정 — 제거 0줄 · 유지 3줄 — [상세](passes/2026-11-04-mail-api-sessions-detail.md) |
 | 2026-12-31 | `ios/PocketAide/Sessions/SessionDetailViewModel.swift` | 2 | `60d7dd4f1189` | — | 등재 — 2026-12-31 iOS 검증 복구. 필요성 판정 대기 |
+| 2027-01-01 | `ios/PocketAide/Sessions/SessionTranscriptView.swift` | 2 | `77d9e0c94ca0` | — | 등재 — 2027-01-01 iOS 검증 복구. 필요성 판정 대기 |
 | 2026-09-29 | `ios/PocketAide/Todos/TodoEditSheet.swift`, `ios/PocketAide/Todos/TodoListView.swift` | 6 | `1413f9b4c157` | 완료 | 필요성 판정 — 제거 0줄 · 유지 6줄 — [상세](passes/2026-09-29-ci-backend-ios.md) |
 | 2026-11-28 | `ios/PocketAideAppTests/ChatSendRaceTests.swift` | 67 | `5bf36538f07d` | — | 등재 — 2026-11-28 신규 파일(실제 앱 ChatViewModel 의 지연 보내기 응답 경쟁 회귀 — URLProtocol 로 POST 를 세워 순서를 정하는 가짜 전송 포함, PRD-AI채팅.AC1 완료 기준 5). 필요성 판정 대기. |
 | 2026-12-31 | `ios/PocketAideAppTests/ChatSentFileSaverTests.swift` | 1 | `d9a3ab4001a9` | — | 등재 — 2026-12-31 신규 파일(보낸 사진 보기·파일 저장, PRD-AI채팅 AC1). 필요성 기준 판정 대기. |
