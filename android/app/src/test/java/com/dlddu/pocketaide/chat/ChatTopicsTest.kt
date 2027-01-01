@@ -413,6 +413,71 @@ class ChatTopicsTest {
         assertEquals(ChatComposes.MESSAGE, vm.topics.state.value.composes)
     }
 
+    private fun linked(id: Long, state: String, vararg tasks: String) = topic(id, state).replace(
+        """"tasks":[]""",
+        """"tasks":[${tasks.joinToString(",") { """{"task_id":"$it","title":"일 $it","source":"user"}""" }}]""",
+    )
+
+    private fun links(vm: ChatViewModel) = vm.topics.state.value.topics.associate { t -> t.id to t.tasks.map { it.taskId } }
+
+    @Test
+    fun aTaskIsLinkedToSeveralTopicsAndMovingOneKeepsTheOthers() = runTest {
+        serveTopics()
+        on(topics, list(linked(1, "active", "t1"), linked(2, "waiting", "t1"), linked(3, "waiting")))
+        on("GET /api/chat/topics/1", linked(1, "active", "t1"))
+        val move = "PUT /api/chat/topics/3/tasks/t1"
+        on(move, linked(3, "waiting", "t1"))
+        val vm = vm()
+        vm.load()
+        vm.topics.performOpen(1)
+        on(topics, list(linked(1, "active"), linked(2, "waiting", "t1"), linked(3, "waiting", "t1")))
+        on("GET /api/chat/topics/1", linked(1, "active"))
+
+        assertTrue(vm.topics.performMoveTask(1, 3, "t1"))
+
+        assertEquals("1", bodies(move).single().text("from_topic_id"))
+        assertEquals(mapOf(1L to emptyList(), 2L to listOf("t1"), 3L to listOf("t1")), links(vm))
+        assertEquals(emptyList<ChatTopicTask>(), vm.topics.state.value.topic?.tasks)
+        assertEquals(1L, vm.topics.state.value.topicId)
+        assertEquals(listOf(move), asked.map { it.first }.filterNot { it.startsWith("GET") })
+    }
+
+    @Test
+    fun aMoveThatFailsLeavesTheLinkWhereItWas() = runTest {
+        serveTopics()
+        on(topics, list(linked(1, "active", "t1"), linked(2, "waiting")))
+        on("GET /api/chat/topics/1", linked(1, "active", "t1"))
+        val move = "PUT /api/chat/topics/2/tasks/t1"
+        on(move, "down", code = 502)
+        val vm = vm()
+        vm.load()
+        vm.topics.performOpen(1)
+
+        assertFalse(vm.topics.performMoveTask(1, 2, "t1"))
+        assertEquals(ChatTopicError.UNREACHABLE, vm.topics.state.value.error)
+        assertEquals(mapOf(1L to listOf("t1"), 2L to emptyList()), links(vm))
+
+        // Another device moved it first: what is there now is shown.
+        refuse(move, 409, "topic_task_moved")
+        on(topics, list(linked(1, "active"), linked(2, "waiting")))
+        on("GET /api/chat/topics/1", linked(1, "active"))
+        assertFalse(vm.topics.performMoveTask(1, 2, "t1"))
+        assertEquals(ChatTopicError.TASK_MOVED, vm.topics.state.value.error)
+        assertEquals(mapOf(1L to emptyList(), 2L to emptyList<String>()), links(vm))
+        assertEquals(emptyList<ChatTopicTask>(), vm.topics.state.value.topic?.tasks)
+    }
+
+    @Test
+    fun aTaskWaitingForAReviewIsCountedOnItsTopics() {
+        val tasks = ChatTasksUiState(
+            tasks = listOf(ChatTask(id = "t1", status = ChatTaskStatus.REVIEW), ChatTask(id = "t2", status = ChatTaskStatus.RUNNING)),
+        )
+        val topic = ChatTopic(id = 1, tasks = listOf(ChatTopicTask("t1"), ChatTopicTask("t2"), ChatTopicTask("gone")))
+        assertEquals(setOf("t1"), tasks.reviews)
+        assertEquals(1, topic.reviewsWaiting(tasks.reviews))
+        assertEquals(0, ChatTopic(id = 2).reviewsWaiting(tasks.reviews))
+    }
+
     @Test
     fun aStaleOrderIsPutBackAndReadAgain() = runTest {
         serveTopics()

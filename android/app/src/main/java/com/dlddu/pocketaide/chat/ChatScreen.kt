@@ -698,7 +698,11 @@ internal fun ChatPanes(
         // Polling follows what is on screen: this effect exists only while the
         // panel does, so a narrow window or a collapsed panel costs no requests
         // at all — cancelling it is what stops the reads.
-        if (panelShown) {
+        // A topic shows which of its linked tasks wait for a review, and its
+        // detail which tasks can be linked, so those read the list as well.
+        val topicTasksShown = topicDetailOpen ||
+            (topics.topicId != 0L || topics.shelf != ChatShelf.NONE) && topics.topics.any { it.tasks.isNotEmpty() }
+        if (panelShown || topicTasksShown) {
             LaunchedEffect(Unit) { pollTasks() }
         }
         // The summary line is on screen in both layouts, so its read runs with
@@ -741,6 +745,7 @@ internal fun ChatPanes(
                         memory = memory,
                         topics = topics,
                         topicModel = topicModel,
+                        reviews = tasks.reviews,
                         onSendGeneral = onSendGeneral,
                         onRecheckQueued = onRecheckQueued,
                         onTopicDetail = { topicDetailOpen = true },
@@ -916,11 +921,10 @@ internal fun ChatPanes(
             topics.switching?.let { ChatTopicSwitchDialog(it, topicModel) }
             val topic = topics.topic
             if (topicDetailOpen && topic != null) {
-                // The tasks on offer are the panel's, so they are read while this is open too.
-                if (!panelShown) LaunchedEffect(Unit) { pollTasks() }
                 ChatTopicDetailSheet(
                     topic = topic,
-                    tasks = tasks.tasks,
+                    state = topics,
+                    tasks = tasks,
                     model = topicModel,
                     onOpenTask = {
                         topicDetailOpen = false
@@ -985,6 +989,7 @@ private fun Conversation(
     onSendGeneral: () -> Unit = {},
     onRecheckQueued: () -> Unit = {},
     onTopicDetail: () -> Unit = {},
+    reviews: Set<String> = emptySet(),
     modifier: Modifier,
 ) {
     // The list of topics stands beside the conversation where this pane has the
@@ -994,7 +999,7 @@ private fun Conversation(
     val beside = isWideChatWindow(maxWidth)
     Row(Modifier.fillMaxSize()) {
     if (shelf != null) {
-        ChatTopicShelf(topics, shelf, beside, Modifier.weight(DesignTokens.Split.paneWeight).fillMaxHeight())
+        ChatTopicShelf(topics, shelf, reviews, beside, Modifier.weight(DesignTokens.Split.paneWeight).fillMaxHeight())
         if (beside) {
             Box(Modifier.fillMaxHeight().width(DesignTokens.Split.rule).background(DesignTokens.Colors.rule(CHAT_AREA)))
         }
@@ -1013,7 +1018,7 @@ private fun Conversation(
             onOpenRequests = onOpenRequests,
         )
         Box(Modifier.fillMaxWidth().height(RULE_WIDTH).background(DesignTokens.Colors.rule(CHAT_AREA)))
-        if (topicModel != null) ChatTopicBar(topics, topicModel, onTopicDetail)
+        if (topicModel != null) ChatTopicBar(topics, topicModel, reviews, onTopicDetail)
         state.notice?.let {
             Banner(it, DesignTokens.Colors.ink(CHAT_AREA), tag = "chat.notice", onDismiss = onDismissNotice)
         }

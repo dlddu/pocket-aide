@@ -41,6 +41,7 @@ var (
 	ErrTopicResolution     = errors.New("say what becomes of the active topic")
 	ErrTopicOrderChanged   = errors.New("the waiting topics changed")
 	ErrTopicState          = errors.New("the topic cannot move to that state")
+	ErrTopicTaskMoved      = errors.New("the task is no longer linked to that topic")
 	ErrTopicEmpty          = errors.New("a topic needs a title, a note or a file")
 	ErrInvestigationActive = errors.New("an investigation is already under way")
 )
@@ -668,6 +669,48 @@ func (s *Store) linkTopicTask(ctx context.Context, userID, topicID int64, taskID
 			return nil
 		}
 		return touchTopic(ctx, tx, topicID)
+	})
+}
+
+// MoveTopicTask takes a linked task from one topic to another in one step, so a
+// failure leaves the link where it was. The task's other links stay. Asked
+// again after it was done, it changes nothing.
+func (s *Store) MoveTopicTask(ctx context.Context, userID, fromID, toID int64, taskID string) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		for _, id := range []int64{fromID, toID} {
+			if _, err := topicState(ctx, tx, userID, id); err != nil {
+				return err
+			}
+		}
+		if fromID == toID {
+			return ErrTopicTaskMoved
+		}
+		// A run is counted within its own topic, so it does not go along.
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO chat_topic_tasks (topic_id, task_id, title, source)
+			 SELECT ?, task_id, title, 'user' FROM chat_topic_tasks WHERE topic_id = ? AND task_id = ?
+			 ON CONFLICT (topic_id, task_id) DO NOTHING`, toID, fromID, taskID); err != nil {
+			return fmt.Errorf("move chat topic task: %w", err)
+		}
+		var linked bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS (SELECT 1 FROM chat_topic_tasks WHERE topic_id = ? AND task_id = ?)`, toID, taskID).Scan(&linked); err != nil {
+			return fmt.Errorf("check moved chat topic task: %w", err)
+		}
+		if !linked {
+			return ErrTopicTaskMoved
+		}
+		res, err := tx.ExecContext(ctx, `DELETE FROM chat_topic_tasks WHERE topic_id = ? AND task_id = ?`, fromID, taskID)
+		if err != nil {
+			return fmt.Errorf("unlink moved chat topic task: %w", err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return nil
+		}
+		if err := touchTopic(ctx, tx, fromID); err != nil {
+			return err
+		}
+		return touchTopic(ctx, tx, toID)
 	})
 }
 

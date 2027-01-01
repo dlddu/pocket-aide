@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/dlddu/pocket-aide/backend/internal/chat"
+	"github.com/dlddu/pocket-aide/backend/internal/db"
 )
 
 // obj is a JSON body as the app reads it.
@@ -311,6 +312,74 @@ func TestChatTopicRoutes_Tasks(t *testing.T) {
 		if v := s.call(t, 1, http.MethodDelete, topicPath(id, "/tasks/t1"), nil, 200); len(v["tasks"].([]any)) != 0 {
 			t.Fatalf("tasks = %v", v["tasks"])
 		}
+	}
+	if len(p.calls) != 0 {
+		t.Fatalf("the session was called: %v", p.calls)
+	}
+}
+
+// A move that does not happen leaves the link where it was, and one that does
+// leaves the task's other links alone.
+func TestChatTopicRoutes_MoveTask(t *testing.T) {
+	s, p, path := newSendTest(t)
+	conn, err := db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	s.send(t, 1, 202, say("k0", "hi"))
+	s.engine.Wait()
+	p.set(func() { p.tasks = `{"tasks":[{"task":{"id":"t1","title":"일","status":"review"}}]}` })
+	from, to, other := s.topic(t, obj{"title": "a"}), s.topic(t, obj{"title": "b"}), s.topic(t, obj{"title": "c"})
+	theirs := int64(s.call(t, 2, http.MethodPost, "/api/chat/topics", obj{"title": "남"}, 201)["id"].(float64))
+	for _, id := range []int64{from, other} {
+		s.call(t, 1, http.MethodPut, topicPath(id, "/tasks/t1"), obj{}, 200)
+	}
+	links := func(id int64) int {
+		return len(s.call(t, 1, http.MethodGet, topicPath(id, ""), nil, 200)["tasks"].([]any))
+	}
+	// The list is not readable from here on, and a move does not need it.
+	p.set(func() { p.tasks = ""; p.calls = nil })
+
+	s.refused(t, 1, http.MethodPut, topicPath(theirs, "/tasks/t1"), obj{"from_topic_id": from}, 404, "topic_not_found")
+	s.refused(t, 1, http.MethodPut, topicPath(to, "/tasks/t1"), obj{"from_topic_id": theirs}, 404, "topic_not_found")
+	s.refused(t, 1, http.MethodPut, topicPath(from, "/tasks/t1"), obj{"from_topic_id": from}, 409, "topic_task_moved")
+	s.refused(t, 1, http.MethodPut, topicPath(to, "/tasks/t2"), obj{"from_topic_id": from}, 409, "topic_task_moved")
+	if _, err := conn.Exec(`CREATE TRIGGER no_unlink BEFORE DELETE ON chat_topic_tasks BEGIN SELECT RAISE(ABORT, 'no'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if code := chatDo(t, s, http.MethodPut, topicPath(to, "/tasks/t1"), obj{"from_topic_id": from}, 1).Code; code != 500 {
+		t.Fatalf("a failing move = %d", code)
+	}
+	if got := [3]int{links(from), links(to), links(other)}; got != [3]int{1, 0, 1} {
+		t.Fatalf("links after the refusals = %v", got)
+	}
+	if _, err := conn.Exec(`DROP TRIGGER no_unlink`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		v := s.call(t, 1, http.MethodPut, topicPath(to, "/tasks/t1"), obj{"from_topic_id": from}, 200)
+		if got := fmt.Sprint(v["tasks"]); got != "[map[source:user task_id:t1 title:일]]" || v["state"] != "waiting" {
+			t.Fatalf("moved = %s, %v", got, v["state"])
+		}
+	}
+	if got := [3]int{links(from), links(to), links(other)}; got != [3]int{0, 1, 1} {
+		t.Fatalf("links = %v", got)
+	}
+
+	// Two devices move it to different topics: one of them gets it, and it is never lost.
+	var wg sync.WaitGroup
+	codes := make([]int, 2)
+	for i, id := range []int64{from, s.topic(t, obj{"title": "d"})} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			codes[i] = chatDo(t, s, http.MethodPut, topicPath(id, "/tasks/t1"), obj{"from_topic_id": to}, 1).Code
+		}()
+	}
+	wg.Wait()
+	if codes[0]+codes[1] != 200+409 || links(to) != 0 || links(other) != 1 {
+		t.Fatalf("two moves at once = %v, source %d, other %d", codes, links(to), links(other))
 	}
 	if len(p.calls) != 0 {
 		t.Fatalf("the session was called: %v", p.calls)

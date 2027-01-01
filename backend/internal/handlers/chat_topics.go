@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -24,7 +25,7 @@ func ChatTopicRoutes(r chi.Router, store *chat.Store, engine *chat.Engine) {
 	r.Post("/api/chat/topics/{topicID}/notes", PostChatTopicNote(store, engine))
 	r.Post("/api/chat/topics/{topicID}/activate", ActivateChatTopic(store))
 	r.Post("/api/chat/topics/{topicID}/investigate", InvestigateChatTopic(engine))
-	r.Put("/api/chat/topics/{topicID}/tasks/{taskID}", PutChatTopicTask(engine))
+	r.Put("/api/chat/topics/{topicID}/tasks/{taskID}", PutChatTopicTask(store, engine))
 	r.Delete("/api/chat/topics/{topicID}/tasks/{taskID}", DeleteChatTopicTask(store))
 }
 
@@ -73,6 +74,8 @@ func writeTopicError(w http.ResponseWriter, err error) bool {
 		status, code = http.StatusNotFound, "topic_not_found"
 	case errors.Is(err, chat.ErrTopicEmpty):
 		status, code = http.StatusBadRequest, "topic_empty"
+	case errors.Is(err, chat.ErrTopicTaskMoved):
+		code = "topic_task_moved"
 	case errors.Is(err, chat.ErrTopicNotActive):
 		code = "topic_not_active"
 	case errors.Is(err, chat.ErrTopicActiveChanged):
@@ -335,9 +338,30 @@ func PutChatTopicOrder(store *chat.Store) http.HandlerFunc {
 	}
 }
 
-func PutChatTopicTask(engine *chat.Engine) http.HandlerFunc {
+// PutChatTopicTask links a task to the topic. With from_topic_id it takes the
+// link over from that topic instead, which needs no task list: the person's own
+// topic already has the task.
+func PutChatTopicTask(store *chat.Store, engine *chat.Engine) http.HandlerFunc {
 	return topicRoute(func(w http.ResponseWriter, r *http.Request, userID, topicID int64) {
-		topic, err := engine.LinkTask(r.Context(), userID, topicID, strings.TrimSpace(chi.URLParam(r, "taskID")))
+		var body struct {
+			FromTopicID int64 `json:"from_topic_id"`
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxChatMessageBytes)
+		if err := json.NewDecoder(r.Body).Decode(&body); (err != nil && !errors.Is(err, io.EOF)) || body.FromTopicID < 0 {
+			http.Error(w, "invalid body", http.StatusBadRequest)
+			return
+		}
+		taskID := strings.TrimSpace(chi.URLParam(r, "taskID"))
+		if body.FromTopicID != 0 {
+			if err := store.MoveTopicTask(r.Context(), userID, body.FromTopicID, topicID, taskID); err != nil {
+				answerTopic(w, 0, chat.Topic{}, err)
+				return
+			}
+			topic, err := store.Topic(r.Context(), userID, topicID)
+			answerTopic(w, http.StatusOK, topic, err)
+			return
+		}
+		topic, err := engine.LinkTask(r.Context(), userID, topicID, taskID)
 		switch {
 		case errors.Is(err, chat.ErrTaskNotFound):
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such task", "code": "task_not_found"})

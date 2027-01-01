@@ -127,6 +127,9 @@ data class ChatTasksUiState(
 ) {
     val isLoading: Boolean get() = !hasLoaded && error == null
     val isEmpty: Boolean get() = hasLoaded && error == null && tasks.isEmpty()
+
+    /** The tasks waiting for the person's review. */
+    val reviews: Set<String> get() = tasks.filter { ChatTaskStatus.needsAttention(it.status) }.map { it.id }.toSet()
 }
 
 /**

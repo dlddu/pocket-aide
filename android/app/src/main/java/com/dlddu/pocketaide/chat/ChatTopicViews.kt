@@ -76,11 +76,12 @@ private fun Muted(text: String, modifier: Modifier = Modifier) = Words(
     modifier = modifier,
 )
 
-private fun topicLine(topic: ChatTopic): String = listOfNotNull(
+private fun topicLine(topic: ChatTopic, reviews: Set<String>): String = listOfNotNull(
     topic.stateLabel,
     topic.pendingNotes.takeIf { it > 0 }?.let { "전달 전 메모 $it" },
     topic.investigation?.let(::investigationLabel),
     topic.tasks.size.takeIf { it > 0 }?.let { "작업 $it" },
+    topic.reviewsWaiting(reviews).takeIf { it > 0 }?.let { "검토 기다림 $it" },
     "마무리 제안".takeIf { topic.proposesWrapUp && topic.isActive },
 ).joinToString(" · ")
 
@@ -99,7 +100,7 @@ private fun ChatTopic.named(): String = title.ifBlank { "제목 만드는 중" }
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ChatTopicBar(state: ChatTopicsUiState, model: ChatTopicsModel, onDetail: () -> Unit) {
+internal fun ChatTopicBar(state: ChatTopicsUiState, model: ChatTopicsModel, reviews: Set<String>, onDetail: () -> Unit) {
     val status = state.status ?: return
     if (state.topicId == 0L && state.topics.isEmpty() && state.notice == null && state.error == null) return
     Column(
@@ -115,7 +116,7 @@ internal fun ChatTopicBar(state: ChatTopicsUiState, model: ChatTopicsModel, onDe
                 weight = FontWeight.Bold,
                 modifier = Modifier.semantics { heading() }.testTag("chat.topic.title"),
             )
-            Muted(topicLine(topic), Modifier.testTag("chat.topic.state"))
+            Muted(topicLine(topic, reviews), Modifier.testTag("chat.topic.state"))
         }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
@@ -205,7 +206,13 @@ private fun TopicActions(topic: ChatTopic, model: ChatTopicsModel) {
 /** The topics in order, or the finished ones. Beside the conversation in a wide window, over it in a narrow one. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ChatTopicShelf(state: ChatTopicsUiState, model: ChatTopicsModel, beside: Boolean, modifier: Modifier) {
+internal fun ChatTopicShelf(
+    state: ChatTopicsUiState,
+    model: ChatTopicsModel,
+    reviews: Set<String>,
+    beside: Boolean,
+    modifier: Modifier,
+) {
     BackHandler { model.openShelf(ChatShelf.NONE) }
     val archive = state.shelf == ChatShelf.ARCHIVE
     LazyColumn(
@@ -262,6 +269,7 @@ internal fun ChatTopicShelf(state: ChatTopicsUiState, model: ChatTopicsModel, be
                 isNew = topic.id in state.unread,
                 place = waiting.indexOfFirst { it.id == topic.id },
                 count = waiting.size,
+                reviews = reviews,
                 model = model,
                 onOpen = { model.open(topic.id, closesShelf = !beside) },
             )
@@ -277,6 +285,7 @@ private fun TopicRow(
     isNew: Boolean,
     place: Int,
     count: Int,
+    reviews: Set<String>,
     model: ChatTopicsModel,
     onOpen: () -> Unit,
 ) {
@@ -297,7 +306,7 @@ private fun TopicRow(
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
     ) {
         Words(topic.named(), weight = FontWeight.Bold)
-        Muted(topicLine(topic) + if (isNew) " · 새 답" else "")
+        Muted(topicLine(topic, reviews) + if (isNew) " · 새 답" else "")
         topic.summary?.agreed?.takeIf { topic.isDone && it.isNotBlank() }?.let { Muted(it) }
         if (place >= 0 && count > 1) {
             FlowRow(
@@ -449,7 +458,8 @@ internal fun ChatTopicSwitchDialog(switching: ChatTopicSwitch, model: ChatTopics
 @Composable
 internal fun ChatTopicDetailSheet(
     topic: ChatTopic,
-    tasks: List<ChatTask>,
+    state: ChatTopicsUiState,
+    tasks: ChatTasksUiState,
     model: ChatTopicsModel,
     onOpenTask: (ChatTask) -> Unit,
     onClose: () -> Unit,
@@ -494,29 +504,87 @@ internal fun ChatTopicDetailSheet(
                     }
                 }
             }
-            Part("관련 작업")
-            topic.tasks.forEach { link ->
-                val task = tasks.firstOrNull { it.id == link.taskId }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs)) {
-                    Words(link.title.ifBlank { task?.title ?: link.taskId })
-                    if (task != null) Chip("열기", tag = "chat.topic.task.open.${link.taskId}") { onOpenTask(task) }
-                    Chip("연결 해제", tag = "chat.topic.task.unlink.${link.taskId}") { model.unlinkTask(topic.id, link.taskId) }
+            TopicTasks(topic, state.topics, tasks, model, onOpenTask)
+            state.error?.let { Notice(it.message, DesignTokens.StatusColors.failure(), "chat.topic.sheet.error", model::dismissNotice) }
+        }
+    }
+}
+
+/** The linked tasks, and the ones that can be linked. Nothing here changes a task. */
+@Composable
+private fun TopicTasks(
+    topic: ChatTopic,
+    topics: List<ChatTopic>,
+    tasks: ChatTasksUiState,
+    model: ChatTopicsModel,
+    onOpenTask: (ChatTask) -> Unit,
+) {
+    var moving by rememberSaveable(topic.id) { mutableStateOf<String?>(null) }
+    var query by rememberSaveable(topic.id) { mutableStateOf("") }
+    var shown by rememberSaveable(topic.id) { mutableIntStateOf(TASKS_OFFERED) }
+    Part("관련 작업")
+    topic.tasks.forEach { link ->
+        val task = tasks.tasks.firstOrNull { it.id == link.taskId }
+        val others = topics.filter { other -> other.id != topic.id && !other.isDone && other.tasks.none { it.taskId == link.taskId } }
+        Words(link.title.ifBlank { task?.title ?: link.taskId })
+        if (task != null) {
+            Muted(
+                if (link.taskId in tasks.reviews) "검토를 기다리고 있어요" else ChatTaskStatus.label(task.status),
+                Modifier.testTag("chat.topic.task.status.${link.taskId}"),
+            )
+        }
+        Chips {
+            if (task != null) Chip("열기", tag = "chat.topic.task.open.${link.taskId}") { onOpenTask(task) }
+            if (others.isNotEmpty()) {
+                Chip("다른 주제로 옮기기", tag = "chat.topic.task.move.${link.taskId}") {
+                    moving = if (moving == link.taskId) null else link.taskId
                 }
             }
-            val linked = topic.tasks.map { it.taskId }.toSet()
-            val offered = tasks.filterNot { it.id in linked }.take(TASKS_OFFERED)
-            if (offered.isEmpty() && linked.isEmpty()) Muted("작업 목록을 열면 여기서 연결할 수 있어요.")
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
-                verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
-            ) {
-                offered.forEach { task ->
-                    Chip("＋ " + task.title, tag = "chat.topic.task.link.${task.id}") { model.linkTask(topic.id, task.id) }
+            Chip("연결 해제", tag = "chat.topic.task.unlink.${link.taskId}") { model.unlinkTask(topic.id, link.taskId) }
+        }
+        if (moving == link.taskId) {
+            Muted("어느 주제로 옮길까요? 다른 주제에 이어 둔 것은 그대로예요.")
+            Chips {
+                others.forEach { other ->
+                    Chip(other.named(), tag = "chat.topic.task.move.${link.taskId}.${other.id}") {
+                        moving = null
+                        model.moveTask(topic.id, other.id, link.taskId)
+                    }
                 }
             }
         }
     }
+    val linked = topic.tasks.map { it.taskId }.toSet()
+    val offered = tasks.tasks.filter { it.id !in linked && it.title.contains(query.trim(), ignoreCase = true) }
+    tasks.error?.let { Muted("작업 목록을 읽지 못했어요. 이어 둔 작업은 그대로예요.", Modifier.testTag("chat.topic.task.error")) }
+    if (tasks.tasks.size - linked.size > TASKS_OFFERED || query.isNotEmpty()) {
+        Field(query, { query = it }, "연결할 작업 찾기", "chat.topic.task.search")
+    }
+    if (tasks.error == null && offered.isEmpty()) {
+        Muted(
+            when {
+                !tasks.hasLoaded -> "작업 목록을 불러오는 중이에요."
+                query.isNotBlank() -> "찾는 작업이 없어요."
+                else -> "더 연결할 작업이 없어요."
+            },
+        )
+    }
+    Chips {
+        offered.take(shown).forEach { task ->
+            Chip("＋ " + task.title, tag = "chat.topic.task.link.${task.id}") { model.linkTask(topic.id, task.id) }
+        }
+        if (offered.size > shown) {
+            Chip("작업 더 보기", tag = "chat.topic.task.more") { shown += TASKS_OFFERED }
+        }
+    }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Chips(content: @Composable () -> Unit) = FlowRow(
+    horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
+    verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
+) { content() }
 
 @Composable
 private fun Part(name: String) = Words(name, weight = FontWeight.Bold, modifier = Modifier.semantics { heading() })

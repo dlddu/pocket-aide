@@ -78,6 +78,9 @@ data class ChatTopic(
     val isActive: Boolean get() = state == ACTIVE
     val isDone: Boolean get() = state == DONE
 
+    /** How many of the linked tasks are among [reviews], the ones waiting for the person's review. */
+    fun reviewsWaiting(reviews: Set<String>): Int = tasks.count { it.taskId in reviews }
+
     /** The AI thinks this one can be wrapped up. Only the person's tap does it. */
     val proposesWrapUp: Boolean get() = proposal == "wrap_up"
 
@@ -134,6 +137,9 @@ internal data class ChatTopicActivatePayload(
 internal data class ChatTopicInvestigatePayload(val question: String? = null)
 
 @Serializable
+internal data class ChatTopicTaskPayload(@SerialName("from_topic_id") val fromTopicId: Long? = null)
+
+@Serializable
 internal data class ChatTopicOrderPayload(val ids: List<Long>)
 
 /** Why a topic action did not happen. Each refusal has its own code because each is a different thing to do next. */
@@ -149,6 +155,7 @@ enum class ChatTopicError(val message: String) {
     ACTIVE_CHANGED("그 사이 진행 중인 주제가 바뀌었어요. 확인하고 다시 골라 주세요."),
     INVESTIGATING("이미 사전 조사를 하고 있어요."),
     TASK_NOT_FOUND("이 작업을 찾지 못했어요."),
+    TASK_MOVED("그 사이 이 작업의 연결이 바뀌었어요. 지금 연결을 다시 불러왔어요."),
     TASKS_UNAVAILABLE("지금은 작업 목록을 읽지 못해 연결할 수 없어요."),
     UNREACHABLE("서버에 연결하지 못했어요. 쓴 내용은 그대로 두었으니 다시 시도해 주세요."),
     FAILED("요청을 처리하지 못했어요."),
@@ -157,7 +164,7 @@ enum class ChatTopicError(val message: String) {
     /** The screen's idea of the topics is stale, so it reads them again. */
     val rereadsTopics: Boolean
         get() = this == ORDER_CHANGED || this == NOT_FOUND || this == STATE_CHANGED ||
-            this == ACTIVE_CHANGED || this == INVESTIGATING
+            this == ACTIVE_CHANGED || this == INVESTIGATING || this == TASK_MOVED
 
     /** Whether the request may still have been carried out, so a retry has to be the same request. */
     val isUncertain: Boolean get() = this == UNREACHABLE || this == FAILED
@@ -173,6 +180,7 @@ enum class ChatTopicError(val message: String) {
             "topic_resolution_required" to ACTIVE_CHANGED,
             "topic_investigation_active" to INVESTIGATING,
             "task_not_found" to TASK_NOT_FOUND,
+            "topic_task_moved" to TASK_MOVED,
             "tasks_unavailable" to TASKS_UNAVAILABLE,
         )
 
@@ -268,8 +276,14 @@ suspend fun ApiClient.orderChatTopics(ids: List<Long>) {
     )
 }
 
-suspend fun ApiClient.linkChatTopicTask(id: Long, taskId: String): ChatTopic =
-    put("$TOPICS/$id/tasks/${segment(taskId)}", ChatEmptyPayload(), ChatEmptyPayload.serializer(), ChatTopic.serializer())
+/** Links a task, or with [fromTopicId] takes the link over from that topic in one step. */
+suspend fun ApiClient.linkChatTopicTask(id: Long, taskId: String, fromTopicId: Long? = null): ChatTopic =
+    put(
+        "$TOPICS/$id/tasks/${segment(taskId)}",
+        ChatTopicTaskPayload(fromTopicId),
+        ChatTopicTaskPayload.serializer(),
+        ChatTopic.serializer(),
+    )
 
 suspend fun ApiClient.unlinkChatTopicTask(id: Long, taskId: String) {
     delete("$TOPICS/$id/tasks/${segment(taskId)}")

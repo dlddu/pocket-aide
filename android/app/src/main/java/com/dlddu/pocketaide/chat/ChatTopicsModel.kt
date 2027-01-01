@@ -584,6 +584,21 @@ class ChatTopicsModel internal constructor(
         scope().launch { changing { api.linkChatTopicTask(topicId, taskId) } }
     }
 
+    fun moveTask(fromTopicId: Long, toTopicId: Long, taskId: String) {
+        scope().launch { performMoveTask(fromTopicId, toTopicId, taskId) }
+    }
+
+    /** One request, so the link is in one topic or the other whatever fails. */
+    internal suspend fun performMoveTask(fromTopicId: Long, toTopicId: Long, taskId: String): Boolean {
+        val done = act {
+            put(api.linkChatTopicTask(toTopicId, taskId, fromTopicId))
+            fun ChatTopic.without() = if (id == fromTopicId) copy(tasks = tasks.filterNot { it.taskId == taskId }) else this
+            _state.update { s -> s.copy(topics = s.topics.map { it.without() }, detail = s.detail?.without()) }
+        }
+        catchUp()
+        return done
+    }
+
     fun unlinkTask(topicId: Long, taskId: String) {
         scope().launch {
             changing {
