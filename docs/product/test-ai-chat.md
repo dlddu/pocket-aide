@@ -107,6 +107,8 @@ stateDiagram-v2
 - AC10: 작업 패널 — 보는 방식과, 기록에 남기는 요청 (PRD-1: `prd-ai-chat.md`)
   — 이 문서는 AC10 중 **작업 기록의 상태와 그 표시**만 다룬다. 같은 AC의 선택지(기록이 쓴 문장)·작업 이력(턴)·요청
   저장의 세부는 아직 시나리오가 없다(기존 공백 — 아래 「이 문서가 다루지 않는 것」).
+- AC1: 텍스트 채팅 송수신 중 **보낸 첨부의 이력** (PRD-1: `prd-ai-chat.md`)
+  — 아래 시나리오 36·37 는 이 AC 중 **보낸 첨부 이력** 부분만 다룬다.
 
 ## 달성 가치
 - V9: 개발 워크플로우 인지 부하 감소 (「파악」) — 맡긴 일이 지금 어디에 서 있는지를 대화를 되짚지 않고 본다.
@@ -910,3 +912,48 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskPanelInteractionTest.kt` —
   `theTaskListSaysWhenItWasRead`, `beforeAnyReadThereIsNoTimeOnScreen`, `anUnreadableLedgerShowsNoTimeEither`,
   `anEmptyListStillSaysWhenItWasRead`
+
+### 시나리오 36: 보낸 말풍선 아래에는 무엇을 보냈는지 남는다
+- **사전 조건**: 사용자 A로 로그인. AI 채팅 탭에 대화 하나가 있고 입력창이 비어 있다.
+- **실행 단계**:
+  1. 「갤러리」로 사진 한 장을 골라 입력창에 붙인다.
+  2. 글자를 한 줄 적고 그 첨부를 함께 보낸다.
+  3. 보낸 자리(내 말풍선 아래)를 본다.
+  4. 그 칩을 누른다.
+  5. 대화 하나를 새로 만들고, **글자 없이 파일만** 보낸다.
+- **기대 결과**:
+  1단계: 고른 사진이 이름과 크기가 적힌 칩으로 입력창에 붙는다.
+  2·3단계: 내 말풍선 **아래**에 칩 하나가 붙어 있고, 칩에는 파일명 · 형식 · 크기(예: 「receipt.jpg · JPEG · 2.0 KB」)가 적혀 있다.
+  4단계: 칩을 눌러도 아무 일도 일어나지 않는다 — 떼는 것도, 사진 미리보기도 없다(전달 사본은 보낸 뒤 하루 지나면 지워진다).
+  5단계: 파일만 보낸 메시지에는 **말풍선이 없다** — 빈 말풍선이 아니라 칩만 보인다.
+- **검증 AC**: AC1
+- **구현 상태**: 구현됨 (안드로이드) — `ChatScreen.kt` 의 `MyMessage` 이 첨부가 있는 말풍선을 말풍선+칩의 세로 묶음으로 그리고
+  (`chat.message.mine.sent`), `SentAttachmentChip` 이 칩을 그린다(`chat.message.attachment`). 칩의 글자는
+  `파일명 · 형식(대문자) · 크기`(`formatAttachmentSize`)이고, 읽기 전용이다 — 누르는 동작과 「첨부 제거」가 없다.
+  글자가 없는 첨부 메시지는 `MyBubble` 을 아예 그리지 않아 빈 말풍선이 남지 않는다. 접근성 설명은 「보낸 첨부: 」로
+  시작한다. 파일 형식·한도는 이 축의 짝인 「붙이기」 계약(AC1 첨부 분)이 맡는다.
+- **관련 코드 테스트**: `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatSentAttachmentRenderTest.kt` —
+  `aFileOnlyMessageShowsTheFileAndNoEmptyBubble`, `everyFileOfAMessageIsNamed`, `aMessageThatCarriedNothingIsUnchanged`
+
+### 시나리오 37: 24시간이 지나도 무엇을 보냈는지는 남는다
+- **사전 조건**: 사용자 A로 로그인. AI 채팅 탭에 대화 하나가 있고, 그 대화에 파일을 실어 보낸 메시지가 있다.
+- **실행 단계**:
+  1. 보낸 메시지 아래의 칩이 지금 무엇을 적고 있는지 본다.
+  2. 보낸 지 24시간이 지난 뒤(전달 사본이 지워진 뒤) 그 대화를 다시 열어 본다.
+  3. 그 칩을 누른다.
+  4. 서버에 남은 기록을 확인한다.
+- **기대 결과**:
+  1·2단계: 다시 열어도 **같은 칩**이 보인다 — 파일명 · 형식 · 크기가 그대로다. 대화는 몇 달 뒤에도 다시 열 수 있다.
+  3단계: 칩은 여전히 읽기 전용이다 — 누르면 아무 일도 일어나지 않는다.
+  4단계: 서버에 남는 것은 **기록뿐**이다 — 파일명 · 형식 · 크기 · sha256 digest 와 붙인 순서이고 **바이트는 없다**.
+  보낸 지 24시간이 지나면 전달 사본(업로드한 파일과 그 행)은 지워지고 이 기록만 남는다.
+- **검증 AC**: AC1
+- **구현 상태**: 구현됨 (백엔드·앱) — 백엔드는 보낸 메시지마다 `chat_message_attachments` 에 파일명 · 형식 · 크기 ·
+  sha256 digest 를 붙인 순서대로 남기고(`backend/internal/chat/store.go`), 읽을 때 메시지와 함께 되돌린다. 전달 사본은
+  `AttachmentRetention = 24 * time.Hour` 가 지나면 행과 파일을 함께 지운다(`backend/internal/chat/attachments.go`).
+  기록에는 바이트가 없어도 **무엇을 보냈는지**는 읽힌다 — 대화는 몇 달 뒤에도 다시 열 수 있기 때문이다.
+- **관련 코드 테스트**: `backend/internal/chat/message_attachments_test.go` —
+  `TestSentMessageRemembersWhatItCarried`, `TestSentAttachmentsKeepTheirOrder`, `TestTheRecordOutlivesTheTransferCopy`,
+  `TestTheIncrementalReadCarriesTheRecord`, `TestEachPageCarriesItsOwnRecords` ·
+  `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatSentAttachmentContractTest.kt` —
+  `aReopenedConversationNamesTheFileThatWasSent`, `everyFileOfAMessageIsNamed`
