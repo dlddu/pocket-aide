@@ -25,17 +25,26 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import com.dlddu.pocketaide.approvals.ApprovalConfirmDialog
+import com.dlddu.pocketaide.approvals.ApprovalDecision
+import com.dlddu.pocketaide.approvals.ApprovalFormatting
 import com.dlddu.pocketaide.designsystem.Area
 import com.dlddu.pocketaide.designsystem.DesignTokens
 import com.dlddu.pocketaide.designsystem.components.PlainTextField
@@ -115,6 +124,7 @@ fun ChatTaskDetailPane(
     onLoadManualApproval: () -> Unit,
     onRetryManualApproval: () -> Unit,
     onRequestManualApproval: (ChatManualApprovalTarget, String) -> Unit,
+    onDecideManualApproval: (ChatManualApprovalTarget, ChatManualApprovalRequest, ApprovalDecision) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -215,6 +225,7 @@ fun ChatTaskDetailPane(
                     state = manualApproval,
                     onRetry = onRetryManualApproval,
                     onRequest = onRequestManualApproval,
+                    onDecide = onDecideManualApproval,
                 )
                 // The turn whose sentences are on offer, when there are any. It is
                 // read from the task row beside the choices themselves, so it is
@@ -339,15 +350,69 @@ private fun DetailHeader(task: ChatTask, onBack: () -> Unit, identityShown: Bool
             }
             // The id is what the follow-up names, so it is on screen rather
             // than hidden inside the message.
-            Text(
-                "작업 ID ${task.id}",
-                style = DesignTokens.Typography.style(DesignTokens.Typography.caption2xs),
-                color = ink.copy(alpha = MUTED_OPACITY),
-                modifier = Modifier.testTag("chat.tasks.detail.id"),
-            )
+            //
+            // The copy sits on this row rather than beside the title: the title
+            // row already carries the status, and a title is allowed to wrap
+            // over as many lines as it needs — a button in that row would be
+            // pushed around by the very text it copies.
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "작업 ID ${task.id}",
+                    style = DesignTokens.Typography.style(DesignTokens.Typography.caption2xs),
+                    color = ink.copy(alpha = MUTED_OPACITY),
+                    modifier = Modifier.weight(1f).testTag("chat.tasks.detail.id"),
+                )
+                CopyTitle(task)
+            }
         }
     }
     Box(Modifier.fillMaxWidth().height(DesignTokens.Split.rule).background(DesignTokens.Colors.rule(DETAIL_AREA)))
+}
+
+/**
+ * The title, into the system clipboard.
+ *
+ * What goes is [ChatTask.title] as the task row holds it, never the text as it
+ * was laid out: the same title is drawn in a narrow pane and in the list beside
+ * it, where it wraps or is cut to fit, and copying what is visible would hand
+ * somebody a shortened title while telling them they have the whole one.
+ *
+ * A task whose title was never written has no button. The id stands in the
+ * title's place on screen, but it is a stand-in for reading, not a title — a
+ * 「제목 복사」 that yielded the id would pass off something unrecorded as
+ * recorded, and the id is already on this very row under its own name.
+ *
+ * The label becomes 「복사됨」 once tapped, as the approval key sheet's does:
+ * nothing else on screen moves when a copy succeeds, so the one word that
+ * changes is the only place the tap is acknowledged. Moving to another task —
+ * or this title changing under the pane — makes that word untrue, so it is
+ * remembered against both and goes back on its own.
+ */
+@Composable
+private fun CopyTitle(task: ChatTask) {
+    if (task.title.isBlank()) return
+    val clipboard = LocalClipboardManager.current
+    var copied by remember(task.id, task.title) { mutableStateOf(false) }
+    val accent = DesignTokens.Colors.accent(DETAIL_AREA)
+    val shape = RoundedCornerShape(DesignTokens.Radius.chip)
+    Text(
+        if (copied) "복사됨" else "제목 복사",
+        style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
+        color = accent,
+        modifier = Modifier
+            .clip(shape)
+            .border(RULE, accent, shape)
+            .clickable(role = Role.Button) {
+                clipboard.setText(AnnotatedString(task.title))
+                copied = true
+            }
+            .padding(horizontal = DesignTokens.Spacing.md, vertical = DesignTokens.Spacing.xs)
+            .testTag("chat.tasks.detail.copyTitle"),
+    )
 }
 
 /** One ledger field. An unrecorded one says so — it is never left blank, and never filled in. */
@@ -544,12 +609,11 @@ private fun Artifacts(artifacts: List<ChatTaskArtifact>, onOpen: (ChatTaskArtifa
  * is the person who can approve it, and the button here saves them leaving the
  * app to find the commit.
  *
- * It **asks**. What one press files is a request in the same approval inbox an
- * agent's `github_commit_status_request` lands in (PRD-12 AC18), decided by the
- * same person through the same permission, written to GitHub by the same app
- * and only on their approval. Nothing here approves, merges, or goes around a
- * branch rule — which is what the hint under the button says, because a button
- * next to a stuck pull request would otherwise read as one that unsticks it.
+ * Asking files a request in the same approval inbox an agent's
+ * `github_commit_status_request` lands in (PRD-12 AC18). A request waiting
+ * there is listed under its commit and can be approved or rejected here, after
+ * a confirmation that names the commit; that is the inbox's own decision
+ * (AC20). Nothing here merges or goes around a branch rule.
  *
  * Every pull request the task produced gets its own card, with its own commit
  * on it. A task that changed the backend and the app produced two, and "which
@@ -573,8 +637,11 @@ private fun ManualApproval(
     state: ChatTaskManualApprovalUiState,
     onRetry: () -> Unit,
     onRequest: (ChatManualApprovalTarget, String) -> Unit,
+    onDecide: (ChatManualApprovalTarget, ChatManualApprovalRequest, ApprovalDecision) -> Unit,
 ) {
     val ink = DesignTokens.Colors.ink(DETAIL_AREA)
+    // What the person is confirming, as it was drawn when they pressed.
+    var confirming by remember(state.taskId) { mutableStateOf<ManualApprovalConfirmation?>(null) }
     Column(
         Modifier.fillMaxWidth().testTag("chat.tasks.detail.manualApproval"),
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.md),
@@ -585,6 +652,14 @@ private fun ManualApproval(
             color = ink.copy(alpha = MUTED_OPACITY),
             modifier = Modifier.testTag("chat.tasks.detail.manualApproval.label"),
         )
+        // Above the cards, so it survives a moved head and a failed re-read.
+        state.decided?.let { decided ->
+            Note(
+                "${decided.target} · ${decided.message}",
+                if (decided.failed) DesignTokens.StatusColors.failure() else ink,
+                "chat.tasks.detail.manualApproval.decided",
+            )
+        }
         when {
             state.readError != null -> {
                 Note(
@@ -612,7 +687,18 @@ private fun ManualApproval(
 
             else -> {
                 state.approval.targets.forEachIndexed { index, target ->
-                    ManualApprovalTarget(index, target, state, onRequest)
+                    ManualApprovalTarget(index, target, state, onRequest) { request, decision ->
+                        confirming = ManualApprovalConfirmation(target, request, decision)
+                    }
+                }
+                if (state.isLoading) {
+                    Note(
+                        "최신 상태를 확인하고 있어요.",
+                        ink.copy(alpha = MUTED_OPACITY),
+                        "chat.tasks.detail.manualApproval.refreshing",
+                    )
+                } else {
+                    RetryChip(onRetry, "chat.tasks.detail.manualApproval.refresh", "승인 상태 새로고침")
                 }
                 if (state.approval.truncated) {
                     Note(
@@ -630,7 +716,23 @@ private fun ManualApproval(
         }
     }
     Box(Modifier.fillMaxWidth().height(RULE).background(DesignTokens.Colors.rule(DETAIL_AREA)))
+    confirming?.let { (target, request, decision) ->
+        ApprovalConfirmDialog(
+            title = chatManualApprovalConfirmTitle(decision),
+            message = chatManualApprovalConfirmMessage(decision, target, request),
+            confirmLabel = if (decision == ApprovalDecision.APPROVE) "승인" else "거절",
+            destructive = false,
+            onConfirm = { onDecide(target, request, decision) },
+            onDismiss = { confirming = null },
+        )
+    }
 }
+
+private data class ManualApprovalConfirmation(
+    val target: ChatManualApprovalTarget,
+    val request: ChatManualApprovalRequest,
+    val decision: ApprovalDecision,
+)
 
 /**
  * One pull request: which one it is, which commit is its head right now, and
@@ -647,6 +749,7 @@ private fun ManualApprovalTarget(
     target: ChatManualApprovalTarget,
     state: ChatTaskManualApprovalUiState,
     onRequest: (ChatManualApprovalTarget, String) -> Unit,
+    onAskDecision: (ChatManualApprovalRequest, ApprovalDecision) -> Unit,
 ) {
     val ink = DesignTokens.Colors.ink(DETAIL_AREA)
     val shape = RoundedCornerShape(DesignTokens.Radius.card)
@@ -696,7 +799,7 @@ private fun ManualApprovalTarget(
             return@Column
         }
         target.contexts.forEachIndexed { at, context ->
-            ManualApprovalContext("$tag.context.$at", target, context, state, onRequest)
+            ManualApprovalContext("$tag.context.$at", target, context, state, onRequest, onAskDecision)
         }
     }
 }
@@ -718,11 +821,12 @@ private fun ManualApprovalContext(
     context: ChatManualApprovalContext,
     state: ChatTaskManualApprovalUiState,
     onRequest: (ChatManualApprovalTarget, String) -> Unit,
+    onAskDecision: (ChatManualApprovalRequest, ApprovalDecision) -> Unit,
 ) {
     val ink = DesignTokens.Colors.ink(DETAIL_AREA)
     val key = ChatManualApprovalKey(target.repo, target.number, target.headSha, context.context)
     val inFlight = state.requesting == key
-    val busy = state.requesting != null
+    val busy = state.isBusy
     val filed = state.outcomeOf(key)
     val error = state.errorOf(key)
     Column(
@@ -783,14 +887,26 @@ private fun ManualApprovalContext(
                 "$tag.reason",
             )
         }
-        // The request already waiting on this very commit, named by its commit
-        // so it is not read as a decision.
-        context.pending?.let { pending ->
-            Note(
-                "대기 중인 요청 · ${pending.shortSha} 커밋",
-                DesignTokens.StatusColors.inProgress(),
-                "$tag.pending",
+        val requests = context.requests
+        when {
+            // A backend that lists no requests still names the waiting one.
+            requests == null -> context.pending?.let { pending ->
+                Note(
+                    "대기 중인 요청 · ${pending.shortSha} 커밋",
+                    DesignTokens.StatusColors.inProgress(),
+                    "$tag.pending",
+                )
+            }
+
+            requests.isEmpty() -> Note(
+                "이 커밋에 올린 승인 요청이 승인함에 없어요.",
+                ink.copy(alpha = MUTED_OPACITY),
+                "$tag.noRequests",
             )
+
+            else -> requests.forEachIndexed { at, request ->
+                ManualApprovalRequestRow("$tag.request.$at", target, context.state, request, state, onAskDecision)
+            }
         }
         // Requests for the same approval on an earlier commit. They are shown
         // as that commit's: a push moved the head, and approving the commit
@@ -813,12 +929,116 @@ private fun ManualApprovalContext(
     }
 }
 
-/** The one-tap retry this pane uses wherever a read can fail. */
+/** One request in the inbox about this head: where it stands, and the decision while it can be made. */
 @Composable
-private fun RetryChip(onRetry: () -> Unit, tag: String) {
+private fun ManualApprovalRequestRow(
+    tag: String,
+    target: ChatManualApprovalTarget,
+    headState: String,
+    request: ChatManualApprovalRequest,
+    state: ChatTaskManualApprovalUiState,
+    onAskDecision: (ChatManualApprovalRequest, ApprovalDecision) -> Unit,
+) {
+    val ink = DesignTokens.Colors.ink(DETAIL_AREA)
+    val pending = request.status == "PENDING"
+    Column(
+        Modifier.fillMaxWidth().testTag(tag),
+        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
+    ) {
+        Text(
+            chatManualApprovalRequestStatus(request, headState),
+            style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm, FontWeight.Bold),
+            color = when {
+                pending -> DesignTokens.StatusColors.inProgress()
+                request.status == "APPROVED" && headState == "success" -> DesignTokens.StatusColors.success()
+                else -> ink
+            },
+            modifier = Modifier.testTag("$tag.status"),
+        )
+        val now = System.currentTimeMillis()
+        Note(
+            listOf(
+                "요청 ${request.shortId}",
+                request.requester,
+                ApprovalFormatting.requestTime(request.createdAt, now),
+                request.processedAt?.let { "처리 ${ApprovalFormatting.requestTime(it, now)}" }.orEmpty(),
+            ).filter { it.isNotBlank() }.joinToString(" · "),
+            ink.copy(alpha = MUTED_OPACITY),
+            "$tag.about",
+        )
+        if (request.reason.isNotBlank()) {
+            Note("요청자가 적은 이유 · ${request.reason}", ink, "$tag.reason")
+        }
+        if (pending && request.lastError.isNotBlank()) {
+            Note(
+                "GitHub 에 기록하지 못했어요 · ${request.lastError}",
+                DesignTokens.StatusColors.failure(),
+                "$tag.lastError",
+            )
+        }
+        if (pending && !request.decidable) {
+            Note(chatManualApprovalBlockedNote(request.blocked), ink.copy(alpha = MUTED_OPACITY), "$tag.blocked")
+        }
+        if (pending && request.decidable) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                listOf(ApprovalDecision.REJECT, ApprovalDecision.APPROVE).forEach { decision ->
+                    DecisionButton(
+                        decision = decision,
+                        enabled = !state.isBusy,
+                        description = "${target.label} ${target.shortHead} 커밋의 요청 ${request.shortId}",
+                        tag = "$tag.${decision.wire}",
+                    ) { onAskDecision(request, decision) }
+                }
+                if (state.deciding == request.id) {
+                    CircularProgressIndicator(
+                        color = ink.copy(alpha = MUTED_OPACITY),
+                        strokeWidth = SPINNER_STROKE,
+                        modifier = Modifier.size(SPINNER_SIZE).testTag("$tag.deciding"),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DecisionButton(
+    decision: ApprovalDecision,
+    enabled: Boolean,
+    description: String,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    val approve = decision == ApprovalDecision.APPROVE
+    val label = if (approve) "승인" else "거절"
+    val accent = DesignTokens.Colors.accent(DETAIL_AREA)
+    val card = DesignTokens.Colors.card(DETAIL_AREA)
     val shape = RoundedCornerShape(DesignTokens.Radius.chip)
     Text(
-        "다시 시도",
+        label,
+        style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm, FontWeight.Bold),
+        color = if (approve) card else accent,
+        modifier = Modifier
+            .alpha(if (enabled) 1f else DISABLED_OPACITY)
+            .clip(shape)
+            .background(if (approve) accent else card)
+            .border(RULE, accent, shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "$description $label" }
+            .padding(horizontal = DesignTokens.Spacing.lg, vertical = DesignTokens.Spacing.sm)
+            .testTag(tag),
+    )
+}
+
+/** The one-tap re-read this pane offers. */
+@Composable
+private fun RetryChip(onRetry: () -> Unit, tag: String, label: String = "다시 시도") {
+    val shape = RoundedCornerShape(DesignTokens.Radius.chip)
+    Text(
+        label,
         style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
         color = DesignTokens.Colors.accent(DETAIL_AREA),
         modifier = Modifier

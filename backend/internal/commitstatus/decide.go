@@ -84,11 +84,19 @@ func NewDecider(store *Store, writer Writer) *Decider {
 	return &Decider{store: store, writer: writer}
 }
 
+// Check refuses a decision on a still-pending request; its error is returned unchanged and nothing is written.
+type Check func(ctx context.Context, r Request) error
+
 // Approve writes the request's status to GitHub and marks it approved.
 func (d *Decider) Approve(ctx context.Context, userID int64, id string) (Request, error) {
+	return d.ApproveIf(ctx, userID, id, nil)
+}
+
+// ApproveIf is Approve for a caller with conditions of its own. The check runs under the decision lock, so no other decision lands between it and the write.
+func (d *Decider) ApproveIf(ctx context.Context, userID int64, id string, check Check) (Request, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	r, err := d.pending(ctx, userID, id)
+	r, err := d.pending(ctx, userID, id, check)
 	if err != nil {
 		return r, err
 	}
@@ -118,9 +126,14 @@ func (d *Decider) Approve(ctx context.Context, userID int64, id string) (Request
 
 // Reject marks the request rejected without touching GitHub.
 func (d *Decider) Reject(ctx context.Context, userID int64, id string) (Request, error) {
+	return d.RejectIf(ctx, userID, id, nil)
+}
+
+// RejectIf is Reject with ApproveIf's check.
+func (d *Decider) RejectIf(ctx context.Context, userID int64, id string, check Check) (Request, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	r, err := d.pending(ctx, userID, id)
+	r, err := d.pending(ctx, userID, id, check)
 	if err != nil {
 		return r, err
 	}
@@ -130,13 +143,18 @@ func (d *Decider) Reject(ctx context.Context, userID int64, id string) (Request,
 	return d.store.Get(ctx, userID, id)
 }
 
-func (d *Decider) pending(ctx context.Context, userID int64, id string) (Request, error) {
+func (d *Decider) pending(ctx context.Context, userID int64, id string, check Check) (Request, error) {
 	r, err := d.store.Get(ctx, userID, id)
 	if err != nil {
 		return r, err
 	}
 	if r.Status != StatusPending {
 		return r, ErrNotPending
+	}
+	if check != nil {
+		if err := check(ctx, r); err != nil {
+			return r, err
+		}
 	}
 	return r, nil
 }
