@@ -406,7 +406,12 @@ class ChatTopicsModel internal constructor(
 
     /** Puts the sheet away without saving. The composer was never touched. */
     fun cancelRegister() {
-        if (_state.value.isSaving) return
+        // A save already on its way cannot be called back: the sheet goes, and
+        // comes back with the form only if that save fails.
+        if (_state.value.isSaving) {
+            _state.update { it.copy(register = null) }
+            return
+        }
         write { it.withoutKey(TOPIC_SLOT) }
         setRegister(null)
         _state.update { it.copy(registerError = null) }
@@ -449,6 +454,7 @@ class ChatTopicsModel internal constructor(
         } catch (e: Exception) {
             val why = ChatTopicError.from(e)
             if (why == ChatTopicError.KEY_REUSED) write { it.withoutKey(TOPIC_SLOT) }
+            setRegister(form)
             _state.update { it.copy(registerError = why.message) }
             false
         } finally {

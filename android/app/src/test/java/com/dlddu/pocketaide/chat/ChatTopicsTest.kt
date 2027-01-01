@@ -3,6 +3,8 @@ package com.dlddu.pocketaide.chat
 import com.dlddu.pocketaide.api.ApiClient
 import com.dlddu.pocketaide.auth.InMemoryTokenStore
 import com.dlddu.pocketaide.auth.TokenBundle
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -351,6 +353,22 @@ class ChatTopicsTest {
         assertEquals("쓰던 말", vm.draft.value.text)
         assertNull(vm.topics.state.value.register)
         assertTrue(asked.none { it.first == create })
+    }
+
+    @Test
+    fun aSheetClosedOverASaveComesBackOnlyIfTheSaveFails() = runTest {
+        serveTopics()
+        answers[create] = ArrayDeque(listOf(MockResponse().setResponseCode(502).setBodyDelay(200, java.util.concurrent.TimeUnit.MILLISECONDS).setBody("upstream")))
+        val vm = vm()
+        vm.load()
+        vm.topics.openRegister()
+        vm.topics.editRegister { it.copy(title = "지킬 제목") }
+        val saving = launch(start = CoroutineStart.UNDISPATCHED) { vm.topics.performRegister() }
+        vm.topics.cancelRegister()
+        assertNull(vm.topics.state.value.register)
+        saving.join()
+        assertEquals("지킬 제목", vm.topics.state.value.register?.title)
+        assertEquals(ChatTopicError.UNREACHABLE.message, vm.topics.state.value.registerError)
     }
 
     @Test
