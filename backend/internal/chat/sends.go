@@ -300,7 +300,7 @@ func (e *Engine) settleSends(ctx context.Context, userID, convID int64) (sure bo
 		}
 		old := e.now().Unix()-s.createdAt > int64(openSendLimit/time.Second)
 		var refused *PlatformError
-		unreachable := askErr != nil && !(errors.As(askErr, &refused) && !transientRead(refused.Status))
+		unreachable := askErr != nil && (!errors.As(askErr, &refused) || transientRead(refused.Status))
 		if unreachable && !old {
 			return false, askErr
 		}
