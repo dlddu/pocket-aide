@@ -41,6 +41,13 @@ private final class TopicWire: URLProtocol {
         return asked.filter { $0.line == line }.count
     }
 
+    /// What was asked for that is not a read.
+    static func writes() -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return asked.map(\.line).filter { !$0.hasPrefix("GET ") }
+    }
+
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -190,6 +197,87 @@ final class ChatTopicsModelTests: XCTestCase {
         XCTAssertEqual(vm.topics.elsewhere, 1)
         await vm.topics.open(0)
         XCTAssertEqual(vm.shownMessages.map(\.id), [1, 2, 3, 4, 5])
+    }
+
+    private func linked(_ id: Int64, _ state: String, _ tasks: String...) -> String {
+        let links = tasks.map { #"{"task_id":"\#($0)","title":"일 \#($0)","source":"user"}"# }.joined(separator: ",")
+        return topic(id, state).replacingOccurrences(of: #""tasks":[]"#, with: #""tasks":[\#(links)]"#)
+    }
+
+    private func links(_ vm: ChatViewModel) -> [[String]] { vm.topics.topics.map { ($0.tasks ?? []).map(\.taskID) } }
+
+    func testATaskIsLinkedToSeveralTopicsAndMovingOneKeepsTheOthers() async {
+        serveTopics()
+        TopicWire.on(list, topics(linked(1, "active", "t1"), linked(2, "waiting", "t1"), linked(3, "waiting")))
+        TopicWire.on("GET /api/chat/topics/1", linked(1, "active", "t1"))
+        let vm = viewModel()
+        await vm.load()
+        await vm.topics.open(1)
+        let move = "PUT /api/chat/topics/3/tasks/t1"
+        TopicWire.on(move, linked(3, "waiting", "t1"))
+        TopicWire.on(list, topics(linked(1, "active"), linked(2, "waiting", "t1"), linked(3, "waiting", "t1")))
+        TopicWire.on("GET /api/chat/topics/1", linked(1, "active"))
+
+        let moved = await vm.topics.moveTask("t1", from: 1, to: 3)
+
+        XCTAssertTrue(moved)
+        XCTAssertEqual(TopicWire.bodies(move).map { $0["from_topic_id"] as? Int64 }, [1])
+        XCTAssertEqual(links(vm), [[], ["t1"], ["t1"]])
+        XCTAssertEqual(vm.topics.topic?.tasks, [])
+        XCTAssertEqual(vm.topics.topics(of: "t1").map(\.id), [2, 3])
+        XCTAssertEqual(TopicWire.writes(), [move])
+    }
+
+    func testAMoveThatFailsLeavesTheLinkWhereItWas() async {
+        serveTopics()
+        TopicWire.on(list, topics(linked(1, "active", "t1"), linked(2, "waiting")))
+        TopicWire.on("GET /api/chat/topics/1", linked(1, "active", "t1"))
+        let move = "PUT /api/chat/topics/2/tasks/t1"
+        TopicWire.on(move, "down", code: 502)
+        let vm = viewModel()
+        await vm.load()
+        await vm.topics.open(1)
+
+        var moved = await vm.topics.moveTask("t1", from: 1, to: 2)
+        XCTAssertFalse(moved)
+        XCTAssertEqual(vm.topics.error, .unreachable)
+        XCTAssertEqual(links(vm), [["t1"], []])
+
+        // Another device moved it first: what is there now is shown.
+        TopicWire.on(move, #"{"error":"no","code":"topic_task_moved"}"#, code: 409)
+        TopicWire.on(list, topics(linked(1, "active"), linked(2, "waiting")))
+        TopicWire.on("GET /api/chat/topics/1", linked(1, "active"))
+        moved = await vm.topics.moveTask("t1", from: 1, to: 2)
+        XCTAssertFalse(moved)
+        XCTAssertEqual(vm.topics.error, .taskMoved)
+        XCTAssertEqual(links(vm), [[], []])
+    }
+
+    func testLinkingReadsTheTasksAndMarksTheOnesWaitingForAReview() async {
+        serveTopics()
+        let vm = viewModel()
+        await vm.load()
+        await vm.topics.open(1)
+        XCTAssertFalse(vm.topics.showsTasks)
+        TopicWire.on("GET /api/chat/tasks", #"{"session_id":"cx1","tasks":[{"id":"t1","title":"일","status":"review","turns_total":3},{"id":"t2","title":"둘","status":"new"}],"counts":{},"truncated":false}"#)
+        await vm.topics.loadTasks()
+        XCTAssertEqual(vm.topics.tasks?.map(\.id), ["t1", "t2"])
+        XCTAssertEqual(vm.topics.reviews, ["t1"])
+
+        TopicWire.on("PUT /api/chat/topics/1/tasks/t1", linked(1, "active", "t1"))
+        TopicWire.on("GET /api/chat/topics/1", linked(1, "active", "t1"))
+        TopicWire.on(list, topics(linked(1, "active", "t1"), linked(2, "waiting")))
+        await vm.topics.linkTask(1, "t1")
+        XCTAssertNil(vm.topics.error)
+        XCTAssertTrue(vm.topics.showsTasks)
+        XCTAssertTrue(vm.topics.topic?.line(reviews: vm.topics.reviews).contains("작업 1 · 검토 기다림 1") == true)
+        XCTAssertEqual(TopicWire.writes(), ["PUT /api/chat/topics/1/tasks/t1"])
+
+        // A list that cannot be read takes no link away.
+        TopicWire.on("GET /api/chat/tasks", "down", code: 503)
+        await vm.topics.loadTasks()
+        XCTAssertTrue(vm.topics.tasksFailed)
+        XCTAssertEqual(links(vm), [["t1"], []])
     }
 
     func testAPageOfATopicNeverHidesAGap() async {

@@ -67,6 +67,36 @@ public struct ChatTopicTask: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+/// A task of the session, as far as a topic shows it. It is only read: what the
+/// person does about a task is done where it is now.
+public struct ChatTask: Codable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let status: String
+    public let description: String?
+    public let completionCriteria: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, status, description
+        case completionCriteria = "completion_criteria"
+    }
+
+    public var awaitsReview: Bool { status == "review" }
+
+    public var statusLabel: String {
+        switch status {
+        case "review": return "검토"
+        case "running": return "진행"
+        case "planned": return "예정"
+        case "completed": return "완료"
+        case "cancelled": return "취소"
+        default: return "알 수 없음"
+        }
+    }
+}
+
+struct ChatTaskList: Decodable { let tasks: [ChatTask] }
+
 public struct ChatTopicNote: Codable, Hashable, Identifiable, Sendable {
     public let id: Int64
     public let content: String
@@ -119,11 +149,17 @@ public struct ChatTopic: Codable, Hashable, Identifiable, Sendable {
     /// The AI thinks this one can be wrapped up. Only the person's tap does it.
     public var proposesWrapUp: Bool { state == .active && proposal == "wrap_up" }
 
-    public var line: String {
+    /// How many of the linked tasks are among `reviews`, the ones waiting for the person's review.
+    public func reviewsWaiting(_ reviews: Set<String>) -> Int {
+        (tasks ?? []).filter { reviews.contains($0.taskID) }.count
+    }
+
+    public func line(reviews: Set<String> = []) -> String {
         var parts = [state.label]
         if pendingNotes > 0 { parts.append("전달 전 메모 \(pendingNotes)") }
         if let investigation { parts.append(investigation.label) }
         if let tasks, !tasks.isEmpty { parts.append("작업 \(tasks.count)") }
+        if reviewsWaiting(reviews) > 0 { parts.append("검토 기다림 \(reviewsWaiting(reviews))") }
         if proposesWrapUp { parts.append("마무리 제안") }
         return parts.joined(separator: " · ")
     }
@@ -132,7 +168,7 @@ public struct ChatTopic: Codable, Hashable, Identifiable, Sendable {
 /// Why a topic action did not happen. Each refusal has its own code because each is a different thing to do next.
 public enum ChatTopicError: Hashable, Sendable {
     case empty, keyReused, tooLarge, tooManyFiles, attachmentGone, orderChanged, notFound, stateChanged
-    case activeChanged, investigating, unreachable, failed
+    case activeChanged, investigating, taskNotFound, taskMoved, tasksUnavailable, unreachable, failed
 
     public init(_ error: Error) {
         switch error as? APIError {
@@ -141,7 +177,8 @@ public enum ChatTopicError: Hashable, Sendable {
                 ("topic_empty", .empty), ("client_key_reused", .keyReused), ("topic_order_changed", .orderChanged),
                 ("topic_not_found", .notFound), ("topic_state", .stateChanged),
                 ("topic_active_changed", .activeChanged), ("topic_resolution_required", .activeChanged),
-                ("topic_investigation_active", .investigating),
+                ("topic_investigation_active", .investigating), ("task_not_found", .taskNotFound),
+                ("topic_task_moved", .taskMoved), ("tasks_unavailable", .tasksUnavailable),
             ]
             if let named = codes.first(where: { body.contains("\"\($0.0)\"") }) {
                 self = named.1
@@ -171,6 +208,9 @@ public enum ChatTopicError: Hashable, Sendable {
         case .stateChanged: return "그 사이 주제 상태가 바뀌었어요. 지금 상태를 다시 불러왔어요."
         case .activeChanged: return "그 사이 진행 중인 주제가 바뀌었어요. 확인하고 다시 골라 주세요."
         case .investigating: return "이미 사전 조사를 하고 있어요."
+        case .taskNotFound: return "이 작업을 찾지 못했어요."
+        case .taskMoved: return "그 사이 이 작업의 연결이 바뀌었어요. 지금 연결을 다시 불러왔어요."
+        case .tasksUnavailable: return "지금은 작업 목록을 읽지 못해 연결할 수 없어요."
         case .unreachable: return "서버에 연결하지 못했어요. 쓴 내용은 그대로 두었으니 다시 시도해 주세요."
         case .failed: return "요청을 처리하지 못했어요."
         }
@@ -229,6 +269,12 @@ struct ChatTopicActivatePayload: Encodable {
 
 struct ChatTopicInvestigatePayload: Encodable { let question: String? }
 struct ChatTopicOrderPayload: Encodable { let ids: [Int64] }
+
+struct ChatTopicTaskPayload: Encodable {
+    let fromTopicID: Int64?
+
+    enum CodingKeys: String, CodingKey { case fromTopicID = "from_topic_id" }
+}
 
 private let topicsPath = "/api/chat/topics"
 
@@ -293,10 +339,24 @@ public extension APIClient {
         let _: EmptyResponse = try await put("\(topicsPath)/order", body: ChatTopicOrderPayload(ids: ids))
     }
 
-    func unlinkChatTopicTask(_ id: Int64, taskID: String) async throws {
-        let escaped = taskID.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? taskID
-        try await delete("\(topicsPath)/\(id)/tasks/\(escaped)", authenticated: true)
+    /// The tasks of the session answering the chat.
+    func chatTasks() async throws -> [ChatTask] {
+        let list: ChatTaskList = try await get("/api/chat/tasks", authenticated: true)
+        return list.tasks
     }
+
+    /// Links a task, or with `from` takes the link over from that topic in one step.
+    func linkChatTopicTask(_ id: Int64, taskID: String, from: Int64? = nil) async throws -> ChatTopic {
+        try await put(taskPath(id, taskID), body: ChatTopicTaskPayload(fromTopicID: from))
+    }
+
+    func unlinkChatTopicTask(_ id: Int64, taskID: String) async throws {
+        try await delete(taskPath(id, taskID), authenticated: true)
+    }
+}
+
+private func taskPath(_ id: Int64, _ taskID: String) -> String {
+    "\(topicsPath)/\(id)/tasks/\(taskID.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? taskID)"
 }
 
 // MARK: - what only this device knows

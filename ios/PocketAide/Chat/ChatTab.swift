@@ -144,6 +144,10 @@ struct ChatTab: View {
             Button("대기로 돌리고 시작") { start(asked, .waiting) }
             Button("취소", role: .cancel) { topics.cancelSwitch() }
         }
+        .task(id: scenePhase == .active && topics.showsTasks && !showsTopicDetail) {
+            guard scenePhase == .active, topics.showsTasks, !showsTopicDetail else { return }
+            await topics.pollTasks()
+        }
         .task(id: scenePhase) {
             viewModel.replaceAPI(auth.api)
             guard scenePhase == .active else { return }

@@ -98,7 +98,7 @@ struct ChatTopicBar: View {
                     words(topic.name, bold: true)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("chat.topic.title")
-                    muted(topic.line).accessibilityIdentifier("chat.topic.state")
+                    muted(topic.line(reviews: model.reviews)).accessibilityIdentifier("chat.topic.state")
                 }
                 ChatFlow {
                     if model.topicID != 0 {
@@ -233,7 +233,7 @@ struct ChatTopicShelf: View {
             } label: {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
                     words(topic.name, bold: true)
-                    muted(topic.line + (model.unread.contains(topic.id) ? " · 새 답" : ""))
+                    muted(topic.line(reviews: model.reviews) + (model.unread.contains(topic.id) ? " · 새 답" : ""))
                     if topic.state == .done, let agreed = topic.summary?.agreed, !agreed.isEmpty { muted(agreed) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -367,6 +367,7 @@ struct ChatTopicDetailSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() } } }
         }
         .onAppear { title = model.topic?.title ?? "" }
+        .task { await model.pollTasks() }
     }
 
     @ViewBuilder
@@ -412,16 +413,136 @@ struct ChatTopicDetailSheet: View {
                 }
             }
         }
-        if let tasks = topic.tasks, !tasks.isEmpty {
-            Section("관련 작업") {
-                ForEach(tasks) { task in
-                    VStack(alignment: .leading) {
-                        Text(task.title.isEmpty ? task.taskID : task.title)
-                        Button("연결 해제") { Task { await model.unlinkTask(topic.id, task.taskID) } }
-                            .buttonStyle(.borderless)
+        Section("관련 작업") {
+            ForEach(topic.tasks ?? []) { link in
+                ChatTopicTaskRow(model: model, topic: topic, link: link) { dismiss() }
+            }
+            if model.tasksFailed {
+                Text("작업 목록을 읽지 못했어요. 이어 둔 작업은 그대로예요.")
+                    .font(.footnote)
+                    .accessibilityIdentifier("chat.topic.task.error")
+            }
+            NavigationLink("작업 연결하기") { ChatTopicTaskPicker(model: model, topicID: topic.id) }
+                .accessibilityIdentifier("chat.topic.task.add")
+        }
+    }
+}
+
+/// One linked task: where it stands, and what can be done about the link.
+private struct ChatTopicTaskRow: View {
+    @ObservedObject var model: ChatTopicsModel
+    let topic: ChatTopic
+    let link: ChatTopicTask
+    let onLeave: () -> Void
+
+    private var task: ChatTask? { model.tasks?.first { $0.id == link.taskID } }
+    private var others: [ChatTopic] {
+        let linked = Set(model.topics(of: link.taskID).map(\.id))
+        return model.topics.filter { $0.id != topic.id && $0.state != .done && !linked.contains($0.id) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+            if let task {
+                NavigationLink { ChatTaskPage(model: model, task: task, onLeave: onLeave) } label: { label }
+                    .accessibilityIdentifier("chat.topic.task.open.\(link.taskID)")
+            } else {
+                label
+            }
+            HStack {
+                if !others.isEmpty {
+                    Menu("다른 주제로 옮기기") {
+                        ForEach(others) { other in
+                            Button(other.name) { Task { await model.moveTask(link.taskID, from: topic.id, to: other.id) } }
+                        }
                     }
+                    .accessibilityIdentifier("chat.topic.task.move.\(link.taskID)")
+                }
+                Spacer()
+                Button("연결 해제") { Task { await model.unlinkTask(topic.id, link.taskID) } }
+                    .accessibilityIdentifier("chat.topic.task.unlink.\(link.taskID)")
+            }
+            .buttonStyle(.borderless)
+            .font(.footnote)
+            .disabled(model.isActing)
+        }
+    }
+
+    private var label: some View {
+        VStack(alignment: .leading) {
+            Text(link.title.isEmpty ? task?.title ?? link.taskID : link.title)
+            if let task {
+                Text(task.awaitsReview ? "검토를 기다리고 있어요" : task.statusLabel).font(.footnote)
+            }
+        }
+    }
+}
+
+/// Picks a task to link. Nothing here changes a task.
+private struct ChatTopicTaskPicker: View {
+    @ObservedObject var model: ChatTopicsModel
+    let topicID: Int64
+    @State private var query = ""
+
+    private var offered: [ChatTask] {
+        let linked = Set((model.topics.first { $0.id == topicID }?.tasks ?? []).map(\.taskID))
+        let asked = query.trimmingCharacters(in: .whitespaces)
+        return (model.tasks ?? []).filter { !linked.contains($0.id) && (asked.isEmpty || $0.title.localizedCaseInsensitiveContains(asked)) }
+    }
+
+    var body: some View {
+        List {
+            ChatTopicNotice(model: model)
+            if model.tasksFailed {
+                Button("작업 목록을 읽지 못했어요. 다시 읽기") { Task { await model.loadTasks() } }
+            } else if offered.isEmpty {
+                Text(model.tasks == nil ? "작업 목록을 불러오는 중이에요." : "연결할 작업이 없어요.")
+            }
+            ForEach(offered) { task in
+                Button {
+                    Task { await model.linkTask(topicID, task.id) }
+                } label: {
+                    VStack(alignment: .leading) {
+                        Text(task.title)
+                        Text(task.awaitsReview ? "검토를 기다리고 있어요" : task.statusLabel).font(.footnote)
+                    }
+                }
+                .disabled(model.isActing)
+                .accessibilityHint("이 주제에 연결해요")
+                .accessibilityIdentifier("chat.topic.task.link.\(task.id)")
+            }
+        }
+        .searchable(text: $query, prompt: "작업 찾기")
+        .navigationTitle("작업 연결하기")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// A task as its topics need it, and the way back to each of them. It is read only.
+private struct ChatTaskPage: View {
+    @ObservedObject var model: ChatTopicsModel
+    let task: ChatTask
+    let onLeave: () -> Void
+
+    var body: some View {
+        List {
+            Section {
+                Text(task.title).font(.headline)
+                Text(task.awaitsReview ? "검토를 기다리고 있어요" : task.statusLabel)
+                if let text = task.description, !text.isEmpty { Text(text) }
+            }
+            if let text = task.completionCriteria, !text.isEmpty { Section("완료 기준") { Text(text) } }
+            Section("이어 둔 주제") {
+                ForEach(model.topics(of: task.id)) { topic in
+                    Button("\(topic.name) · \(topic.state.label)") {
+                        Task { await model.open(topic.id) }
+                        onLeave()
+                    }
+                    .accessibilityIdentifier("chat.task.topic.\(topic.id)")
                 }
             }
         }
+        .navigationTitle("작업")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

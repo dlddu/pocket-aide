@@ -40,6 +40,10 @@ final class ChatTopicsModel: ObservableObject {
     /// What the search found, nil while nothing is being searched for.
     @Published private(set) var found: [ChatTopic]?
 
+    /// The session's tasks, nil until they are read. Kept apart from the links: a list that cannot be read unlinks nothing.
+    @Published private(set) var tasks: [ChatTask]?
+    @Published private(set) var tasksFailed = false
+
     weak var chat: ChatViewModel?
     private var api: APIClient? { chat?.api }
     private let defaults: UserDefaults
@@ -51,6 +55,7 @@ final class ChatTopicsModel: ObservableObject {
     private var listSeq = 0
     private var openSeq = 0
     private var searchSeq = 0
+    private var tasksSeq = 0
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -132,6 +137,9 @@ final class ChatTopicsModel: ObservableObject {
         elsewhere = 0
         unread = []
         found = nil
+        tasksSeq += 1
+        tasks = nil
+        tasksFailed = false
         query = ""
         shelf = book.shelf
         topicID = book.topicID
@@ -507,6 +515,50 @@ final class ChatTopicsModel: ObservableObject {
             return try await $0.chatTopic(id)
         }
     }
+
+    func linkTask(_ id: Int64, _ taskID: String) async { await changing { try await $0.linkChatTopicTask(id, taskID: taskID) } }
+
+    /// One request, so the link is in one topic or the other whatever fails.
+    @discardableResult
+    func moveTask(_ taskID: String, from: Int64, to: Int64) async -> Bool {
+        let done = await act { self.put(try await $0.linkChatTopicTask(to, taskID: taskID, from: from)) }
+        await catchUp()
+        return done
+    }
+
+    /// The tasks waiting for the person's review.
+    var reviews: Set<String> { Set((tasks ?? []).filter(\.awaitsReview).map(\.id)) }
+
+    /// The topics a task is linked with.
+    func topics(of taskID: String) -> [ChatTopic] { topics.filter { ($0.tasks ?? []).contains { $0.taskID == taskID } } }
+
+    /// Whether something on screen shows what the linked tasks wait for.
+    var showsTasks: Bool { (topicID != 0 || shelf != .none) && topics.contains { !($0.tasks ?? []).isEmpty } }
+
+    func loadTasks() async {
+        guard let api else { return }
+        tasksSeq += 1
+        let mine = tasksSeq
+        do {
+            let read = try await api.chatTasks()
+            guard mine == tasksSeq else { return }
+            tasks = read
+            tasksFailed = false
+        } catch {
+            guard mine == tasksSeq, !(error is CancellationError), !Task.isCancelled else { return }
+            tasks = nil
+            tasksFailed = true
+        }
+    }
+
+    func pollTasks() async {
+        while !Task.isCancelled {
+            await loadTasks()
+            try? await Task.sleep(nanoseconds: Self.tasksPollNanos)
+        }
+    }
+
+    private static let tasksPollNanos: UInt64 = 15_000_000_000
 
     private func changing(_ call: @escaping (APIClient) async throws -> ChatTopic) async {
         await act { self.put(try await call($0)) }
