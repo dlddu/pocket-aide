@@ -167,28 +167,38 @@ func TestTopics_InterleavedTurnKeepsEachReplyInPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	engine.Wait()
-	// Written after the send has read the transcript: the event goes first.
-	platform.beforeWrite = func(s *fakeSession) {
-		platform.beforeWrite = nil
-		s.turns++
-		s.transcript = append(s.transcript, marker("input", s.turns, "")+"반복\n"+marker("output", s.turns, "")+"반복 답"+platform.endMarker(s.turns)...)
-	}
-	platform.answer = func(prompt string) string {
-		if strings.Contains(prompt, "A말") {
-			return "A답"
-		}
-		return "일반 답"
-	}
-	if _, _, err := engine.QueueInTopic(ctx, 1, a.ID, "A말"); err != nil {
+	conv, err := store.Conversation(ctx, 1)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := engine.QueueInTopic(ctx, 1, 0, "일반"); err != nil {
+	// The platform runs one turn at a time: a turn of the session's own first,
+	// then A's, and the waiting message's only once A's has ended.
+	never := make(chan struct{})
+	t.Cleanup(func() { close(never) })
+	platform.mu.Lock()
+	platform.hold = never
+	platform.beforeWrite = func(s *fakeSession) {
+		s.turns++
+		s.transcript = append(s.transcript, marker("input", s.turns, "")+"반복\n"+marker("output", s.turns, "")+"반복 답"+platform.endMarker(s.turns)...)
+		if _, err := store.SetQueued(ctx, 1, conv.ID, "q1", "일반", 1); err != nil {
+			t.Error(err)
+		}
+		platform.beforeWrite = func(s *fakeSession) {
+			s.transcript = append(s.transcript, "A답"+platform.endMarker(s.turns)...)
+			platform.beforeWrite, platform.hold = nil, nil
+		}
+	}
+	platform.mu.Unlock()
+	if _, _, err := engine.QueueInTopic(ctx, 1, a.ID, "A말"); err != nil {
 		t.Fatal(err)
 	}
 	engine.Wait()
 	for range 2 {
 		engine.WithCatchUpEvery(0).CatchUp(ctx, 1)
 		engine.Wait()
+	}
+	if n := len(messages(t, store, 1)); n != 7 {
+		t.Fatalf("history = %q", attributed(messages(t, store, 1)))
 	}
 	for _, m := range messages(t, store, 1) {
 		want := int64(0)
@@ -236,5 +246,77 @@ func TestTopics_MessageDoesNotTurnAnInvestigation(t *testing.T) {
 	got := attributed(messages(t, store, 1))
 	if want := fmt.Sprintf("%[1]d/user:말|%[1]d/assistant:답|", topic.ID); !strings.HasSuffix(got, want) {
 		t.Fatalf("history = %q", got)
+	}
+}
+
+// A waiting message keeps its topic and its own file through a switch and a
+// restart, a one-off general message takes nothing of the active topic along,
+// and the active topic's note file goes only with that topic's message.
+func TestTopics_WaitingFilesStayWithTheirMessage(t *testing.T) {
+	store, engine, platform, attachments := newAttachingEngine(t)
+	ctx := context.Background()
+	platform.receipts = true
+	platform.answer = func(string) string { return "답" }
+	conv, err := store.Conversation(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(name string) chat.Attachment {
+		t.Helper()
+		file, err := attachments.Put(ctx, 1, conv.ID, name, strings.NewReader(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	a := addTopic(t, store, 1, chat.NewTopic{Title: "A"})
+	b := addTopic(t, store, 1, chat.NewTopic{Title: "B", Attachments: []chat.Attachment{put("b.txt")}})
+	activate(t, store, a.ID, 0, "")
+	platform.hold = make(chan struct{})
+	if _, _, err := engine.QueueInTopic(ctx, 1, 0, "일반1"); err != nil {
+		t.Fatal(err)
+	}
+	platform.mu.Lock()
+	platform.readsOK = 1
+	platform.mu.Unlock()
+	if _, queued, err := engine.QueueInTopic(ctx, 1, a.ID, "A말", put("a.txt")); err != nil || queued == nil {
+		t.Fatalf("queued = %+v, %v", queued, err)
+	}
+	activate(t, store, b.ID, a.ID, chat.TopicDone)
+	engine.Wait()
+	platform.mu.Lock()
+	platform.readsOK = 0
+	platform.mu.Unlock()
+	close(platform.hold)
+	engine = chat.NewEngine(store, platform, nil).WithPoll(5 * time.Millisecond).WithAttachments(attachments)
+	t.Cleanup(engine.Wait)
+	engine.ResumeQueued(ctx, 1, conv.ID)
+	engine.Wait()
+	for _, m := range []struct {
+		topic int64
+		text  string
+	}{{0, "일반2"}, {b.ID, "B말"}} {
+		if _, _, err := engine.QueueInTopic(ctx, 1, m.topic, m.text); err != nil {
+			t.Fatal(err)
+		}
+		engine.Wait()
+	}
+	var got []string
+	for _, m := range messages(t, store, 1) {
+		if m.Role == chat.RoleUser {
+			files := ""
+			for _, f := range m.Attachments {
+				files += f.Filename
+			}
+			got = append(got, fmt.Sprintf("%d:%s:%s", m.TopicID, m.Content, files))
+			continue
+		}
+		if want := strings.Split(got[len(got)-1], ":")[0]; fmt.Sprint(m.TopicID) != want {
+			t.Fatalf("a reply went to topic %d, its message to %s", m.TopicID, want)
+		}
+	}
+	want := fmt.Sprintf("0:일반1: %d:A말:a.txt 0:일반2: %d:B말:b.txt", a.ID, b.ID)
+	if strings.Join(got, " ") != want {
+		t.Fatalf("messages = %q, want %q", got, want)
 	}
 }
