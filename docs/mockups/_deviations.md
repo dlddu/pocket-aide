@@ -1,6 +1,6 @@
 ---
 type: mockup-deviations
-last_updated: 2026-12-17
+last_updated: 2026-12-28
 ---
 
 # 허용목록 (문서화된 목업 이탈)
@@ -200,3 +200,15 @@ last_updated: 2026-12-17
 - **사유**: 사람이 정한 결정으로 이 표면이 생겼다 — `docs/product/prd-ai-chat.md` AC12 「진행 중인 요청 **한 건**을 골라 그만두라고 전한다」는 「**사람이 요청을 먼저 고르고, 그다음에 전할 말을 적는다** — 채팅 탭 헤더의 「진행 중인 요청 그만두기」로 **내 최근 요청 목록**이 열리고, 각 줄은 내가 쓴 말과 그 요청이 지금 어디에 있는지를 보인다」라고 정한다. 헤더 버튼 3개는 `S13` 이 등재했다. 그 시트가 그리는 목록·입력·상태·오류 화면은 아직 목업이 없고, PRD-AI채팅 AC12 가 정한 문구를 목업으로 옮기는 일은 아래 해제 조건의 몫이다.
 - **렌더 영향**: 있음(채팅 탭 위 시트 전체 — 목록·요청 고르기·전할 말 입력·전달 버튼·상태·오류 문구).
 - **해제 조건**: 목업이 그만두기 시트를 그리면(목록·요청 고르기·전할 말 입력·전달·상태·오류) 이 항목을 지우고 `chat/ChatStopSheet.kt` 행을 `부분`(목업 열 `screen-chat-text`)으로 바꾸고 `chat/ChatStop.kt` 행을 `화면`/`부분`으로 바꾼다.
+
+### S21 — 시트 그림자는 CSS `box-shadow` 를 그대로 옮길 수 없다
+
+- **대상**: `screen-affirmations-priority-edit` 시트 그림자 — 목업 `box-shadow:0 -8px 24px -4px rgba(28,38,36,.18)`(위 가장자리에 y −8 오프셋 · blur 24 · spread −4 · rgba(28,38,36,.18))
+  ↔ 구현 `android/app/src/main/java/com/dlddu/pocketaide/designsystem/components/Sheet.kt` 의 `ModalBottomSheet` — `shadowElevation` 을 주지 않아 기본 0 · `tonalElevation = 0.dp`
+  (스크림은 `scrimColor = DesignTokens.Colors.ink(area).copy(alpha = BACKDROP_OPACITY)` 로 그린다 — 백드롭 45% 는 `일치` 판정이라 이 항목 밖이다).
+- **사유**: CSS `box-shadow` 의 spread(−4 · 그림자를 안쪽으로 줄이는 값)와 위쪽 y 오프셋(−8)은 안드로이드 Compose 로 그대로 표현할 수 없다.
+  `ModalBottomSheet` 의 `shadowElevation`·`Modifier.shadow` 는 Material elevation 알고리즘(ambient + spot, 플랫폼 고정 blur·spread 규칙)으로 그림자를 그리므로
+  blur 24·spread −4·y −8 을 1:1 로 옮길 수 없고, `Paint.setShadowLayer` 도 spread 를 받지 않는다. 즉 이 차이는 **플랫폼상 불가피**하다.
+- **렌더 영향**: 있음(작음). 다짐 우선순위 시트의 위 가장자리에 목업의 옅은 위쪽 그림자 대신 그림자가 없다 — 시트 본체·스크림·여백 수치는 그대로다.
+- **해제 조건**: 목업이 이 시트의 `box-shadow` 를 빼면, 또는 구현이 spread·오프셋을 표현할 수 있는 방식(예: `Paint.setShadowLayer` + spread 근사 규칙을 확정해 문서화)을 쓰면,
+  `_structure-map.md` 의 해당 행을 먼저 고친 뒤 이 항목을 지운다.

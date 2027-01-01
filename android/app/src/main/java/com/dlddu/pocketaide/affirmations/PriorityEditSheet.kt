@@ -44,7 +44,8 @@ import com.dlddu.pocketaide.designsystem.components.SheetPrimaryButton
 private val TITLE_TRACKING = (-0.5).sp
 private val TEXT_SIZE = 16.5.sp
 private val TEXT_LINE_HEIGHT = 1.5.em
-private const val TEXT_MIN_LINES = 2
+private const val CREATE_TEXT_MIN_LINES = 3
+private const val EDIT_TEXT_MIN_LINES = 2
 private const val TEXT_MAX_LINES = 6
 private val QUOTE_SIZE = 64.sp
 private val QUOTE_LINE_HEIGHT = 1.em
@@ -154,7 +155,7 @@ private fun EditorCard(isEditing: Boolean, text: String, onTextChange: (String) 
     if (isEditing) {
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(DesignTokens.Radius.card))) {
             Card(area = area, padding = CardPadding.Medium, modifier = Modifier.fillMaxWidth()) {
-                AffirmationTextField(text = text, onTextChange = onTextChange)
+                AffirmationTextField(text = text, onTextChange = onTextChange, minLines = EDIT_TEXT_MIN_LINES)
             }
             Text(
                 "\"",
@@ -177,13 +178,13 @@ private fun EditorCard(isEditing: Boolean, text: String, onTextChange: (String) 
                 .border(FIELD_BORDER, DesignTokens.Colors.accent(area), shape)
                 .padding(horizontal = DesignTokens.Spacing.lg, vertical = CREATE_FIELD_VERTICAL),
         ) {
-            AffirmationTextField(text = text, onTextChange = onTextChange)
+            AffirmationTextField(text = text, onTextChange = onTextChange, minLines = CREATE_TEXT_MIN_LINES)
         }
     }
 }
 
 @Composable
-private fun AffirmationTextField(text: String, onTextChange: (String) -> Unit) {
+private fun AffirmationTextField(text: String, onTextChange: (String) -> Unit, minLines: Int) {
     val ink = DesignTokens.Colors.ink(Area.Affirmations)
     PlainTextField(
         value = text,
@@ -193,7 +194,7 @@ private fun AffirmationTextField(text: String, onTextChange: (String) -> Unit) {
             .copy(lineHeight = TEXT_LINE_HEIGHT),
         textColor = ink,
         placeholderColor = ink.copy(alpha = 0.45f),
-        minLines = TEXT_MIN_LINES,
+        minLines = minLines,
         maxLines = TEXT_MAX_LINES,
         modifier = Modifier.fillMaxWidth().testTag("sheet.text.field"),
     )
