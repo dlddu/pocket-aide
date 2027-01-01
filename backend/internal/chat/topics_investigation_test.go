@@ -10,14 +10,26 @@ import (
 	"github.com/dlddu/pocket-aide/backend/internal/chat"
 )
 
-// ownTurn is a turn the session runs by itself, as it does to pass on what a
-// worker found.
+// taskEvent is the line the platform opens a turn with when a worker is done
+// (session-platform deliverDirect).
+func taskEvent(taskID string) string {
+	return "session-platform direct event " + strings.Repeat("ab", 32) + ": task_id=" + taskID +
+		" selection_id=s generation=1 turn_id=2 result_turn_id=0 submitted_turn_id=0 worker=\"w\" ticket=\"k\" seq=3 kind=worker_end detail=\"\".\n"
+}
+
+// ownTurn is a turn the session runs by itself to pass on what the worker of
+// T1 found.
 func ownTurn(t *testing.T, engine *chat.Engine, platform *fakePlatform, userID int64, text string) {
+	t.Helper()
+	ownTurnOn(t, engine, platform, userID, taskEvent("T1"), text)
+}
+
+func ownTurnOn(t *testing.T, engine *chat.Engine, platform *fakePlatform, userID int64, input, text string) {
 	t.Helper()
 	platform.mu.Lock()
 	s := platform.sessions["cx1"]
 	s.turns++
-	s.transcript = append(s.transcript, marker("input", s.turns, "")+"event\n"+marker("output", s.turns, "")+
+	s.transcript = append(s.transcript, marker("input", s.turns, "")+input+marker("output", s.turns, "")+
 		text+platform.endMarker(s.turns)...)
 	platform.mu.Unlock()
 	engine.WithCatchUpEvery(0).CatchUp(context.Background(), userID)
@@ -50,6 +62,7 @@ func investigate(t *testing.T, engine *chat.Engine, topicID int64) {
 // delegating answers every investigation by saying a worker has it.
 func delegating(platform *fakePlatform, topicID int64) {
 	platform.receipts = true
+	platform.tasks = []string{"T1", "T2"}
 	run := 0
 	platform.answer = func(prompt string) string {
 		if !strings.Contains(prompt, "읽기 전용 사전 조사") {
@@ -59,7 +72,7 @@ func delegating(platform *fakePlatform, topicID int64) {
 		if !strings.Contains(prompt, fmt.Sprintf(`"investigation_run":%d,`, run)) {
 			return "실행 번호가 없음"
 		}
-		return "맡김" + report(topicID, fmt.Sprintf(`,"investigation":"running","investigation_run":%d`, run))
+		return "맡김" + report(topicID, fmt.Sprintf(`,"investigation":"running","investigation_run":%d,"tasks":["T1"]`, run))
 	}
 }
 

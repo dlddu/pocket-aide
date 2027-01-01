@@ -311,10 +311,11 @@ func TestTopics_Investigation(t *testing.T) {
 	topic := addTopic(t, store, 1, chat.NewTopic{Title: "조사할 것", Note: "참고"})
 	platform.answer = func(prompt string) string {
 		if strings.Contains(prompt, "읽기 전용 사전 조사") {
-			return "맡겼습니다" + report(topic.ID, `,"investigation":"running"`)
+			return "맡겼습니다" + report(topic.ID, `,"investigation":"running","tasks":["T1"]`)
 		}
 		return "답"
 	}
+	platform.tasks = []string{"T1"}
 	platform.hold = make(chan struct{})
 	if _, err := engine.Send(ctx, 1, "일반"); err != nil {
 		t.Fatal(err)
@@ -334,8 +335,8 @@ func TestTopics_Investigation(t *testing.T) {
 	platform.mu.Lock()
 	s := platform.sessions["cx1"]
 	s.turns++
-	s.transcript = append(s.transcript, marker("input", s.turns, "")+"event\n"+marker("output", s.turns, "")+
-		"만 원입니다"+report(topic.ID, `,"investigation":"done","investigation_run":1`)+platform.endMarker(s.turns)...)
+	s.transcript = append(s.transcript, marker("input", s.turns, "")+taskEvent("T1")+marker("output", s.turns, "")+
+		"만 원입니다"+report(topic.ID, `,"investigation":"done"`)+platform.endMarker(s.turns)...)
 	platform.mu.Unlock()
 	engine.WithCatchUpEvery(0).CatchUp(ctx, 1)
 	engine.Wait()

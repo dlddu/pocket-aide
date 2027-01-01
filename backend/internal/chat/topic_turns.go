@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -210,41 +211,122 @@ func (e *Engine) originOf(ctx context.Context, userID, convID int64, seq string)
 	return origin
 }
 
+// showOrigin corrects which topic the reply in progress is shown under once
+// the turn it comes from is known.
+func (e *Engine) showOrigin(userID int64, origin turnOrigin) {
+	e.mu.Lock()
+	if p, ok := e.turns[userID]; ok {
+		p.TopicID, p.origin = origin.topicID, origin
+	}
+	e.mu.Unlock()
+}
+
+// turnOrigin settles which topic the turn f follows belongs to. A turn a
+// message of this server started belongs where that message was sent. One the
+// session started by itself belongs to a topic only through the task the
+// platform's event names; what the reply says can narrow that and never
+// widen it.
+func (e *Engine) turnOrigin(ctx context.Context, userID, convID int64, f *turnFollower, report *topicReport) turnOrigin {
+	origin := e.originOf(ctx, userID, convID, f.seq)
+	if origin.ok {
+		return origin
+	}
+	taskID := eventTask(f.input)
+	if taskID == "" {
+		if !f.resumed() {
+			return turnOrigin{}
+		}
+		// The part already stored is this same turn's.
+		part, err := e.store.interruptedOrigin(ctx, convID, f.seq)
+		if err != nil {
+			e.logger.Error("chat: origin of a resumed turn", "user", userID, "err", err)
+		}
+		return part
+	}
+	link, err := e.store.topicOfTask(ctx, userID, taskID)
+	if err != nil {
+		e.logger.Error("chat: topic of a task event", "user", userID, "task", taskID, "err", err)
+		return turnOrigin{}
+	}
+	if link.topicID == 0 || (report != nil && report.TopicID != 0 && report.TopicID != link.topicID) {
+		return turnOrigin{}
+	}
+	origin = turnOrigin{topicID: link.topicID}
+	if report != nil && report.Investigation != "" && link.run != 0 {
+		origin.kind, origin.run = topicKindInvestigation, link.run
+		if link.run < 0 {
+			// More than one use of the task: only the reply can say which, and
+			// the store still holds it to the current run.
+			origin.run = report.InvestigationRun
+		}
+	}
+	return origin
+}
+
+// eventTask is the task named by the event the platform opened a turn with
+// (session-platform deliverDirect). The platform writes that line, not the
+// model. Anything else names none.
+func eventTask(input []byte) string {
+	if m := platformEvent.FindSubmatch(input); m != nil {
+		return string(m[1])
+	}
+	return ""
+}
+
+var platformEvent = regexp.MustCompile(`^session-platform direct event [0-9a-f]{64}: task_id=([A-Za-z0-9_-]{1,128}) selection_id=`)
+
 // saveReply stores a turn's reply under the topic its message was sent in, and
 // what the session reported about that topic.
 func (e *Engine) saveReply(ctx context.Context, userID, convID int64, sessionID string, f *turnFollower, followErr error) error {
-	origin := e.originOf(ctx, userID, convID, f.seq)
-	text, report := splitTopicReport(f.reply.String())
+	raw, whole := f.reply.String(), f.whole.String()
+	text, report := splitTopicReport(raw)
+	whole, _ = splitTopicReport(whole)
+	if followErr != nil {
+		// The turn is not over: what it reports counts when it is read to its
+		// end.
+		text, whole, report = hideTopicReport(raw), hideTopicReport(whole), nil
+	}
 	f.reply.Reset()
 	f.reply.WriteString(text)
+	origin := e.turnOrigin(ctx, userID, convID, f, report)
 	reply, interrupted, ok := turnReply(f, followErr)
-	if !ok {
+	if !ok && followErr != nil {
 		return nil
 	}
-	if !origin.ok && report != nil && report.TopicID > 0 {
-		// A turn the session started itself: a worker's result, usually. It
-		// names the topic, and the topic has to be this user's.
-		if _, err := e.store.Topic(ctx, userID, report.TopicID); err == nil {
-			origin.topicID = report.TopicID
-			if report.Investigation != "" {
-				origin.kind, origin.run = topicKindInvestigation, report.InvestigationRun
-			}
-		}
-	}
 	seq, _ := strconv.Atoi(f.seq)
-	msg, err := e.store.appendMessage(ctx, userID, convID, RoleAssistant, reply, interrupted, "", seq, nil, origin)
-	if err != nil || origin.topicID == 0 {
-		return err
+	var messageID int64
+	if ok {
+		msg, err := e.store.appendMessage(ctx, userID, convID, RoleAssistant, reply, interrupted, "", seq, nil, origin)
+		if err != nil {
+			return err
+		}
+		messageID = msg.ID
 	}
-	if report != nil && report.TopicID != 0 && report.TopicID != origin.topicID {
+	if origin.topicID == 0 {
+		return nil
+	}
+	if messageID == 0 {
+		// A resumed turn that ended with nothing more to show; its report is
+		// about what is already stored.
+		topic, err := e.store.Topic(ctx, userID, origin.topicID)
+		if err != nil {
+			return err
+		}
+		messageID = topic.LastMessageID
+	}
+	mismatch := report != nil && report.TopicID != 0 && report.TopicID != origin.topicID
+	if mismatch {
 		report = nil
 	}
 	if origin.kind == topicKindInvestigation {
-		// A reply of a run that no longer counts stays in the history and
-		// changes nothing else of the topic.
-		state, result := InvestigationDone, reply
+		// A reply that answers another topic or run, or a run that no longer
+		// counts, stays in the history and changes nothing else of the topic.
+		if mismatch || (report != nil && report.InvestigationRun != 0 && report.InvestigationRun != origin.run) {
+			return nil
+		}
+		state, result := InvestigationDone, wholeReply(f, whole, followErr)
 		switch {
-		case interrupted || (report != nil && report.Investigation == InvestigationFailed):
+		case !turnFinished(f, followErr) || (report != nil && report.Investigation == InvestigationFailed):
 			state = InvestigationFailed
 		case report != nil && report.Investigation == InvestigationRunning:
 			state, result = InvestigationRunning, ""
@@ -258,17 +340,34 @@ func (e *Engine) saveReply(ctx context.Context, userID, convID int64, sessionID 
 		}
 	}
 	if report != nil {
-		if err := e.store.applyTopicReport(ctx, userID, origin.topicID, msg.ID, *report); err != nil {
+		if err := e.store.applyTopicReport(ctx, userID, origin.topicID, messageID, *report); err != nil {
 			e.logger.Error("chat: save topic report", "user", userID, "topic", origin.topicID, "err", err)
 		}
-		e.linkReported(ctx, userID, origin.topicID, sessionID, report.Tasks)
+		e.linkReported(ctx, userID, origin, sessionID, report.Tasks)
 	}
 	return nil
 }
 
+// wholeReply is a turn's reply from its beginning, however many follows it took
+// to read: what an investigation's result is, where the history has it in parts.
+func wholeReply(f *turnFollower, whole string, followErr error) string {
+	whole = strings.TrimSpace(whole)
+	switch finished := turnFinished(f, followErr); {
+	case finished && whole == "":
+		return emptyReply
+	case finished:
+		return whole
+	case whole == "":
+		return brokenReply
+	default:
+		return noteInterrupted(whole)
+	}
+}
+
 // linkReported links the tasks a reply named, as far as the session's own
 // records have them.
-func (e *Engine) linkReported(ctx context.Context, userID, topicID int64, sessionID string, ids []string) {
+func (e *Engine) linkReported(ctx context.Context, userID int64, origin turnOrigin, sessionID string, ids []string) {
+	topicID := origin.topicID
 	if len(ids) == 0 {
 		return
 	}
@@ -285,7 +384,7 @@ func (e *Engine) linkReported(ctx context.Context, userID, topicID int64, sessio
 		if !named[task.ID] {
 			continue
 		}
-		if err := e.store.LinkTopicTask(ctx, userID, topicID, task.ID, task.Title, "ai"); err != nil {
+		if err := e.store.linkTopicTask(ctx, userID, topicID, task.ID, task.Title, "ai", origin.run); err != nil {
 			e.logger.Error("chat: link topic task", "user", userID, "topic", topicID, "err", err)
 		}
 	}

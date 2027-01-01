@@ -393,8 +393,21 @@ func (e *Engine) send(ctx context.Context, userID, topicID int64, content string
 // up to there is already stored: only what follows it becomes this reply.
 func (e *Engine) finishTurn(ctx context.Context, userID, convID int64, sessionID string, offset, delivered int64) {
 	f := &turnFollower{skipUntil: delivered}
-	next, err := e.follow(ctx, sessionID, offset, f, func(text string) { e.appendPending(userID, text) })
 	save := context.WithoutCancel(ctx)
+	shown := false
+	next, err := e.follow(ctx, sessionID, offset, f, func(text string) {
+		// The turn that answers first is not always the one just sent: the
+		// session may have started one of its own in between.
+		if !shown {
+			shown = true
+			e.showOrigin(userID, e.turnOrigin(save, userID, convID, f, nil))
+		}
+		e.appendPending(userID, text)
+	})
+	// A topic report that had only begun to arrive was not shown, so it is not
+	// delivered either: picking the turn up again reads it from its start.
+	raw := f.reply.String()
+	hidden := int64(len(raw) - len(hideTopicReport(raw)))
 	if saveErr := e.saveReply(save, userID, convID, sessionID, f, err); saveErr != nil {
 		e.logger.Error("chat: save codex reply", "user", userID, "err", saveErr)
 	}
@@ -413,7 +426,7 @@ func (e *Engine) finishTurn(ctx context.Context, userID, convID int64, sessionID
 		var saveErr error
 		switch {
 		case f.started():
-			saveErr = e.store.SetAbandoned(save, userID, convID, sessionID, f.startedAt, max(f.base, delivered))
+			saveErr = e.store.SetAbandoned(save, userID, convID, sessionID, f.startedAt, max(f.base-hidden, delivered))
 		case delivered > 0:
 			saveErr = e.store.SetAbandoned(save, userID, convID, sessionID, offset, delivered)
 		default:
@@ -568,9 +581,11 @@ func (e *Engine) QueueInTopic(ctx context.Context, userID, topicID int64, conten
 	// session-platform AC-J5), and this skips the round trip that would only be
 	// refused: the message goes to the queue with its photos still attached.
 	// A reply belongs to one topic, so a message from another one waits for it
-	// to end instead of turning it.
+	// to end instead of turning it. So does one sent while an investigation is
+	// answered, or a turn the session started for a topic by itself.
 	running := e.Pending(userID)
-	sameTopic := running == nil && topicID == 0 || running != nil && running.TopicID == topicID
+	sameTopic := running == nil && topicID == 0 || running != nil && running.TopicID == topicID &&
+		running.origin.kind == "" && (running.origin.ok || topicID == 0)
 	if conv.PlatformSessionID != "" && len(attachments) == 0 && sameTopic {
 		applied, sErr := e.steer(ctx, conv.PlatformSessionID, content)
 		if sErr != nil {
@@ -891,7 +906,7 @@ func (e *Engine) catchUp(ctx context.Context, userID, convID int64, sessionID st
 					return offset, err
 				}
 			}
-			e.setOrigin(userID, e.originOf(save, userID, convID, f.seq), false)
+			e.showOrigin(userID, e.turnOrigin(save, userID, convID, f, nil))
 			e.running.Add(1)
 			go func() {
 				defer e.running.Done()
@@ -1237,6 +1252,10 @@ func (e *Engine) RefreshPlugins(ctx context.Context, userID int64) (PluginRefres
 	return out, nil
 }
 
+// maxTurnInput is how much of a turn's input a follower keeps: enough to read
+// the line a platform event opens with.
+const maxTurnInput = 512
+
 // turnFollower picks the first turn out of transcript bytes fed to it in
 // order. Marker lines start with the sentinel byte, which the platform strips
 // from everything else it writes.
@@ -1254,6 +1273,10 @@ type turnFollower struct {
 	// status at all.
 	status string
 	reply  strings.Builder
+	// input is the start of what opened the turn, and whole its output from the
+	// beginning, including what skipUntil leaves out of reply.
+	input []byte
+	whole strings.Builder
 	// skipUntil is the transcript position up to which this turn's output was
 	// already stored when an earlier follow gave it up. Output before it is
 	// neither emitted nor kept, so picking the turn up again yields only what
@@ -1303,9 +1326,13 @@ func (f *turnFollower) feed(p []byte, emit func(string)) bool {
 }
 
 func (f *turnFollower) output(p []byte, emit func(string)) {
+	if f.stage == 1 {
+		f.input = append(f.input, p[:min(len(p), maxTurnInput-len(f.input))]...)
+	}
 	if f.stage != 2 {
 		return
 	}
+	f.whole.Write(p)
 	// p starts at f.base: drop what an earlier follow already delivered.
 	if skip := f.skipUntil - f.base; skip > 0 {
 		if skip >= int64(len(p)) {
@@ -1365,9 +1392,7 @@ func turnReply(f *turnFollower, followErr error) (reply string, interrupted, ok 
 	if f.resumed() && partial == "" {
 		return "", false, false
 	}
-	// A turn with no status= ended on a platform that wrote none, which only
-	// ever framed turns that ran to the end — so does old stored history.
-	finished := followErr == nil && (f.status == "" || f.status == turnStatusOK)
+	finished := turnFinished(f, followErr)
 	switch {
 	case finished && partial == "":
 		return emptyReply, false, true
@@ -1378,6 +1403,13 @@ func turnReply(f *turnFollower, followErr error) (reply string, interrupted, ok 
 	default:
 		return noteInterrupted(partial), true, true
 	}
+}
+
+// turnFinished reports whether the turn ran to its end. A turn with no status=
+// ended on a platform that wrote none, which only ever framed turns that ran to
+// the end — so does old stored history.
+func turnFinished(f *turnFollower, followErr error) bool {
+	return followErr == nil && (f.status == "" || f.status == turnStatusOK)
 }
 
 // noteInterrupted marks a partial answer as cut short without rewriting what

@@ -66,6 +66,8 @@ CREATE TABLE IF NOT EXISTS chat_topic_tasks (
     task_id TEXT NOT NULL,
     title TEXT NOT NULL DEFAULT '',
     source TEXT NOT NULL CHECK (source IN ('user', 'ai')),
+    -- The investigation_run that handed the task over: 0 is none, -1 more than one use.
+    run INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL DEFAULT (unixepoch()),
     PRIMARY KEY (topic_id, task_id)
 );

@@ -63,6 +63,10 @@ type fakePlatform struct {
 	// platform gives (session-platform AC-N11). Off, it answers as a platform
 	// that predates them.
 	receipts bool
+	// beforeWrite runs with the lock held before a write opens its turn.
+	beforeWrite func(s *fakeSession)
+	// tasks, when set, are the work records a session lists.
+	tasks []string
 	// answer, when set, is what a turn replies to its prompt.
 	answer func(prompt string) string
 	// readsOK, when > 0, is how many reads answer 200 before every later one
@@ -251,6 +255,9 @@ func (f *fakePlatform) Do(ctx context.Context, method, path string, body []byte)
 			Attachments []string `json:"attachments"`
 		}
 		_ = json.Unmarshal(body, &withAttachments)
+		if f.beforeWrite != nil {
+			f.beforeWrite(s)
+		}
 		s.turns++
 		seq := s.turns
 		s.prompts = append(s.prompts, req["payload"])
@@ -326,6 +333,13 @@ func (f *fakePlatform) Do(ctx context.Context, method, path string, body []byte)
 		}
 		s.archived = true
 		return http.StatusOK, []byte(`{}`), nil
+	case len(parts) == 4 && parts[2] == "work" && strings.HasPrefix(parts[3], "tasks") && f.tasks != nil:
+		rows := []map[string]any{}
+		for _, id := range f.tasks {
+			rows = append(rows, map[string]any{"task": map[string]any{"id": id, "title": id, "status": "running"}})
+		}
+		raw, _ := json.Marshal(map[string]any{"tasks": rows})
+		return http.StatusOK, raw, nil
 	case len(parts) == 4 && parts[2] == "plugins" && parts[3] == "refresh":
 		if _, ok := f.sessions[parts[1]]; !ok {
 			return http.StatusNotFound, nil, nil

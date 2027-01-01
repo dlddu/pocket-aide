@@ -601,13 +601,21 @@ func (s *Store) ReorderTopics(ctx context.Context, userID int64, ids []int64) er
 
 // LinkTopicTask links a task to a topic. Neither changes the other's state.
 func (s *Store) LinkTopicTask(ctx context.Context, userID, topicID int64, taskID, title, source string) error {
+	return s.linkTopicTask(ctx, userID, topicID, taskID, title, source, 0)
+}
+
+// linkTopicTask also records the investigation run that handed the task over.
+// A task an investigation shares with another use of it is marked as such, so
+// its events are not taken for that run's alone.
+func (s *Store) linkTopicTask(ctx context.Context, userID, topicID int64, taskID, title, source string, run int64) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		if _, err := topicState(ctx, tx, userID, topicID); err != nil {
 			return err
 		}
 		res, err := tx.ExecContext(ctx,
-			`INSERT INTO chat_topic_tasks (topic_id, task_id, title, source) VALUES (?, ?, ?, ?)
-			 ON CONFLICT (topic_id, task_id) DO NOTHING`, topicID, taskID, title, source)
+			`INSERT INTO chat_topic_tasks (topic_id, task_id, title, source, run) VALUES (?, ?, ?, ?, ?)
+			 ON CONFLICT (topic_id, task_id) DO UPDATE SET run = -1
+			 WHERE excluded.run <> 0 AND run <> excluded.run AND run <> -1`, topicID, taskID, title, source, run)
 		if err != nil {
 			return fmt.Errorf("link chat topic task: %w", err)
 		}
@@ -814,19 +822,62 @@ type turnOrigin struct {
 	ok  bool
 }
 
+type taskLink struct{ topicID, run int64 }
+
+// topicOfTask is the one topic of the user's that taskID is linked to. A task
+// linked to none, or to several, answers no topic.
+func (s *Store) topicOfTask(ctx context.Context, userID int64, taskID string) (taskLink, error) {
+	var out taskLink
+	var n int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*), COALESCE(MAX(k.topic_id), 0), COALESCE(MAX(k.run), 0)
+		 FROM chat_topic_tasks k JOIN chat_topics t ON t.id = k.topic_id
+		 WHERE t.user_id = ? AND k.task_id = ?`, userID, taskID).Scan(&n, &out.topicID, &out.run); err != nil {
+		return taskLink{}, fmt.Errorf("find chat topic of task: %w", err)
+	}
+	if n != 1 {
+		return taskLink{}, nil
+	}
+	return out, nil
+}
+
+// interruptedOrigin is where the stored first part of the turn numbered seq
+// went, for a turn that is being picked up again.
+func (s *Store) interruptedOrigin(ctx context.Context, sessionID int64, seq string) (turnOrigin, error) {
+	var out turnOrigin
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(topic_id, 0), topic_kind, topic_run FROM chat_messages
+		 WHERE id = (SELECT MAX(id) FROM chat_messages WHERE session_id = ? AND role = 'assistant')
+		   AND interrupted = 1 AND CAST(platform_seq AS TEXT) = ? AND topic_id IS NOT NULL`,
+		sessionID, seq).Scan(&out.topicID, &out.kind, &out.run)
+	if errors.Is(err, sql.ErrNoRows) {
+		return turnOrigin{}, nil
+	}
+	if err != nil {
+		return turnOrigin{}, fmt.Errorf("get chat resumed turn origin: %w", err)
+	}
+	out.ok = true
+	return out, nil
+}
+
 // turnOriginBySeq finds the message that became the turn numbered seq: the
-// newest one with a receipt, if it carries that number and that turn has no
-// finished reply yet. A pod restart starts the numbers over, which is why a
-// number already answered does not count.
+// newest one whose receipt carries that number and whose turn has no reply yet,
+// save the part of one being picked up again. A pod restart starts the numbers
+// over, so a number already answered does not count, nor does one that a later
+// message's receipt went back behind.
 func (s *Store) turnOriginBySeq(ctx context.Context, sessionID int64, seq int) (turnOrigin, error) {
 	var out turnOrigin
 	var topic sql.NullInt64
 	err := s.db.QueryRowContext(ctx,
 		`SELECT m.topic_id, m.topic_kind, m.topic_run FROM chat_messages m
-		 WHERE m.id = (SELECT MAX(id) FROM chat_messages WHERE session_id = ? AND role = 'user' AND platform_ticket <> '')
-		   AND m.platform_seq = ?
-		   AND NOT EXISTS (SELECT 1 FROM chat_messages r WHERE r.session_id = m.session_id AND r.id > m.id
-		                   AND r.role = 'assistant' AND r.platform_seq = m.platform_seq AND r.interrupted = 0)`,
+		 WHERE m.id = (SELECT MAX(id) FROM chat_messages
+		               WHERE session_id = ? AND role = 'user' AND platform_ticket <> '' AND platform_seq = ?)
+		   AND NOT EXISTS (SELECT 1 FROM chat_messages l WHERE l.session_id = m.session_id AND l.id > m.id
+		                   AND l.role = 'user' AND l.platform_ticket <> '' AND l.platform_seq <= m.platform_seq)
+		   AND NOT EXISTS (SELECT 1 FROM chat_messages r JOIN chat_sessions c ON c.id = r.session_id
+		                   WHERE r.session_id = m.session_id AND r.id > m.id
+		                   AND r.role = 'assistant' AND r.platform_seq = m.platform_seq
+		                   AND (r.interrupted = 0 OR c.transcript_delivered = 0))`,
 		sessionID, seq).Scan(&topic, &out.kind, &out.run)
 	if errors.Is(err, sql.ErrNoRows) {
 		return turnOrigin{}, nil
