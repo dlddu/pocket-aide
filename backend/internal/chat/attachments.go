@@ -378,6 +378,16 @@ func safeFilename(name string, kind AttachmentKind) string {
 	return cleaned
 }
 
+// MissingAttachments is the ids of a message that are not to be found, which a
+// draft kept past AttachmentRetention names. Nothing of it was sent.
+type MissingAttachments []string
+
+func (m MissingAttachments) Error() string {
+	return ErrAttachmentNotFound.Error() + ": " + strings.Join(m, ", ")
+}
+
+func (m MissingAttachments) Unwrap() error { return ErrAttachmentNotFound }
+
 // Resolve turns the ids a message names into the attachments to send, scoped to
 // one user's one conversation and bounded by the per-message rules.
 //
@@ -393,6 +403,7 @@ func (a *Attachments) Resolve(ctx context.Context, userID, sessionID int64, ids 
 		return nil, ErrAttachmentsTooMany
 	}
 	out := make([]Attachment, 0, len(ids))
+	var gone MissingAttachments
 	seen := make(map[string]struct{}, len(ids))
 	var total int64
 	for _, id := range ids {
@@ -408,7 +419,8 @@ func (a *Attachments) Resolve(ctx context.Context, userID, sessionID int64, ids 
 			 WHERE id = ? AND user_id = ? AND session_id = ?`, id, userID, sessionID,
 		).Scan(&got.ID, &got.Filename, &kind, &got.Bytes, &got.SHA256, &got.CreatedAt)
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, fmt.Errorf("%w: %s", ErrAttachmentNotFound, id)
+			gone = append(gone, id)
+			continue
 		}
 		if err != nil {
 			return nil, fmt.Errorf("get chat attachment: %w", err)
@@ -419,6 +431,9 @@ func (a *Attachments) Resolve(ctx context.Context, userID, sessionID int64, ids 
 			return nil, ErrAttachmentsTooLarge
 		}
 		out = append(out, got)
+	}
+	if len(gone) > 0 {
+		return nil, gone
 	}
 	return out, nil
 }
@@ -461,8 +476,13 @@ func (a *Attachments) Delete(ctx context.Context, userID, sessionID int64, id st
 // would quietly stop holding if that scheduler died.
 func (a *Attachments) Prune(ctx context.Context) error {
 	cutoff := a.now().Add(-AttachmentRetention).Unix()
+	// A file on a topic's note waits with the note: the ceiling starts to
+	// count once the note has gone to the session.
 	rows, err := a.db.QueryContext(ctx,
-		`SELECT id, kind FROM chat_attachments WHERE created_at < ?`, cutoff)
+		`SELECT id, kind FROM chat_attachments WHERE created_at < ?
+		   AND NOT EXISTS (SELECT 1 FROM chat_topic_note_attachments na
+		                   JOIN chat_topic_notes n ON n.id = na.note_id
+		                   WHERE na.attachment_id = chat_attachments.id AND n.delivered = 0)`, cutoff)
 	if err != nil {
 		return fmt.Errorf("list expired chat attachments: %w", err)
 	}

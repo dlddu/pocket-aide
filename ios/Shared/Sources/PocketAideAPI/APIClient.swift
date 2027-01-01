@@ -62,6 +62,19 @@ public enum APIError: Error, CustomStringConvertible {
     }
 }
 
+public extension APIClient {
+    /// PUT states what the caller wants, so repeating it is safe.
+    func put<Input: Encodable, Output: Decodable>(
+        _ path: String,
+        body: Input,
+        authenticated: Bool = true,
+        decodeAs: Output.Type = Output.self
+    ) async throws -> Output {
+        let data = try await send(method: "PUT", path: path, body: body, authenticated: authenticated)
+        return try decodeResponse(Output.self, from: data)
+    }
+}
+
 public final class APIClient: @unchecked Sendable {
     public let baseURL: URL
     private let session: URLSession

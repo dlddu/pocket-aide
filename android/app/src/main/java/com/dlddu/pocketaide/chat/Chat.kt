@@ -7,6 +7,7 @@ import com.dlddu.pocketaide.api.isAuthPoolExhausted
 import java.net.URLEncoder
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
 // PRD-1: the chat tab is one long conversation with the user's codex session
 // on session-platform. The backend answers a send at once (202) and the reply
@@ -55,11 +56,17 @@ data class ChatMessage(
      * absent there rather than empty.
      */
     val attachments: List<SentAttachment> = emptyList(),
+    /** The topic this message belonged to when it was sent; 0 is the general conversation. */
+    @SerialName("topic_id") val topicId: Long = 0,
+    /** [KIND_INVESTIGATION] for a background look-up, empty for the conversation itself. */
+    @SerialName("topic_kind") val topicKind: String = "",
 ) {
+    val isInvestigation: Boolean get() = topicKind == KIND_INVESTIGATION
     val isMine: Boolean get() = role == ROLE_USER
 
     companion object {
         const val ROLE_USER = "user"
+        const val KIND_INVESTIGATION = "investigation"
     }
 }
 
@@ -67,6 +74,7 @@ data class ChatMessage(
 data class ChatPending(
     val content: String = "",
     @SerialName("started_at") val startedAt: Long = 0,
+    @SerialName("topic_id") val topicId: Long = 0,
 )
 
 @Serializable
@@ -74,7 +82,21 @@ data class ChatQueued(
     val id: String = "",
     val content: String = "",
     @SerialName("queued_at") val queuedAt: Long = 0,
-)
+    @SerialName("topic_id") val topicId: Long = 0,
+    /** Empty while it simply waits; otherwise one of the two below. */
+    val state: String = "",
+) {
+    /** It was handed over and nobody can say yet whether it was taken. */
+    val isUnconfirmed: Boolean get() = state == UNCONFIRMED
+
+    /** It was turned down too often to be tried again on its own. */
+    val isRefused: Boolean get() = state == REFUSED
+
+    companion object {
+        const val UNCONFIRMED = "unconfirmed"
+        const val REFUSED = "refused"
+    }
+}
 
 /**
  * The conversation as the server answers it — one page of it, never all of it.
@@ -93,6 +115,8 @@ data class ChatView(
     val queued: ChatQueued? = null,
     @SerialName("has_more") val hasMore: Boolean = false,
     @SerialName("prev_cursor") val prevCursor: Long = 0,
+    /** Null from a server that has no topics, which is what hides them. */
+    val topics: ChatTopicStatus? = null,
 )
 
 /** One page of the conversation's past, oldest first. */
@@ -101,6 +125,7 @@ data class ChatMessagePage(
     val messages: List<ChatMessage> = emptyList(),
     @SerialName("has_more") val hasMore: Boolean = false,
     @SerialName("prev_cursor") val prevCursor: Long = 0,
+    @SerialName("has_newer") val hasNewer: Boolean = false,
 )
 
 /**
@@ -110,8 +135,7 @@ data class ChatMessagePage(
  * It is held beside the conversation rather than by the screen so that leaving
  * the chat tab — which takes the screen out of composition entirely, there
  * being no saved-state holder around the tab switch — does not take the words
- * with it. Nothing of this reaches disk: coming back within the app is what it
- * is for, and a restart starts empty.
+ * with it. What survives a restart is the copy [ChatTopicBook] keeps per topic.
  *
  * [conversationId] is what keeps two conversations' drafts apart. Null is a
  * draft written before any conversation was known, which the first one read
@@ -131,6 +155,12 @@ data class ChatDraft(val conversationId: Long? = null, val text: String = "") {
 sealed class ChatSendOutcome {
     data class Sent(val message: ChatMessage) : ChatSendOutcome()
     data class Queued(val queued: ChatQueued) : ChatSendOutcome()
+
+    /** Handed over, but whether it was taken is not known. Only the same key may ask again. */
+    data object Unconfirmed : ChatSendOutcome()
+
+    /** This key's message was cancelled before it went out. */
+    data object Canceled : ChatSendOutcome()
 }
 
 @Serializable
@@ -171,10 +201,19 @@ internal data class ChatArchivePayload(@SerialName("session_id") val sessionId: 
 internal data class ChatSendPayload(
     val content: String,
     @SerialName("attachment_ids") val attachmentIds: List<String>? = null,
+    @SerialName("topic_id") val topicId: Long? = null,
+    @SerialName("client_key") val clientKey: String? = null,
 )
 
 @Serializable
-internal data class ChatSendResponse(val message: ChatMessage? = null, val queued: ChatQueued? = null)
+internal data class ChatSendReceipt(val state: String = "")
+
+@Serializable
+internal data class ChatSendResponse(
+    val message: ChatMessage? = null,
+    val queued: ChatQueued? = null,
+    val send: ChatSendReceipt? = null,
+)
 
 @Serializable
 internal class ChatEmptyPayload
@@ -186,11 +225,28 @@ enum class ChatError(val message: String) {
     UNREACHABLE("세션 플랫폼에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요."),
     SLOTS_BUSY("로그인 슬롯이 모두 사용 중이에요. 다른 세션이 끝난 뒤 다시 시도해 주세요."),
     FAILED("요청을 처리하지 못했어요."),
+    TOPIC_NOT_ACTIVE("이 주제는 지금 진행 중이 아니에요. 쓴 내용은 그대로 두었어요."),
+    TOPIC_GONE("이 주제를 찾지 못했어요. 쓴 내용은 그대로 두었어요."),
+    QUEUE_FULL("이미 기다리는 메시지가 있어요. 그 메시지가 나간 뒤에 다시 보내 주세요."),
+    KEY_REUSED("보낸 내용이 바뀌어 보내지 않았어요. 다시 보내 주세요."),
+    UNCONFIRMED("메시지가 접수됐는지 확인하지 못했어요. 그대로 다시 보내면 같은 메시지로 확인하고 두 번 보내지 않아요."),
+    ATTACHMENT_GONE("보관 기한이 지난 첨부가 있어 보내지 않았어요. 표시된 첨부를 빼거나 다시 골라 주세요. 글과 다른 첨부는 그대로예요."),
+    CANCELED("취소한 메시지라 보내지 않았어요. 보내려면 다시 눌러 주세요."),
     ;
 
     companion object {
         fun from(e: Exception, refreshing: Boolean = false): ChatError = when (e) {
-            is ApiException.BadStatus -> when (e.status) {
+            is ApiException.BadStatus -> if (e.hasCode("topic_not_active")) {
+                TOPIC_NOT_ACTIVE
+            } else if (e.hasCode("topic_not_found")) {
+                TOPIC_GONE
+            } else if (e.hasCode("queue_full")) {
+                QUEUE_FULL
+            } else if (e.hasCode("client_key_reused")) {
+                KEY_REUSED
+            } else if (e.hasCode("attachments_gone")) {
+                ATTACHMENT_GONE
+            } else when (e.status) {
                 409 -> if (refreshing && e.body.contains("send a message first")) NO_CONVERSATION else BUSY
                 413 -> TOO_LARGE
                 503 -> if (e.isAuthPoolExhausted()) SLOTS_BUSY else UNREACHABLE
@@ -241,10 +297,10 @@ enum class ChatArchiveError(val message: String) {
             is ApiException.Transport -> UNREACHABLE
             else -> FAILED
         }
-
-        private fun ApiException.BadStatus.hasCode(code: String): Boolean = body.contains("\"$code\"")
     }
 }
+
+internal fun ApiException.BadStatus.hasCode(code: String): Boolean = body.contains("\"$code\"")
 
 const val CHAT_MAX_MESSAGE_BYTES = 16 * 1024
 
@@ -308,6 +364,12 @@ suspend fun ApiClient.chatAfter(afterId: Long, etag: String?): Conditional<ChatV
 suspend fun ApiClient.chatMessagesBefore(beforeId: Long, limit: Int): ChatMessagePage =
     get("/api/chat/messages?before=$beforeId&limit=$limit", ChatMessagePage.serializer())
 
+/** The page with [messageId] in it, or the one right after it; in topic [topicId], 0 for the whole conversation. */
+suspend fun ApiClient.chatMessagesAt(topicId: Long, messageId: Long, after: Boolean, limit: Int): ChatMessagePage {
+    val of = if (topicId == 0L) "/api/chat/messages" else "/api/chat/topics/$topicId/messages"
+    return get("$of?${if (after) "after" else "around"}=$messageId&limit=$limit", ChatMessagePage.serializer())
+}
+
 /** These messages and [newer] together, each id once, oldest first. */
 fun List<ChatMessage>.merging(newer: List<ChatMessage>): List<ChatMessage> =
     (this + newer).associateBy { it.id }.values.sortedBy { it.id }
@@ -318,15 +380,21 @@ fun List<ChatMessage>.merging(newer: List<ChatMessage>): List<ChatMessage> =
 suspend fun ApiClient.sendChatMessage(
     content: String,
     attachmentIds: List<String> = emptyList(),
+    topicId: Long = 0,
+    clientKey: String? = null,
 ): ChatSendOutcome {
     val response = post(
         "/api/chat/messages",
-        ChatSendPayload(content, attachmentIds.takeIf { it.isNotEmpty() }),
+        ChatSendPayload(content, attachmentIds.takeIf { it.isNotEmpty() }, topicId.takeIf { it != 0L }, clientKey),
         ChatSendPayload.serializer(),
         ChatSendResponse.serializer(),
     )
     response.message?.let { return ChatSendOutcome.Sent(it) }
     response.queued?.let { return ChatSendOutcome.Queued(it) }
+    when (response.send?.state) {
+        "canceled" -> return ChatSendOutcome.Canceled
+        "unconfirmed", "refused" -> return ChatSendOutcome.Unconfirmed
+    }
     error("chat send answered with neither a message nor a queued one")
 }
 
@@ -374,7 +442,23 @@ data class ChatAttachment(
     val bytes: Long,
     @SerialName("sha256") val sha256: String,
     @SerialName("created_at") val createdAt: Long = 0,
+    /** The server no longer has it, so it has to be picked again. Only this device writes it. */
+    val gone: Boolean = false,
 )
+
+@Serializable
+private data class GoneAttachments(@SerialName("attachment_ids") val ids: List<String> = emptyList())
+
+private val goneJson = Json { ignoreUnknownKeys = true }
+
+/** The files a refused request named that the server no longer has. Nothing of that request was taken. */
+internal fun goneAttachments(e: Exception): Set<String> {
+    if (e !is ApiException.BadStatus || !e.hasCode("attachments_gone")) return emptySet()
+    return runCatching { goneJson.decodeFromString(GoneAttachments.serializer(), e.body).ids.toSet() }.getOrDefault(emptySet())
+}
+
+internal fun List<ChatAttachment>.marking(gone: Set<String>): List<ChatAttachment> =
+    map { if (it.id in gone) it.copy(gone = true) else it }
 
 @Serializable
 internal data class ChatAttachmentResponse(val attachment: ChatAttachment)

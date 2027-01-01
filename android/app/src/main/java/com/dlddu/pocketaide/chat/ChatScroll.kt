@@ -16,6 +16,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 private val FOLLOW_SLACK = 48.dp
 private const val MAX_FOLLOW_STEPS = 64
@@ -35,7 +38,11 @@ internal fun FollowLatestMessage(
     count: Int,
     pendingContent: String?,
     follows: MutableState<Boolean>,
+    // False while the list ends short of the newest message: its end is then a
+    // place to read on from, not one to stay at.
+    endsAtNewest: Boolean = true,
 ) {
+    val followable by rememberUpdatedState(endsAtNewest)
     val slack = with(LocalDensity.current) { FOLLOW_SLACK.roundToPx() }
     val lastIndex by rememberUpdatedState(count - 1)
 
@@ -53,7 +60,7 @@ internal fun FollowLatestMessage(
             // and a restored reading position would be thrown away at once.
             .drop(1)
             .collect { scrolling ->
-                if (!scrolling && !follows.value) follows.value = listState.isAtListEnd(slack)
+                if (!scrolling && !follows.value && followable) follows.value = listState.isAtListEnd(slack)
             }
     }
     LaunchedEffect(listState, count, pendingContent, follows.value) {
@@ -88,6 +95,20 @@ internal data class ChatScrollAnchor(val messageId: Long, val offset: Int)
  */
 internal class ChatScrollMemory {
     var anchor: ChatScrollAnchor? = null
+
+    /** A position that could not be read back to. Kept until the reader moves on, so the next visit tries again. */
+    var missed: ChatScrollAnchor? = null
+}
+
+/** What came of reading back to where a reading was left. */
+internal enum class ChatReach {
+    FOUND,
+
+    /** The message is not there any more. */
+    GONE,
+
+    /** It could not be read this time. */
+    MISSED,
 }
 
 /** -1 when nothing is anchored or the anchored message is gone — read as "the end". */
@@ -103,7 +124,7 @@ internal fun anchoredIndex(messages: List<ChatMessage>, anchor: ChatScrollAnchor
  */
 @Composable
 internal fun rememberFollowsListEnd(memory: ChatScrollMemory): MutableState<Boolean> =
-    remember(memory) { mutableStateOf(memory.anchor == null) }
+    remember(memory) { mutableStateOf(memory.anchor == null && memory.missed == null) }
 
 /**
  * Puts the reader back where the last visit left them and keeps that position
@@ -122,17 +143,44 @@ internal fun KeepReadingPosition(
     // list index into a message index and back; at 0 this is exactly the
     // behaviour every other caller had.
     leading: Int = 0,
+    // Reads back to a message the list does not hold.
+    reach: suspend (Long) -> ChatReach = { ChatReach.GONE },
 ) {
     val current by rememberUpdatedState(messages)
+    val before by rememberUpdatedState(leading)
     val restored = remember(listState) { mutableStateOf(false) }
 
     LaunchedEffect(listState) {
-        val anchor = memory.anchor
+        val anchor = memory.anchor ?: memory.missed
+        memory.missed = null
         if (anchor != null) {
             val index = anchoredIndex(current, anchor)
-            // The message being read is gone, so there is no position to go
-            // back to and the end is the one place that still means something.
-            if (index < 0) follows.value = true else listState.scrollToItem(index + leading, anchor.offset)
+            if (index >= 0) {
+                listState.scrollToItem(index + before, anchor.offset)
+            } else {
+                // Somebody who starts reading meanwhile stays where they are.
+                var moved = false
+                val watch = launch {
+                    listState.interactionSource.interactions.first { it is DragInteraction.Start }
+                    moved = true
+                }
+                val reached = reach(anchor.messageId)
+                watch.cancel()
+                when {
+                    moved -> Unit
+                    reached == ChatReach.FOUND -> {
+                        // The list has the older messages only once it is laid out with them.
+                        val at = snapshotFlow {
+                            anchoredIndex(current, anchor).takeIf { it >= 0 && it + before < listState.layoutInfo.totalItemsCount }
+                        }.filterNotNull().first()
+                        listState.scrollToItem(at + before, anchor.offset)
+                    }
+                    else -> {
+                        if (reached == ChatReach.MISSED) memory.missed = anchor
+                        follows.value = true
+                    }
+                }
+            }
         }
         restored.value = true
     }
@@ -146,7 +194,8 @@ internal fun KeepReadingPosition(
         }
         snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
             .collect { (index, offset) ->
-                memory.anchor = current.getOrNull(index - leading)?.let { ChatScrollAnchor(it.id, offset) }
+                memory.missed = null
+                memory.anchor = current.getOrNull(index - before)?.let { ChatScrollAnchor(it.id, offset) }
             }
     }
 }

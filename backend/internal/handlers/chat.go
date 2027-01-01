@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -109,7 +110,14 @@ func GetChat(store *chat.Store, engine *chat.Engine, presence *chat.Presence) ht
 		if queued != nil {
 			engine.ResumeQueued(r.Context(), u.ID, conv.ID)
 		}
+		engine.ResumeInvestigations(r.Context(), u.ID)
+		topics, err := store.TopicStatus(r.Context(), u.ID)
+		if err != nil {
+			http.Error(w, "get failed", http.StatusInternalServerError)
+			return
+		}
 		view := map[string]any{
+			"topics":       topics,
 			"conversation": conv,
 			"messages":     page.Messages,
 			"pending":      engine.Pending(u.ID),
@@ -138,6 +146,10 @@ func GetChat(store *chat.Store, engine *chat.Engine, presence *chat.Presence) ht
 // only ever appends messages newer than everything stored, and a page bounded
 // by `before=<id>` cannot contain one — the work would change nothing.
 //
+// ?around=<id> is the page with that message in it, 404 when it is gone, and
+// ?after=<id> the one right after it; both say `has_newer`. They are for going
+// back to where a reading was left without reading everything in between.
+//
 // The conversation is the caller's own, so no reader can name someone else's.
 func GetChatMessages(store *chat.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -146,9 +158,9 @@ func GetChatMessages(store *chat.Store) http.HandlerFunc {
 			http.Error(w, "no user in context", http.StatusInternalServerError)
 			return
 		}
-		before, ok := chatIDParam(r, "before")
-		if !ok || before <= 0 {
-			http.Error(w, "before must be a message id", http.StatusBadRequest)
+		at, ok := chatPageParam(r)
+		if !ok || at == (chatPageAt{}) {
+			http.Error(w, chatPageError, http.StatusBadRequest)
 			return
 		}
 		limit, ok := chatLimitParam(r)
@@ -161,12 +173,48 @@ func GetChatMessages(store *chat.Store) http.HandlerFunc {
 			http.Error(w, "get failed", http.StatusInternalServerError)
 			return
 		}
-		page, err := store.MessagesBefore(r.Context(), u.ID, conv.ID, before, limit)
+		page, err := at.read(r.Context(), store, u.ID, conv.ID, 0, limit)
+		if errors.Is(err, chat.ErrNotFound) {
+			http.Error(w, "message not found", http.StatusNotFound)
+			return
+		}
 		if err != nil {
 			http.Error(w, "get failed", http.StatusInternalServerError)
 			return
 		}
 		writeJSON(w, http.StatusOK, page)
+	}
+}
+
+const chatPageError = "name one of before, after and around, a message id"
+
+// chatPageAt is where a page of the past is: before or after a message, or
+// around one a reading was left at, which has to be there still.
+type chatPageAt struct{ before, after, around int64 }
+
+func chatPageParam(r *http.Request) (at chatPageAt, ok bool) {
+	named := 0
+	for name, id := range map[string]*int64{"before": &at.before, "after": &at.after, "around": &at.around} {
+		if *id, ok = chatIDParam(r, name); !ok {
+			return at, false
+		}
+		if *id > 0 {
+			named++
+		}
+	}
+	return at, named <= 1
+}
+
+func (at chatPageAt) read(ctx context.Context, store *chat.Store, userID, sessionID, topicID int64, limit int) (chat.MessagePage, error) {
+	switch {
+	case at.around > 0:
+		return store.MessagesAround(ctx, userID, sessionID, topicID, at.around, limit)
+	case at.after > 0:
+		return store.MessagesFollowing(ctx, userID, sessionID, topicID, at.after, limit)
+	case topicID > 0:
+		return store.TopicMessages(ctx, userID, topicID, at.before, limit)
+	default:
+		return store.MessagesBefore(ctx, userID, sessionID, at.before, limit)
 	}
 }
 
@@ -237,7 +285,17 @@ type chatMessagePayload struct {
 	// that this message carries. Raw so an app that predates attachments, which
 	// sends no such field, is told apart from one that sends an empty list.
 	AttachmentIDs json.RawMessage `json:"attachment_ids"`
+	// TopicID is the active topic this message belongs to. Absent, as from an
+	// app that predates topics, is a general message.
+	TopicID int64 `json:"topic_id"`
+	// ClientKey is the app's own name for this send, the same on every try of
+	// it. Absent, as from an app that predates it, every request is a new send.
+	ClientKey string `json:"client_key"`
 }
+
+// sendKeyPattern keeps a key to what an app generates, so nothing a person
+// wrote ends up in one.
+var sendKeyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 // SendChatMessage handles POST /api/chat/messages. It stores the message and
 // hands it to the user's codex session at once, or — if a reply is already
@@ -245,6 +303,10 @@ type chatMessagePayload struct {
 // answering 202 either way; the reply arrives through GET /api/chat. The
 // first message of a codex session asks for a ChatGPT sign-in, and that
 // request is the reply.
+//
+// With a client_key the answer also has "send": the key, the state the send is
+// in and whether an earlier request made it. Repeating the request then never
+// sends twice; the same key with other content is a 409 client_key_reused.
 func SendChatMessage(store *chat.Store, engine *chat.Engine) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		u, ok := auth.FromContext(r.Context())
@@ -275,21 +337,35 @@ func SendChatMessage(store *chat.Store, engine *chat.Engine) http.HandlerFunc {
 			http.Error(w, "content too long", http.StatusRequestEntityTooLarge)
 			return
 		}
-		attachments, aErr := resolveSendAttachments(r.Context(), store, engine, u.ID, ids)
-		if aErr != nil {
-			writeAttachmentError(w, aErr)
+		if !validClientKey(w, body.ClientKey) {
 			return
 		}
-		msg, queued, err := engine.Queue(r.Context(), u.ID, content, attachments...)
+		var filesErr error
+		out, err := engine.SendOnce(r.Context(), u.ID,
+			chat.SendInput{Key: body.ClientKey, TopicID: body.TopicID, Content: content, AttachmentIDs: ids},
+			func() (files []chat.Attachment, err error) {
+				files, filesErr = resolveSendAttachments(r.Context(), store, engine, u.ID, ids)
+				return files, filesErr
+			})
+		if filesErr != nil {
+			writeAttachmentError(w, filesErr)
+			return
+		}
 		if err != nil {
 			writeChatError(w, err)
 			return
 		}
-		if queued != nil {
-			writeJSON(w, http.StatusAccepted, map[string]any{"queued": queued})
-			return
+		view := map[string]any{}
+		if out.Message != nil {
+			view["message"] = out.Message
 		}
-		writeJSON(w, http.StatusAccepted, map[string]any{"message": msg})
+		if out.Queued != nil {
+			view["queued"] = out.Queued
+		}
+		if body.ClientKey != "" {
+			view["send"] = map[string]any{"client_key": body.ClientKey, "state": out.State, "replayed": out.Replayed}
+		}
+		writeJSON(w, http.StatusAccepted, view)
 	}
 }
 
@@ -417,8 +493,9 @@ func writeChatArchiveError(w http.ResponseWriter, err error) {
 func writeChatError(w http.ResponseWriter, err error) {
 	var platformErr *chat.PlatformError
 	switch {
+	case writeTopicError(w, err):
 	case errors.Is(err, chat.ErrQueueFull):
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "a message is already queued"})
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "a message is already queued", "code": "queue_full"})
 	case errors.Is(err, chat.ErrNoQueuedMessage):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no message queued"})
 	case errors.Is(err, chat.ErrBusy):

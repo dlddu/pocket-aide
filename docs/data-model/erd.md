@@ -10,13 +10,22 @@ erDiagram
     chat_messages ||--o{ chat_message_attachments : message_id
     chat_sessions ||--o{ chat_attachments : session_id
     chat_sessions ||--o{ chat_messages : session_id
+    chat_sessions ||--o{ chat_send_keys : session_id
+    chat_sessions ||--o{ chat_sends : session_id
+    chat_sessions ||--o{ chat_topics : session_id
+    chat_topic_notes ||--o{ chat_topic_note_attachments : note_id
+    chat_topics |o--o{ chat_messages : topic_id
+    chat_topics ||--o{ chat_topic_notes : topic_id
+    chat_topics ||--o{ chat_topic_tasks : topic_id
     routine_steps ||--o{ routine_step_checks : step_id
     routines ||--o{ routine_steps : routine_id
     users ||--o{ affirmations : user_id
     users ||--o{ approval_caller_keys : user_id
     users ||--o{ approval_requests : user_id
     users ||--o{ chat_attachments : user_id
+    users ||--o{ chat_sends : user_id
     users ||--o{ chat_sessions : user_id
+    users ||--o{ chat_topics : user_id
     users ||--o{ commit_status_requests : user_id
     users ||--o{ device_tokens : user_id
     users ||--o{ external_notifications : user_id
@@ -114,10 +123,16 @@ erDiagram
 | `interrupted` | INTEGER | NO |  |
 | `platform_ticket` | TEXT | NO |  |
 | `platform_seq` | INTEGER | NO |  |
+| `topic_held` | TEXT | NO |  |
+| `topic_id` | INTEGER | YES | FK → chat_topics.id |
+| `topic_kind` | TEXT | NO |  |
+| `topic_run` | INTEGER | NO |  |
 
 | 인덱스 | 컬럼 | UNIQUE | 조건 |
 | --- | --- | --- | --- |
 | `idx_chat_messages_session` | `session_id`, `id` | NO | - |
+| `idx_chat_messages_held` | `session_id`, `id` | NO | `topic_held <> ''` |
+| `idx_chat_messages_topic` | `topic_id`, `id` | NO | `topic_id IS NOT NULL` |
 
 ### `chat_message_attachments`
 
@@ -169,10 +184,137 @@ erDiagram
 | `queued_at` | INTEGER | YES |  |
 | `queued_id` | TEXT | YES |  |
 | `queued_attachments` | TEXT | YES |  |
+| `queued_topic_id` | INTEGER | YES |  |
 
 | 인덱스 | 컬럼 | UNIQUE | 조건 |
 | --- | --- | --- | --- |
 | `idx_chat_sessions_user_updated` | `user_id`, `updated_at DESC`, `id DESC` | NO | - |
+
+### `chat_send_keys`
+
+의미: [`chat.sendKey`](../../backend/internal/chat/send_keys.go)
+
+| 컬럼 | 타입 | NULL | 키 |
+| --- | --- | --- | --- |
+| `session_id` | INTEGER | NO | PK, FK → chat_sessions.id |
+| `client_key` | TEXT | NO | PK |
+| `digest` | TEXT | NO |  |
+| `send_id` | TEXT | NO |  |
+| `message_id` | INTEGER | NO |  |
+| `outcome` | TEXT | NO |  |
+| `created_at` | INTEGER | NO |  |
+
+| 인덱스 | 컬럼 | UNIQUE | 조건 |
+| --- | --- | --- | --- |
+| `UNIQUE(chat_send_keys.send_id)` | `send_id` | YES | - |
+
+### `chat_sends`
+
+의미: [`chat.openSend`](../../backend/internal/chat/sends.go)
+
+| 컬럼 | 타입 | NULL | 키 |
+| --- | --- | --- | --- |
+| `turn_key` | TEXT | YES | PK |
+| `user_id` | INTEGER | NO | FK → users.id |
+| `session_id` | INTEGER | NO | FK → chat_sessions.id |
+| `platform_session_id` | TEXT | NO |  |
+| `epoch` | TEXT | NO |  |
+| `state` | TEXT | NO |  |
+| `attempts` | INTEGER | NO |  |
+| `request` | TEXT | NO |  |
+| `created_at` | INTEGER | NO |  |
+
+| 인덱스 | 컬럼 | UNIQUE | 조건 |
+| --- | --- | --- | --- |
+| `idx_chat_sends_session` | `session_id`, `created_at` | NO | - |
+
+### `chat_topic_note_attachments`
+
+의미: [`chat.MessageAttachment`](../../backend/internal/chat/store.go)
+
+| 컬럼 | 타입 | NULL | 키 |
+| --- | --- | --- | --- |
+| `note_id` | INTEGER | NO | PK, FK → chat_topic_notes.id |
+| `position` | INTEGER | NO | PK |
+| `attachment_id` | TEXT | NO |  |
+| `filename` | TEXT | NO |  |
+| `kind` | TEXT | NO |  |
+| `bytes` | INTEGER | NO |  |
+| `sha256` | TEXT | NO |  |
+
+| 인덱스 | 컬럼 | UNIQUE | 조건 |
+| --- | --- | --- | --- |
+| `idx_chat_topic_note_attachments_attachment` | `attachment_id` | NO | - |
+
+### `chat_topic_notes`
+
+의미: [`chat.TopicNote`](../../backend/internal/chat/topics.go)
+
+| 컬럼 | 타입 | NULL | 키 |
+| --- | --- | --- | --- |
+| `id` | INTEGER | NO | PK |
+| `topic_id` | INTEGER | NO | FK → chat_topics.id |
+| `content` | TEXT | NO |  |
+| `delivered` | INTEGER | NO |  |
+| `client_key` | TEXT | NO |  |
+| `client_digest` | TEXT | NO |  |
+| `created_at` | INTEGER | NO |  |
+
+| 인덱스 | 컬럼 | UNIQUE | 조건 |
+| --- | --- | --- | --- |
+| `idx_chat_topic_notes_client_key` | `topic_id`, `client_key` | YES | `client_key <> ''` |
+| `idx_chat_topic_notes_topic` | `topic_id`, `id` | NO | - |
+
+### `chat_topic_tasks`
+
+의미: [`chat.TopicTask`](../../backend/internal/chat/topics.go)
+
+| 컬럼 | 타입 | NULL | 키 |
+| --- | --- | --- | --- |
+| `topic_id` | INTEGER | NO | PK, FK → chat_topics.id |
+| `task_id` | TEXT | NO | PK |
+| `title` | TEXT | NO |  |
+| `source` | TEXT | NO |  |
+| `run` | INTEGER | NO |  |
+| `created_at` | INTEGER | NO |  |
+
+### `chat_topics`
+
+의미: [`chat.Topic`](../../backend/internal/chat/topics.go)
+
+| 컬럼 | 타입 | NULL | 키 |
+| --- | --- | --- | --- |
+| `id` | INTEGER | NO | PK |
+| `user_id` | INTEGER | NO | FK → users.id |
+| `session_id` | INTEGER | NO | FK → chat_sessions.id |
+| `title` | TEXT | NO |  |
+| `title_source` | TEXT | NO |  |
+| `state` | TEXT | NO |  |
+| `position` | INTEGER | NO |  |
+| `needs_context` | INTEGER | NO |  |
+| `told_session` | TEXT | NO |  |
+| `summary_agreed` | TEXT | NO |  |
+| `summary_result` | TEXT | NO |  |
+| `summary_open` | TEXT | NO |  |
+| `summary_next` | TEXT | NO |  |
+| `summary_message_id` | INTEGER | NO |  |
+| `proposal` | TEXT | NO |  |
+| `investigation_state` | TEXT | NO |  |
+| `investigation_run` | INTEGER | NO |  |
+| `investigation_question` | TEXT | NO |  |
+| `investigation_result` | TEXT | NO |  |
+| `investigation_at` | INTEGER | NO |  |
+| `client_key` | TEXT | NO |  |
+| `client_digest` | TEXT | NO |  |
+| `rev` | INTEGER | NO |  |
+| `created_at` | INTEGER | NO |  |
+| `updated_at` | INTEGER | NO |  |
+
+| 인덱스 | 컬럼 | UNIQUE | 조건 |
+| --- | --- | --- | --- |
+| `idx_chat_topics_client_key` | `user_id`, `client_key` | YES | `client_key <> ''` |
+| `idx_chat_topics_one_active` | `user_id` | YES | `state = 'active'` |
+| `idx_chat_topics_user_state` | `user_id`, `state`, `position`, `id` | NO | - |
 
 ### `commit_status_requests`
 

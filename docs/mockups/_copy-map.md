@@ -38,25 +38,25 @@ last_updated: 2026-12-13
 
 > **2026-12-17 탭 개정 drift**: `tokens.md` §7 하단 노출이 채팅 · 승인 · 세션 · 알림 기록 · 더 보기로 바뀌면서 탭바가 있는 12장의 탭 라벨 텍스트 노드가 함께 바뀌었다(`다짐`·`PR 모니터` 가 빠지고 `채팅`·`알림 기록` 이 들어왔다). 표 A 의 `PR 모니터` 근거만 이 PR 에서 고쳤고, 표 B 의 탭 라벨 행과 행 수는 이 표를 기계로 다시 세우는 reconciler 패스의 몫으로 남겼다 — 이 단락이 지워질 때까지 표 B 탭 라벨 행은 낡은 것으로 읽는다.
 
-남은 카피 drift: 표 A `구현 대기` 5행 · `목업 대기` 22행, 표 B `구현 대기` 23행. (같은 차이가 양쪽 표에 한 행씩 나올 수 있다.)
+남은 카피 drift: 표 A `구현 대기` 5행 · `목업 대기` 67행, 표 B `구현 대기` 23행. (같은 차이가 양쪽 표에 한 행씩 나올 수 있다.)
 
 | 표 | 판정 | 행 수 |
 |---|---|---|
-| A | 일치 | 212 |
-| A | 데이터 | 13 |
-| A | 비표시 | 46 |
+| A | 일치 | 269 |
+| A | 데이터 | 14 |
+| A | 비표시 | 79 |
 | A | 기준 4 | 5 |
 | A | 구현 대기 | 5 |
-| A | 목업 대기 | 22 |
-| B | 일치 | 279 |
-| B | 외부 | 131 |
-| B | 예시 데이터 | 202 |
-| B | 목업 전용 | 172 |
+| A | 목업 대기 | 67 |
+| B | 일치 | 349 |
+| B | 외부 | 137 |
+| B | 예시 데이터 | 233 |
+| B | 목업 전용 | 197 |
 | B | 미구현 영역 | 12 |
 | B | 기준 4 | 4 |
 | B | 구현 대기 | 23 |
 
-## 표 A — 정방향 (구현 리터럴 → 목업) · 303행
+## 표 A — 정방향 (구현 리터럴 → 목업) · 439행
 
 | 구현 파일 | 리터럴 | 판정 | 근거 |
 |---|---|---|---|
@@ -173,6 +173,142 @@ last_updated: 2026-12-13
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `ChatGPT 계정의 Codex가 답해요` | 목업 대기 | 입력창 아래 안내 줄 — 목업의 음성 안내 자리(`_deviations.md` S11) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `stop-` | 비표시 | 그만두기 의사의 멱등 키 접두사(`newStopIntentKey()`) — 화면에 글자로 그려지지 않는다(PRD-1 AC12 「같은 의사를 두 번 전하지 않는다」) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `진행 중인 요청 그만두기` | 비표시 | 헤더 정지 버튼의 접근성 설명(`description =`) — 글자로 그려지지 않는다(헤더 원형 버튼 개수 차이는 `_deviations.md` S13) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `아직 이 주제로 나눈 대화가 없어요.` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `older` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `사전 조사 결과\n` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `newer` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `이후 대화 더 보기` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `접수 확인 안 됨` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `보내지 못함` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `다시 확인` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `메모로 남겨요 — 시작하기 전까지 AI에게 전달하지 않아요` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `마무리한 주제예요 — 이어서 말하려면 다시 시작해 주세요` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `접수를 확인하지 못한 메시지가 있어요 — 다시 확인하거나 취소해 주세요` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `보내지 못한 메시지가 있어요 — 다시 확인하거나 취소해 주세요` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `다른 대화의 메시지가 기다리고 있어요 — 나간 뒤에 보낼 수 있어요` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `chat.composer.attach.camera` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `chat.composer.attach.gallery` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `chat.composer.attach.files` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `주제＋` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `chat.composer.topic` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `메모를 입력하세요` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `다른 방법으로 보내기` | 비표시 | 길게 누르기의 낭독 라벨(`onLongClickLabel`) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `메모 남기기` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `일반 대화로 한 번 보내기` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `chat.send.general` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `새 주제로 등록` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `chat.send.topic` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `다음 순서로 등록` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `chat.send.next` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `기한이 지난 첨부 제거: ` | 비표시 | `contentDescription` 낭독 라벨 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `기한이 지나 다시 골라 주세요` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `전달 전 메모 $it` | 목업 대기 | 목업에는 앞뒤 값과 이어 붙인 한 줄로 그렸다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `작업 $it` | 목업 대기 | 목업에는 앞뒤 값과 이어 붙인 한 줄로 그렸다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `검토 기다림 $it` | 목업 대기 | 목업에는 앞뒤 값과 이어 붙인 한 줄로 그렸다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `마무리 제안` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | ` · ` | 목업 대기 | 목업에는 앞뒤 값과 이어 붙인 한 줄로 그렸다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `queued` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `조사 대기 중` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `running` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `조사 중` | 목업 대기 | 목업에는 앞뒤 값과 이어 붙인 한 줄로 그렸다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `failed` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `조사 실패` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `조사 완료` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `제목 만드는 중` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `전체 대화 · 새 답 ${state.elsewhere}` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `전체 대화` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `지금 주제: ` | 목업 대기 | 목업에는 앞뒤 값과 이어 붙인 한 줄로 그렸다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | ` · 새 답 ${state.unread.size}` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `주제 목록 · 대기 ${status.waiting} · 보류 ${status.held}$unread` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `자세히` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `AI가 이 주제를 마무리하자고 해요.` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `chat.topic.proposal` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `마무리` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `계속하기` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `다음 주제: ${next.named()}` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `chat.topic.next` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `시작` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `chat.topic.notice` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `chat.topic.error` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `닫기` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `다시 시작` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `보류` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `대기로` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `보관함` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `주제 목록` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `주제＋` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `제목·메모·요약에서 찾기` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `chat.shelf.search` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `chat.shelf.error` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `불러오는 중이에요.` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `찾는 주제가 없어요.` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `마무리한 주제가 여기에 모여요.` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `등록한 주제가 없어요.` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `주제 보기` | 비표시 | 누르는 동작의 낭독 라벨(`onClickLabel`) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | ` · 새 답` | 목업 대기 | 목업에는 앞뒤 값과 이어 붙인 한 줄로 그렸다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `≡ 끌어서 순서 바꾸기` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `위로` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `아래로` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `주제 등록` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `시작하기 전까지 AI에게 전달하지 않아요.` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `제목 (비우면 자동으로 지어요)` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `chat.register.title` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `메모` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `chat.register.note` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `카메라` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `chat.register.camera` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `갤러리` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `chat.register.gallery` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `파일` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `chat.register.files` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `다음 순서로 (맨 앞에 등록)` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `chat.register.front` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `사전 조사 (읽기만 해요)` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `chat.register.investigate` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `저장 중` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `등록` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `chat.register.save` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `취소` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `진행 중인 주제를 어떻게 할까요?` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `「${switching.activeTitle.ifBlank { "지금 주제" }}」을 정하면 ` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `「${switching.title.ifBlank { "고른 주제" }}」을 시작해요.` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `마무리하고 시작` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `보류하고 시작` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `대기로 돌리고 시작` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `주제 제목` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `chat.topic.rename` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `제목 바꾸기` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `요약 (그 뒤로 대화가 더 있었어요)` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `요약` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `합의` | 목업 대기 | 목업에는 앞뒤 값과 이어 붙인 한 줄로 그렸다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `결과` | 목업 대기 | 목업에는 앞뒤 값과 이어 붙인 한 줄로 그렸다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `미결` | 목업 대기 | 목업에는 앞뒤 값과 이어 붙인 한 줄로 그렸다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `다음` | 목업 대기 | 목업에는 앞뒤 값과 이어 붙인 한 줄로 그렸다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `$name: $text` | 데이터 | 런타임 값의 서식 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `사전 조사` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `물어본 것: ${look.question}` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `무엇을 조사할까요? (비워도 돼요)` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `chat.topic.question` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `읽기만 하는 조사 시작` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `다시 조사` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `AI에게 전달했어요` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `아직 전달하지 않았어요` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `chat.topic.sheet.error` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `관련 작업` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `검토를 기다리고 있어요` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `열기` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `다른 주제로 옮기기` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `연결 해제` | 일치 | `screen-chat-topics` 에 같은 텍스트 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `어느 주제로 옮길까요? 다른 주제에 이어 둔 것은 그대로예요.` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `작업 목록을 읽지 못했어요. 이어 둔 작업은 그대로예요.` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `연결할 작업 찾기` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `chat.topic.task.search` | 비표시 | 테스트 태그·서버 상태 값 — 화면에 그려지지 않는다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `작업 목록을 불러오는 중이에요.` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `찾는 작업이 없어요.` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `더 연결할 작업이 없어요.` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `＋ ` | 목업 대기 | 목업에는 앞뒤 값과 이어 붙인 한 줄로 그렸다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `작업 더 보기` | 목업 대기 | 목업에 없는 상태의 문구 |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatTopicViews.kt` | `주제: ${topic.named()} · ${topic.stateLabel}` | 목업 대기 | 목업에 없는 상태의 문구 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationDetailSheet.kt` | `닫기` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationDetailSheet.kt` | `보낸 호출자` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationDetailSheet.kt` | `caller` | 비표시 | `MetaRow`·`CallerChip` 의 태그 인자 — 테스트 식별자 접미사 |
@@ -364,7 +500,7 @@ last_updated: 2026-12-13
 | `android/app/src/main/java/com/dlddu/pocketaide/widget/PocketAideWidget.kt` | `${UpcomingEvents.startLabel(event, entry.date)} ${event.title}` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/widget/WidgetHeaderLayout.kt` | `${UpcomingEvents.startLabel(event, now)} ${event.title}` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
 
-## 표 B — 역방향 (목업 텍스트 → 구현) · 819행
+## 표 B — 역방향 (목업 텍스트 → 구현) · 951행
 
 | 목업 | 텍스트 | 판정 | 근거 |
 |---|---|---|---|
@@ -602,6 +738,138 @@ last_updated: 2026-12-13
 | `screen-chat-text` | `PRD-1 · AC1 텍스트 송수신, AC2 음성 모드 진입(우측 하단 버튼), AC4 세션 헤더 — 일자/메시지 수 표시` | 목업 전용 | 갤러리 크롬·프레임 캡션·상태바 |
 | `screen-chat-text` | `오류 — 로그인 슬롯 소진` | 목업 전용 | 갤러리 크롬·프레임 캡션·상태바 |
 | `screen-chat-text` | `로그인 슬롯이 모두 사용 중이에요. 다른 세션이 끝난 뒤 다시 시도해 주세요.` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/chat/Chat.kt` | 대응 파일이 아닌 Kotlin 파일 `Chat.kt` 의 리터럴(오류 분류 문구) |
+| `screen-chat-topics` | `← 모든 목업` | 목업 전용 | 갤러리 크롬(목업 목록 링크·번호 제목) |
+| `screen-chat-topics` | `/` | 목업 전용 | 갤러리 크롬(목업 목록 링크·번호 제목) |
+| `screen-chat-topics` | `01-1 · AI 채팅 — 주제` | 목업 전용 | 갤러리 크롬(목업 목록 링크·번호 제목) |
+| `screen-chat-topics` | `9:41` | 목업 전용 | 기기 상태바 |
+| `screen-chat-topics` | `AI 채팅` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `다음 배포 준비` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `3개의 메시지` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `결제 오류 원인` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `진행 중 · 작업 1 · 검토 기다림 1` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `전체 대화 · 새 답 1` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `주제 목록 · 대기 2 · 보류 1` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `보류` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `대기로` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `마무리` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `자세히` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `AI가 이 주제를 마무리하자고 해요.` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `계속하기` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `어제 결제 실패가 늘었는데 어디부터 볼까?` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `실패가 한 카드사에 몰려 있어요. 응답 시간부터 비교해 볼게요.` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `응답 시간 그래프도 같이 보여 줘` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `카메라` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `갤러리` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `파일` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `주제＋` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `메시지를 입력하세요` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `보내기` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `↑` | 목업 전용 | 구현은 아이콘으로 그린다 |
+| `screen-chat-topics` | `ChatGPT 계정의 Codex가 답해요` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `채팅` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 하단 탭 라벨 |
+| `screen-chat-topics` | `승인` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 하단 탭 라벨 |
+| `screen-chat-topics` | `세션` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 하단 탭 라벨 |
+| `screen-chat-topics` | `알림 기록` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 하단 탭 라벨 |
+| `screen-chat-topics` | `더 보기` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/ui/RootTab.kt` | 하단 탭 라벨 |
+| `screen-chat-topics` | `일반 대화로 한 번 보내기` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `새 주제로 등록` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `다음 순서로 등록` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `PRD-1 · AC17, AC19 — 주제 대화, 마무리 제안, 보내기 길게 누르기` | 목업 전용 | 프레임 설명 |
+| `screen-chat-topics` | `0개의 메시지` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `로그 보관 기간` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `보류 · 전달 전 메모 1` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `전체 대화` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `지금 주제: 결제 오류 원인` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `다시 시작` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `아직 이 주제로 나눈 대화가 없어요.` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `메모를 입력하세요` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `메모 남기기` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `메모로 남겨요 — 시작하기 전까지 AI에게 전달하지 않아요` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `PRD-1 · AC18 — 보류 주제에는 메모만 남긴다` | 목업 전용 | 프레임 설명 |
+| `screen-chat-topics` | `주제 목록` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `보관함` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `닫기` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `배포 순서 정리` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `대기 · 전달 전 메모 2 · 조사 완료` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `≡ 끌어서 순서 바꾸기` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `아래로` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `요금제 비교` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `대기 · 조사 중` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `위로` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `보류 · 새 답` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `PRD-1 · AC19 — 주제 목록과 순서` | 목업 전용 | 프레임 설명 |
+| `screen-chat-topics` | `제목·메모·요약에서 찾기` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `알림 묶음 기준` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `마무리 · 작업 1` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `같은 작업의 알림은 한 줄로 묶는다` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `백업 주기` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `매일 새벽에 한 번` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `PRD-1 · AC19 — 보관함과 찾기` | 목업 전용 | 프레임 설명 |
+| `screen-chat-topics` | `진행 중인 주제를 어떻게 할까요?` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `「결제 오류 원인」을 정하면 「배포 순서 정리」을 시작해요.` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `마무리하고 시작` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `보류하고 시작` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `대기로 돌리고 시작` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `취소` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `PRD-1 · AC19 — 바꿀 때의 선택` | 목업 전용 | 프레임 설명 |
+| `screen-chat-topics` | `주제 등록` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `시작하기 전까지 AI에게 전달하지 않아요.` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `제목 (비우면 자동으로 지어요)` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `지난달 결제 실패 건수와 비교하기` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `다음 순서로 (맨 앞에 등록)` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `사전 조사 (읽기만 해요)` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `등록` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `PRD-1 · AC18 — 등록창` | 목업 전용 | 프레임 설명 |
+| `screen-chat-topics` | `요약 (그 뒤로 대화가 더 있었어요)` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `합의: 서버를 먼저 올린다` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `결과: 시험 환경에서 확인했다` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `미결: 앱 심사 일정` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `다음: 심사 결과를 보고 날짜를 정한다` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `사전 조사` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `조사 완료` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `물어본 것: 지난 배포에서 걸린 시간` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `지난 세 번은 서버부터 앱까지 하루가 걸렸어요.` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `무엇을 조사할까요? (비워도 돼요)` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `다시 조사` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `메모` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `서버 먼저, 앱은 다음 날` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `아직 전달하지 않았어요` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `관련 작업` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `배포 절차 문서 고치기` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `검토를 기다리고 있어요` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `열기` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `다른 주제로 옮기기` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `연결 해제` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `＋ 앱 심사 일정 확인` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `PRD-1 · AC18, AC19, AC20 — 주제 상세` | 목업 전용 | 프레임 설명 |
+| `screen-chat-topics` | `200개의 메시지` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `이전 대화 더 보기` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `지난봄에 정한 백업 주기가 뭐였지?` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `매일 새벽에 한 번이에요. 한 달 치를 남기기로 했어요.` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `그럼 그대로 두자` | 예시 데이터 | 주제·대화·작업의 예시 내용과 그 상태 조합 |
+| `screen-chat-topics` | `이후 대화 더 보기` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `맨 아래로` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `↓` | 목업 전용 | 구현은 아이콘으로 그린다 |
+| `screen-chat-topics` | `PRD-1 · AC13 — 아주 앞을 읽던 자리` | 목업 전용 | 프레임 설명 |
+| `screen-chat-topics` | `다음 주제: 배포 순서 정리` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `시작` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `PRD-1 · AC17, AC19 — 넓은 화면: 목록과 대화를 나란히` | 목업 전용 | 프레임 설명 |
+| `screen-chat-topics` | `넓은 화면 · 다크` | 목업 전용 | 프레임 설명 |
+| `screen-chat-topics` | `주제 대화 · 다크` | 목업 전용 | 프레임 설명 |
+| `screen-chat-topics` | `주제 목록 · 다크` | 목업 전용 | 프레임 설명 |
+| `screen-chat-topics` | `등록창 · 다크` | 목업 전용 | 프레임 설명 |
+| `screen-chat-topics` | `주제 상세 · 다크` | 목업 전용 | 프레임 설명 |
+| `screen-chat-topics` | `폭 320 · 큰 글씨: 헤더 버튼은 제목 아래로 내려가고, 주제 줄은 대화와 나눠 쓰는 높이의 40%까지 차지하고 그 안에서 스크롤한다` | 목업 전용 | 프레임 설명 |
+| `screen-chat-topics` | `작은 화면 · 키보드가 올라온 높이: 모니터 줄·헤더·주제 줄이 한 덩어리로 스크롤되고 대화와 입력창이 남는다` | 목업 전용 | 프레임 설명 |
+| `screen-chat-topics` | `진행 중인 요청 그만두기` | 일치 | `chat/ChatScreen.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `대화 동기화` | 일치 | `chat/ChatScreen.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `스킬 새로고침` | 일치 | `chat/ChatScreen.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `이 대화를 맡은 세션 아카이브` | 일치 | `chat/ChatScreen.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `모니터 대기 중` | 외부 `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatMonitorPanel.kt` | 채팅 위의 모니터 줄 |
+| `screen-chat-topics` | `PA` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
+| `screen-chat-topics` | `폭 320 · 큰 글씨: 주제 목록` | 목업 전용 | 프레임 설명 |
+| `screen-chat-topics` | `폭 320 · 큰 글씨: 바꿀 때의 선택` | 목업 전용 | 프레임 설명 |
+| `screen-chat-topics` | `폭 320 · 큰 글씨: 등록창` | 목업 전용 | 프레임 설명 |
 | `screen-device-name` | `← 모든 목업` | 목업 전용 | 갤러리 크롬(목업 목록 링크·번호 제목) |
 | `screen-device-name` | `/` | 목업 전용 | 갤러리 크롬(목업 목록 링크·번호 제목) |
 | `screen-device-name` | `17 · 기기 이름 시트` | 목업 전용 | 갤러리 크롬(목업 목록 링크·번호 제목) |

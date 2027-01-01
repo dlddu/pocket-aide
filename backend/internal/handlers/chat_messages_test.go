@@ -31,6 +31,12 @@ import (
 // conversation grow under a reader.
 func newPagedChatRouter(t *testing.T, messages int) (http.Handler, *chat.Store, []int64) {
 	t.Helper()
+	router, store, _, ids := newPagedChat(t, messages)
+	return router, store, ids
+}
+
+func newPagedChat(t *testing.T, messages int) (http.Handler, *chat.Store, *sql.DB, []int64) {
+	t.Helper()
 	conn, err := db.Open(filepath.Join(t.TempDir(), "chat.db"))
 	if err != nil {
 		t.Fatalf("db open: %v", err)
@@ -43,7 +49,7 @@ func newPagedChatRouter(t *testing.T, messages int) (http.Handler, *chat.Store, 
 	r := chi.NewRouter()
 	r.Get("/api/chat", handlers.GetChat(store, chat.NewEngine(store, nil, nil), chat.NewPresence()))
 	r.Get("/api/chat/messages", handlers.GetChatMessages(store))
-	return r, store, seedConversation(t, conn, store, 1, messages)
+	return r, store, conn, seedConversation(t, conn, store, 1, messages)
 }
 
 // appendTo adds one message to userID's conversation and returns its id.
@@ -72,12 +78,16 @@ func seedConversation(t *testing.T, conn *sql.DB, store *chat.Store, userID int6
 		if err != nil {
 			t.Fatalf("conversation: %v", err)
 		}
+		tx, err := conn.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
 		for i := 1; i <= count; i++ {
 			role, content := "user", fmt.Sprintf("사용자 %d 의 %d 번째", user, i)
 			if i%2 == 0 {
 				role = "assistant"
 			}
-			res, err := conn.Exec(
+			res, err := tx.Exec(
 				`INSERT INTO chat_messages (session_id, role, content) VALUES (?, ?, ?)`,
 				conv.ID, role, content)
 			if err != nil {
@@ -91,6 +101,9 @@ func seedConversation(t *testing.T, conn *sql.DB, store *chat.Store, userID int6
 				ids = append(ids, id)
 			}
 		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return ids
 }
@@ -103,6 +116,7 @@ type messagePage struct {
 	} `json:"messages"`
 	HasMore    bool  `json:"has_more"`
 	PrevCursor int64 `json:"prev_cursor"`
+	HasNewer   bool  `json:"has_newer"`
 }
 
 func (p messagePage) ids() []int64 {
@@ -333,6 +347,44 @@ func TestChatMessages_APageOfThePastCarriesNoProgress(t *testing.T) {
 	for _, field := range []string{"pending", "queued", "conversation"} {
 		if strings.Contains(body, field) {
 			t.Fatalf("a page of the past carries %q: %s", field, body)
+		}
+	}
+}
+
+// A reading left thousands of messages back is one read away, and goes on in
+// both directions from there.
+func TestChatMessages_AroundAReadingFarBack(t *testing.T) {
+	router, _, conn, ids := newPagedChat(t, 2500)
+	page := readPage(t, router, fmt.Sprintf("/api/chat/messages?around=%d&limit=10", ids[100]), 1)
+	if !sameIDs(page.ids(), ids[95:106]) || !page.HasMore || page.PrevCursor != ids[95] || !page.HasNewer {
+		t.Fatalf("around = %v %+v", page.ids(), page)
+	}
+	page = readPage(t, router, fmt.Sprintf("/api/chat/messages?after=%d&limit=10", ids[105]), 1)
+	if !sameIDs(page.ids(), ids[106:116]) || !page.HasNewer || page.HasMore {
+		t.Fatalf("after = %v %+v", page.ids(), page)
+	}
+	page = readPage(t, router, fmt.Sprintf("/api/chat/messages?after=%d&limit=10", ids[2494]), 1)
+	if !sameIDs(page.ids(), ids[2495:]) || page.HasNewer {
+		t.Fatalf("the last page = %v %+v", page.ids(), page)
+	}
+	for i, want := range map[int][]int64{0: ids[:6], 2499: ids[2494:]} {
+		page = readPage(t, router, fmt.Sprintf("/api/chat/messages?around=%d&limit=10", ids[i]), 1)
+		if !sameIDs(page.ids(), want) || page.HasMore == (i == 0) || page.HasNewer == (i != 0) {
+			t.Fatalf("around the edge %d = %v %+v", i, page.ids(), page)
+		}
+	}
+
+	if _, err := conn.Exec(`DELETE FROM chat_messages WHERE id = ?`, ids[100]); err != nil {
+		t.Fatal(err)
+	}
+	for user, id := range map[int64]int64{1: ids[100], 2: ids[101]} {
+		if rec := chatDo(t, router, http.MethodGet, fmt.Sprintf("/api/chat/messages?around=%d", id), nil, user); rec.Code != http.StatusNotFound {
+			t.Fatalf("user %d around %d = %d %s, want 404", user, id, rec.Code, rec.Body)
+		}
+	}
+	for _, q := range []string{"around=x", "around=-1", "before=5&after=3", "around=5&before=9"} {
+		if rec := chatDo(t, router, http.MethodGet, "/api/chat/messages?"+q, nil, 1); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s = %d, want 400", q, rec.Code)
 		}
 	}
 }

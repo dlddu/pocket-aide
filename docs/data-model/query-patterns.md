@@ -90,17 +90,17 @@
 | Q-80 | `update mail_accounts \| eq(id, user_id) \| - \| -` | PK(mail_accounts) | `backend/internal/mail/store.go::Store::ReplacePassword`, `backend/internal/mail/store.go::Store::SetNeedsReconnect` |
 | Q-81 | `delete mail_accounts \| eq(id, user_id) \| - \| -` | PK(mail_accounts) | `backend/internal/mail/store.go::Store::Delete` |
 | Q-90 | `insert chat_sessions \| - \| - \| -` | — | `backend/internal/chat/store.go::Store::CreateSession` |
-| Q-91 | `select chat_sessions \| eq(id, user_id) \| - \| -` | PK(chat_sessions) | `backend/internal/chat/attachments.go::Attachments::ownedSession`, `backend/internal/chat/store.go::Store::GetQueued`, `backend/internal/chat/store.go::Store::GetSession`, `backend/internal/chat/store.go::Store::TakeQueued`, `backend/internal/chat/store.go::Store::appendMessage` |
+| Q-91 | `select chat_sessions \| eq(id, user_id) \| - \| -` | PK(chat_sessions) | `backend/internal/chat/attachments.go::Attachments::ownedSession`, `backend/internal/chat/store.go::Store::GetSession`, `backend/internal/chat/store.go::Store::appendMessageWith` |
 | Q-92 | `select chat_sessions \| eq(user_id) \| - \| order(updated_at desc, id desc)` | idx_chat_sessions_user_updated | `backend/internal/chat/store.go::Store::Conversation` |
-| Q-93 | `update chat_sessions \| eq(id) \| - \| -` | PK(chat_sessions) | `backend/internal/chat/store.go::Store::appendMessage` |
-| Q-94 | `insert chat_messages \| - \| - \| -` | — | `backend/internal/chat/store.go::Store::appendMessage` |
-| Q-95 | `select chat_messages \| eq(id) \| - \| -` | PK(chat_messages) | `backend/internal/chat/store.go::Store::appendMessage` |
+| Q-93 | `update chat_sessions \| eq(id) \| - \| -` | PK(chat_sessions) | `backend/internal/chat/store.go::Store::appendMessageWith` |
+| Q-94 | `insert chat_messages \| - \| - \| -` | — | `backend/internal/chat/store.go::Store::appendMessageWith` |
+| Q-95 | `select chat_messages \| eq(id) \| - \| -` | PK(chat_messages) | `backend/internal/chat/store.go::Store::appendMessageWith` |
 | Q-114 | `select chat_messages \| eq(session_id) \| - \| order(id desc)` | idx_chat_messages_session | `backend/internal/chat/store.go::Store::LatestMessages` |
-| Q-105 | `select chat_messages \| eq(session_id) \| range(id) \| order(id asc)` | idx_chat_messages_session | `backend/internal/chat/store.go::Store::MessagesAfter` |
+| Q-105 | `select chat_messages \| eq(session_id) \| range(id) \| order(id asc)` | idx_chat_messages_session | `backend/internal/chat/store.go::Store::MessagesAfter`, `backend/internal/chat/store.go::Store::MessagesFollowing` |
 | Q-115 | `select chat_messages \| eq(session_id) \| range(id) \| order(id desc)` | idx_chat_messages_session | `backend/internal/chat/store.go::Store::MessagesBefore` |
 | Q-107 | `select chat_messages \| eq(id, session_id) \| - \| -` | PK(chat_messages) | `backend/internal/chat/store.go::Store::Request` |
 | Q-108 | `select chat_messages \| eq(role, session_id) \| - \| order(id desc)` | idx_chat_messages_session | `backend/internal/chat/store.go::Store::RequestsWithReceipt` |
-| Q-97 | `update chat_sessions \| eq(id, user_id) \| - \| -` | PK(chat_sessions) | `backend/internal/chat/store.go::Store::SetQueued`, `backend/internal/chat/store.go::Store::TakeQueued`, `backend/internal/chat/store.go::Store::setPlatform` |
+| Q-97 | `update chat_sessions \| eq(id, user_id) \| - \| -` | PK(chat_sessions) | `backend/internal/chat/store.go::Store::setPlatform`, `backend/internal/chat/store.go::Store::setQueued` |
 | Q-98 | `insert commit_status_requests \| - \| - \| -` | — | `backend/internal/commitstatus/store.go::Store::Create` |
 | Q-99 | `select approval_caller_keys,commit_status_requests \| eq(approval_caller_keys.id=commit_status_requests.caller_key_id, commit_status_requests.id, commit_status_requests.user_id) \| - \| -` | approval_caller_keys: PK(approval_caller_keys); commit_status_requests: PK(commit_status_requests) | `backend/internal/commitstatus/store.go::Store::Get` |
 | Q-100 | `select approval_caller_keys,commit_status_requests \| eq(approval_caller_keys.id=commit_status_requests.caller_key_id, commit_status_requests.status, commit_status_requests.user_id) \| - \| order(commit_status_requests.created_at desc, commit_status_requests.id desc)` | approval_caller_keys: PK(approval_caller_keys); commit_status_requests: idx_commit_status_requests_user_status_created | `backend/internal/commitstatus/store.go::Store::ListPending` |
@@ -109,15 +109,74 @@
 | Q-119 | `insert approval_caller_keys,commit_status_requests \| eq(approval_caller_keys.id, approval_caller_keys.user_id, commit_status_requests.context, commit_status_requests.owner, commit_status_requests.repo, commit_status_requests.sha, commit_status_requests.status, commit_status_requests.user_id) \| - \| -` | approval_caller_keys: PK(approval_caller_keys); commit_status_requests: idx_commit_status_requests_user_status_created | `backend/internal/commitstatus/store.go::Store::CreateForTarget` |
 | Q-116 | `select approval_caller_keys,commit_status_requests \| eq(approval_caller_keys.id=commit_status_requests.caller_key_id, commit_status_requests.owner, commit_status_requests.repo, commit_status_requests.status, commit_status_requests.user_id) \| - \| order(commit_status_requests.created_at desc, commit_status_requests.id desc)` | approval_caller_keys: PK(approval_caller_keys); commit_status_requests: idx_commit_status_requests_user_status_created | `backend/internal/commitstatus/store.go::Store::PendingForRepository` |
 | Q-117 | `select approval_caller_keys,commit_status_requests \| eq(approval_caller_keys.id=commit_status_requests.caller_key_id, commit_status_requests.context, commit_status_requests.owner, commit_status_requests.repo, commit_status_requests.sha, commit_status_requests.status, commit_status_requests.user_id) \| - \| order(commit_status_requests.created_at desc, commit_status_requests.id desc)` | approval_caller_keys: PK(approval_caller_keys); commit_status_requests: idx_commit_status_requests_user_status_created | `backend/internal/commitstatus/store.go::Store::ForTarget`, `backend/internal/commitstatus/store.go::Store::PendingForTarget` |
-| Q-104 | `update chat_sessions \| eq(id, queued_id, user_id) \| - \| -` | PK(chat_sessions) | `backend/internal/chat/store.go::Store::ClearQueued` |
+| Q-104 | `update chat_sessions \| eq(id, queued_id, user_id) \| - \| -` | PK(chat_sessions) | `backend/internal/chat/store.go::clearWaiting` |
 | Q-109 | `insert chat_attachments \| - \| - \| -` | — | `backend/internal/chat/attachments.go::Attachments::Put` |
 | Q-110 | `select chat_attachments \| eq(id) \| - \| -` | PK(chat_attachments) | `backend/internal/chat/attachments.go::Attachments::Put`, `backend/internal/chat/attachments.go::Attachments::sweepOrphans` |
 | Q-111 | `select chat_attachments \| eq(id, session_id, user_id) \| - \| -` | PK(chat_attachments) | `backend/internal/chat/attachments.go::Attachments::Delete`, `backend/internal/chat/attachments.go::Attachments::Resolve` |
-| Q-112 | `select chat_attachments \| - \| range(created_at) \| -` | idx_chat_attachments_created | `backend/internal/chat/attachments.go::Attachments::Prune` |
 | Q-113 | `delete chat_attachments \| eq(id) \| - \| -` | PK(chat_attachments) | `backend/internal/chat/attachments.go::Attachments::Delete`, `backend/internal/chat/attachments.go::Attachments::Prune`, `backend/internal/chat/attachments.go::Attachments::Put` |
-| Q-120 | `insert chat_message_attachments \| - \| - \| -` | — | `backend/internal/chat/store.go::Store::appendMessage` |
+| Q-120 | `insert chat_message_attachments \| - \| - \| -` | — | `backend/internal/chat/store.go::Store::appendMessageWith` |
 | Q-121 | `select chat_message_attachments,chat_messages \| eq(chat_message_attachments.message_id, chat_messages.session_id) \| range(chat_messages.id) \| order(chat_message_attachments.message_id asc, chat_message_attachments.position asc)` | chat_message_attachments: PK(chat_message_attachments); chat_messages: idx_chat_messages_session | `backend/internal/chat/store.go::loadAttachments` |
 | Q-122 | `select chat_message_attachments \| eq(message_id) \| - \| order(position asc)` | PK(chat_message_attachments) | `backend/internal/chat/store.go::loadMessageAttachments` |
+| Q-123 | `select chat_attachments,chat_topic_note_attachments,chat_topic_notes \| eq(chat_attachments.id=chat_topic_note_attachments.attachment_id, chat_topic_note_attachments.note_id=chat_topic_notes.id, chat_topic_notes.delivered) \| range(chat_attachments.created_at) \| -` | chat_attachments: idx_chat_attachments_created; chat_topic_note_attachments: idx_chat_topic_note_attachments_attachment; chat_topic_notes: PK(chat_topic_notes) | `backend/internal/chat/attachments.go::Attachments::Prune` |
+| Q-124 | `delete chat_sends \| eq(turn_key) \| - \| -` | PK(chat_sends) | `backend/internal/chat/send_keys.go::Store::closeSteer`, `backend/internal/chat/send_keys.go::Store::giveUpSend`, `backend/internal/chat/send_keys.go::Store::recordSteer`, `backend/internal/chat/sends.go::Store::dropSend` |
+| Q-125 | `update chat_send_keys \| eq(outcome, send_id) \| - \| -` | UNIQUE(chat_send_keys.send_id) | `backend/internal/chat/send_keys.go::Store::giveUpSend` |
+| Q-126 | `insert chat_sends,chat_sessions \| eq(chat_sends.session_id=chat_sessions.id, chat_sessions.id) \| - \| -` | chat_sends: idx_chat_sends_session; chat_sessions: PK(chat_sessions) | `backend/internal/chat/send_keys.go::Store::openSteer` |
+| Q-127 | `insert chat_send_keys \| - \| - \| -` | — | `backend/internal/chat/send_keys.go::Store::saveSendKey` |
+| Q-128 | `select chat_send_keys \| eq(client_key, session_id) \| - \| -` | PK(chat_send_keys) | `backend/internal/chat/send_keys.go::Store::sendKey` |
+| Q-129 | `update chat_send_keys \| eq(send_id) \| - \| -` | UNIQUE(chat_send_keys.send_id) | `backend/internal/chat/send_keys.go::answerKey`, `backend/internal/chat/store.go::Store::ClearQueued` |
+| Q-130 | `select chat_messages \| eq(session_id) \| - \| order(id asc)` | idx_chat_messages_held | `backend/internal/chat/sends.go::Store::heldReplies` |
+| Q-131 | `update chat_messages \| eq(id, platform_seq, session_id, topic_id) \| - \| -` | PK(chat_messages), idx_chat_messages_held | `backend/internal/chat/sends.go::Store::holdReport` |
+| Q-132 | `select chat_sends \| eq(session_id, user_id) \| - \| order(created_at asc, rowid asc)` | idx_chat_sends_session | `backend/internal/chat/sends.go::Store::openSends` |
+| Q-133 | `update chat_messages \| eq(interrupted, platform_seq, role, session_id, topic_id) \| - \| -` | idx_chat_messages_held | `backend/internal/chat/sends.go::Store::recordSend` |
+| Q-134 | `delete chat_sends \| eq(session_id, turn_key, user_id) \| - \| -` | PK(chat_sends) | `backend/internal/chat/sends.go::Store::recordSend` |
+| Q-135 | `update chat_sends \| eq(turn_key) \| - \| -` | PK(chat_sends) | `backend/internal/chat/sends.go::Store::refuseSend` |
+| Q-136 | `update chat_messages \| eq(id) \| - \| -` | PK(chat_messages) | `backend/internal/chat/sends.go::Store::releaseReply` |
+| Q-137 | `update chat_sends,chat_sessions \| eq(chat_sends.turn_key, chat_sends.user_id, chat_sessions.id, chat_sessions.queued_content, chat_sessions.user_id, json_extract(request,'$.queued.id')) \| - \| -` | chat_sends: PK(chat_sends); chat_sessions: PK(chat_sessions) | `backend/internal/chat/sends.go::Store::requeueSend` |
+| Q-138 | `upsert chat_sends \| eq(turn_key) \| - \| -` | — | `backend/internal/chat/sends.go::Store::saveSend` |
+| Q-139 | `delete chat_sends \| eq(turn_key, user_id) \| - \| -` | PK(chat_sends) | `backend/internal/chat/store.go::Store::ClearQueued` |
+| Q-140 | `update chat_sends \| eq(turn_key, user_id) \| - \| -` | PK(chat_sends) | `backend/internal/chat/store.go::Store::ClearQueued` |
+| Q-141 | `insert chat_sessions,users \| eq(chat_sessions.user_id=users.id, users.id) \| - \| -` | chat_sessions: idx_chat_sessions_user_updated; users: PK(users) | `backend/internal/chat/store.go::Store::Conversation` |
+| Q-142 | `select chat_sends,chat_sessions \| eq(chat_sends.session_id=chat_sessions.id, chat_sends.turn_key, chat_sessions.id, chat_sessions.user_id) \| - \| -` | chat_sends: PK(chat_sends); chat_sessions: PK(chat_sessions) | `backend/internal/chat/store.go::Store::GetQueued` |
+| Q-143 | `select chat_messages,chat_topics \| eq(chat_messages.role, chat_messages.session_id, chat_topics.user_id) \| - \| -` | chat_messages: idx_chat_messages_session; chat_topics: idx_chat_topics_user_state | `backend/internal/chat/store.go::Store::namesTurns` |
+| Q-144 | `update chat_sends,chat_sessions \| eq(chat_sends.session_id=chat_sessions.id, chat_sessions.id, chat_sessions.queued_content, chat_sessions.user_id) \| - \| -` | chat_sends: idx_chat_sends_session; chat_sessions: PK(chat_sessions) | `backend/internal/chat/store.go::Store::queueMessage` |
+| Q-145 | `update chat_sessions,chat_topics \| eq(chat_sessions.id, chat_topics.session_id, chat_topics.state, chat_topics.user_id) \| - \| -` | chat_sessions: PK(chat_sessions); chat_topics: idx_chat_topics_user_state | `backend/internal/chat/store.go::Store::setPlatform` |
+| Q-146 | `select chat_topics \| eq(state, user_id) \| - \| -` | idx_chat_topics_user_state | `backend/internal/chat/topics.go::Store::ActivateTopic`, `backend/internal/chat/topics.go::Store::ReorderTopics`, `backend/internal/chat/topics.go::waitingPosition` |
+| Q-147 | `insert chat_topics \| - \| - \| -` | — | `backend/internal/chat/topics.go::Store::CreateTopic` |
+| Q-148 | `update chat_topics \| eq(id, user_id) \| - \| -` | PK(chat_topics) | `backend/internal/chat/topics.go::Store::DismissTopicProposal`, `backend/internal/chat/topics.go::Store::QueueInvestigation`, `backend/internal/chat/topics.go::Store::RenameTopic`, `backend/internal/chat/topics.go::moveTopic` |
+| Q-149 | `select chat_topic_tasks \| eq(task_id, topic_id) \| - \| -` | PK(chat_topic_tasks) | `backend/internal/chat/topics.go::Store::MoveTopicTask` |
+| Q-150 | `delete chat_topic_tasks \| eq(task_id, topic_id) \| - \| -` | PK(chat_topic_tasks) | `backend/internal/chat/topics.go::Store::MoveTopicTask`, `backend/internal/chat/topics.go::Store::UnlinkTopicTask` |
+| Q-151 | `upsert chat_topic_tasks \| eq(task_id, topic_id) \| - \| -` | — | `backend/internal/chat/topics.go::Store::MoveTopicTask`, `backend/internal/chat/topics.go::Store::linkTopicTask` |
+| Q-152 | `update chat_topics \| eq(id) \| - \| -` | PK(chat_topics) | `backend/internal/chat/topics.go::Store::ReorderTopics`, `backend/internal/chat/topics.go::touchTopic` |
+| Q-153 | `select chat_messages,chat_topic_notes,chat_topics \| eq(chat_messages.topic_id=chat_topics.id, chat_topic_notes.delivered, chat_topic_notes.topic_id=chat_topics.id, chat_topics.id, chat_topics.user_id) \| - \| -` | chat_messages: idx_chat_messages_topic; chat_topic_notes: idx_chat_topic_notes_topic; chat_topics: PK(chat_topics) | `backend/internal/chat/topics.go::Store::Topic` |
+| Q-154 | `select chat_topic_tasks \| eq(topic_id) \| - \| order(created_at asc, task_id asc)` | PK(chat_topic_tasks) | `backend/internal/chat/topics.go::Store::Topic` |
+| Q-155 | `select chat_topics \| eq(id, user_id) \| - \| -` | PK(chat_topics) | `backend/internal/chat/topics.go::Store::TopicConversation`, `backend/internal/chat/topics.go::topicState` |
+| Q-156 | `select chat_topics \| eq(user_id) \| - \| -` | idx_chat_topics_user_state | `backend/internal/chat/topics.go::Store::TopicStatus` |
+| Q-157 | `select chat_messages,chat_topic_notes,chat_topics \| eq(chat_messages.topic_id=chat_topics.id, chat_topic_notes.delivered, chat_topic_notes.topic_id=chat_topics.id, chat_topics.user_id) \| range(chat_topic_notes.content) \| order(case t.state when 'active' then 0 when 'waiting' then 1 when 'held' then 2 else 3 end asc, case when t.state='waiting' then t.position else-t.updated_at end asc, chat_topics.id asc)` | chat_messages: idx_chat_messages_topic; chat_topic_notes: idx_chat_topic_notes_topic; chat_topics: idx_chat_topics_user_state | `backend/internal/chat/topics.go::Store::Topics` |
+| Q-158 | `select chat_topic_tasks,chat_topics \| eq(chat_topic_tasks.topic_id=chat_topics.id, chat_topics.user_id) \| - \| order(chat_topic_tasks.created_at asc, chat_topic_tasks.task_id asc)` | chat_topic_tasks: PK(chat_topic_tasks); chat_topics: idx_chat_topics_user_state | `backend/internal/chat/topics.go::Store::Topics` |
+| Q-159 | `update chat_topics \| eq(id, state) \| - \| -` | PK(chat_topics) | `backend/internal/chat/topics.go::Store::applyTopicReport` |
+| Q-160 | `update chat_topics \| eq(id) \| range(summary_message_id) \| -` | PK(chat_topics) | `backend/internal/chat/topics.go::Store::applyTopicReport` |
+| Q-161 | `update chat_topics \| eq(id, title_source) \| - \| -` | PK(chat_topics) | `backend/internal/chat/topics.go::Store::applyTopicReport` |
+| Q-162 | `update chat_topics \| eq(investigation_state, user_id) \| range(investigation_at) \| -` | idx_chat_topics_user_state | `backend/internal/chat/topics.go::Store::expireInvestigations` |
+| Q-163 | `select chat_messages \| eq(cast(platform_seq as text), id, interrupted, role, session_id) \| - \| -` | PK(chat_messages), idx_chat_messages_session | `backend/internal/chat/topics.go::Store::interruptedOrigin` |
+| Q-164 | `select chat_topics \| eq(investigation_state, user_id) \| - \| -` | idx_chat_topics_user_state | `backend/internal/chat/topics.go::Store::investigationQueued` |
+| Q-165 | `update chat_sessions,chat_topics \| eq(chat_sessions.id=chat_topics.session_id, chat_sessions.platform_session_id, chat_topics.id) \| - \| -` | chat_sessions: PK(chat_sessions); chat_topics: PK(chat_topics) | `backend/internal/chat/topics.go::Store::markTopicDelivered` |
+| Q-166 | `update chat_topic_notes \| eq(id, topic_id) \| - \| -` | PK(chat_topic_notes) | `backend/internal/chat/topics.go::Store::markTopicDelivered` |
+| Q-167 | `update chat_topics \| eq(id, investigation_run, user_id) \| - \| -` | PK(chat_topics) | `backend/internal/chat/topics.go::Store::settleInvestigation` |
+| Q-168 | `update chat_topics \| eq(id, investigation_state, user_id) \| - \| -` | PK(chat_topics), idx_chat_topics_user_state | `backend/internal/chat/topics.go::Store::takeInvestigation` |
+| Q-169 | `select chat_topic_notes \| eq(topic_id) \| - \| order(id asc)` | idx_chat_topic_notes_topic | `backend/internal/chat/topics.go::Store::topicNotes` |
+| Q-170 | `select chat_topic_note_attachments,chat_topic_notes \| eq(chat_topic_note_attachments.note_id=chat_topic_notes.id, chat_topic_notes.topic_id) \| - \| order(chat_topic_note_attachments.note_id asc, chat_topic_note_attachments.position asc)` | chat_topic_note_attachments: PK(chat_topic_note_attachments); chat_topic_notes: idx_chat_topic_notes_topic | `backend/internal/chat/topics.go::Store::topicNotes` |
+| Q-171 | `select chat_topic_tasks,chat_topics \| eq(chat_topic_tasks.task_id, chat_topic_tasks.topic_id=chat_topics.id, chat_topics.user_id) \| - \| -` | chat_topic_tasks: PK(chat_topic_tasks); chat_topics: idx_chat_topics_user_state | `backend/internal/chat/topics.go::Store::topicOfTask` |
+| Q-172 | `select chat_messages,chat_sessions \| eq(chat_messages.id, chat_messages.platform_seq, chat_messages.platform_seq=chat_messages.platform_seq, chat_messages.role, chat_messages.session_id, chat_messages.session_id=chat_messages.session_id, chat_messages.session_id=chat_sessions.id) \| range(chat_messages.id, chat_messages.platform_seq) \| -` | chat_messages: PK(chat_messages), idx_chat_messages_session; chat_sessions: PK(chat_sessions) | `backend/internal/chat/topics.go::Store::turnOriginBySeq` |
+| Q-173 | `insert chat_topic_note_attachments \| - \| - \| -` | — | `backend/internal/chat/topics.go::insertTopicNote` |
+| Q-174 | `insert chat_topic_notes \| - \| - \| -` | — | `backend/internal/chat/topics.go::insertTopicNote` |
+| Q-175 | `select chat_send_keys \| eq(send_id) \| - \| -` | UNIQUE(chat_send_keys.send_id) | `backend/internal/chat/send_keys.go::Store::sendMade` |
+| Q-176 | `select chat_sessions \| eq(queued_id, user_id) \| - \| -` | idx_chat_sessions_user_updated | `backend/internal/chat/send_keys.go::Store::sendMade` |
+| Q-177 | `select chat_sends \| eq(turn_key) \| - \| -` | PK(chat_sends) | `backend/internal/chat/send_keys.go::Store::sendMade` |
+| Q-178 | `select chat_messages \| eq(topic_id) \| - \| order(id desc)` | idx_chat_messages_topic | `backend/internal/chat/topics.go::Store::TopicMessages` |
+| Q-179 | `select chat_topics \| eq(client_key, user_id) \| - \| -` | idx_chat_topics_user_state | `backend/internal/chat/topics.go::keyed` |
+| Q-180 | `select chat_topic_notes \| eq(client_key, topic_id) \| - \| -` | idx_chat_topic_notes_topic | `backend/internal/chat/topics.go::keyed` |
+| Q-181 | `select chat_messages \| eq(session_id, topic_id) \| range(id) \| order(id asc)` | idx_chat_messages_topic | `backend/internal/chat/store.go::Store::MessagesFollowing` |
+| Q-182 | `select chat_messages \| eq(session_id, topic_id) \| - \| order(id desc)` | idx_chat_messages_topic | `backend/internal/chat/store.go::Store::topicTalk` |
 
 ## 수동 형태
 
@@ -139,6 +198,12 @@
 | `backend/internal/todos/store.go::Store::Update` | Q-45 | `UPDATE work_todos SET title = ?, memo = ?, due_date = ?, priority = ?, completed_at = ?, updated_at = unixepoch() WHERE id = ? AND user_id = ?` | 테이블을 런타임에 `area` 로 고른다(`table(area)` → `personal_todos`·`work_todos`, `+tbl+` 연결) — 테이블마다 한 행 |
 | `backend/internal/todos/store.go::Store::Delete` | Q-46 | `DELETE FROM personal_todos WHERE id = ? AND user_id = ?` | 테이블을 런타임에 `area` 로 고른다(`table(area)` → `personal_todos`·`work_todos`, `+tbl+` 연결) — 테이블마다 한 행 |
 | `backend/internal/todos/store.go::Store::Delete` | Q-47 | `DELETE FROM work_todos WHERE id = ? AND user_id = ?` | 테이블을 런타임에 `area` 로 고른다(`table(area)` → `personal_todos`·`work_todos`, `+tbl+` 연결) — 테이블마다 한 행 |
+| `backend/internal/chat/send_keys.go::Store::sendMade` | Q-175 | `SELECT 1 FROM chat_send_keys WHERE send_id = ? AND (message_id <> 0 OR outcome <> '')` | UNION 은 형태로 합치지 않는다 — 팔마다 한 행(대표 SQL 은 그 팔) |
+| `backend/internal/chat/send_keys.go::Store::sendMade` | Q-176 | `SELECT 1 FROM chat_sessions WHERE user_id = ? AND queued_id = ?` | UNION 은 형태로 합치지 않는다 — 팔마다 한 행(대표 SQL 은 그 팔) |
+| `backend/internal/chat/send_keys.go::Store::sendMade` | Q-177 | `SELECT 1 FROM chat_sends WHERE turn_key = ?` | UNION 은 형태로 합치지 않는다 — 팔마다 한 행(대표 SQL 은 그 팔) |
+| `backend/internal/chat/topics.go::Store::TopicMessages` | Q-178 | `SELECT id, role, content, created_at, interrupted, platform_ticket, platform_seq, COALESCE(topic_id, 0), topic_kind FROM chat_messages WHERE topic_id = ? AND (? = 0 OR id < ?) ORDER BY id DESC LIMIT ?` | 컬럼 목록 `messageColumns` 가 다른 파일(`store.go`)의 상수다 |
+| `backend/internal/chat/topics.go::keyed` | Q-179 | `SELECT id, client_digest FROM chat_topics WHERE user_id = ? AND client_key = ?` | SQL 을 런타임에 `query` 로 받는다 — 부르는 곳마다 한 행 |
+| `backend/internal/chat/topics.go::keyed` | Q-180 | `SELECT id, client_digest FROM chat_topic_notes WHERE topic_id = ? AND client_key = ?` | SQL 을 런타임에 `query` 로 받는다 — 부르는 곳마다 한 행 |
 
 ## 미사용 인덱스
 
@@ -149,3 +214,6 @@
 | `UNIQUE(approval_requests.caller_key_id,approval_requests.external_id)` | `approval_requests` | `Q-54` 삽입의 무결성 제약 — 위반이 `ErrDuplicateExternal` 이 된다 |
 | `idx_notif_history_user_created` | `notification_history` | - |
 | `idx_users_oidc_sub` | `users` | `UNIQUE(users.oidc_sub)` 와 컬럼이 같다 — 엔진은 `Q-06` 에 UNIQUE 쪽을 고른다 |
+| `idx_chat_topic_notes_client_key` | `chat_topic_notes` | - |
+| `idx_chat_topics_client_key` | `chat_topics` | - |
+| `idx_chat_topics_one_active` | `chat_topics` | - |

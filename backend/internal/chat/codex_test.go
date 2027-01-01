@@ -59,6 +59,30 @@ type fakePlatform struct {
 	noEndStatus bool
 	// silentReply makes a turn end without having written any output.
 	silentReply bool
+	// receipts makes a write answer with the receipt and turn number the
+	// platform gives (session-platform AC-N11). Off, it answers as a platform
+	// that predates them.
+	receipts bool
+	// keys is the turns written under a turnKey, as the platform keeps them
+	// (session-platform AC-C3). noKeys is an image that predates them.
+	keys   map[string]*fakeKey
+	noKeys bool
+	// loseWrites is how many of the next writes lose their answer: after the
+	// platform took them, or with dropWrites before it did.
+	loseWrites, dropWrites int
+	// writes counts the turns writes made; asks the reads that named a key.
+	writes, asks int
+	// failAsks is how many of the next reads naming a key answer 500.
+	// skipAsks is how many are answered before that.
+	failAsks, skipAsks int
+	// epoch is the agent's run.
+	epoch string
+	// beforeWrite runs with the lock held before a write opens its turn.
+	beforeWrite func(s *fakeSession)
+	// tasks, when set, are the work records a session lists.
+	tasks []string
+	// answer, when set, is what a turn replies to its prompt.
+	answer func(prompt string) string
 	// readsOK, when > 0, is how many reads answer 200 before every later one
 	// answers 500 — a follow that loses the transcript part way through.
 	readsOK int
@@ -118,6 +142,11 @@ func (f *fakePlatform) endMarker(seq int) string {
 		return marker("end", seq, " at=x")
 	}
 	return marker("end", seq, " status="+f.endStatus+" at=x")
+}
+
+type fakeKey struct {
+	seq           int
+	state, digest string
 }
 
 func marker(kind string, seq int, extra string) string {
@@ -245,15 +274,48 @@ func (f *fakePlatform) Do(ctx context.Context, method, path string, body []byte)
 			Attachments []string `json:"attachments"`
 		}
 		_ = json.Unmarshal(body, &withAttachments)
+		if f.dropWrites > 0 {
+			f.dropWrites--
+			return 0, nil, errors.New("connection reset")
+		}
+		key := ""
+		var keyed struct {
+			TurnKey     string   `json:"turnKey"`
+			Attachments []string `json:"attachments"`
+		}
+		_ = json.Unmarshal(body, &keyed)
+		if !f.noKeys {
+			key = keyed.TurnKey
+		}
+		digest := req["payload"] + strings.Join(keyed.Attachments, "|")
+		if k := f.keys[key]; k != nil && k.state != "not_started" {
+			if k.digest != digest {
+				return http.StatusBadRequest, []byte(`{"error":"this turnKey already names a turn with a different prompt"}`), nil
+			}
+			return http.StatusOK, []byte(fmt.Sprintf(`{"ticket":"run-%d","accepted_seq":%d,"turn_key":%q,"replayed":true}`, k.seq, k.seq, key)), nil
+		}
+		if f.beforeWrite != nil {
+			f.beforeWrite(s)
+		}
 		s.turns++
 		seq := s.turns
 		s.prompts = append(s.prompts, req["payload"])
+		f.writes++
+		if key != "" {
+			if f.keys == nil {
+				f.keys = map[string]*fakeKey{}
+			}
+			f.keys[key] = &fakeKey{seq: seq, state: "running", digest: digest}
+		}
 		f.writeAttachments = append(f.writeAttachments, withAttachments.Attachments)
 		s.transcript = append(s.transcript, marker("input", seq, " at=x")+req["payload"]+"\n"+marker("output", seq, "")...)
 		reply := func() {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			out := "re: " + req["payload"] + "\n"
+			if f.answer != nil {
+				out = f.answer(req["payload"])
+			}
 			if f.silentReply {
 				out = ""
 			}
@@ -264,6 +326,13 @@ func (f *fakePlatform) Do(ctx context.Context, method, path string, body []byte)
 			go func() { <-hold; reply() }()
 		} else {
 			go reply()
+		}
+		if f.loseWrites > 0 {
+			f.loseWrites--
+			return 0, nil, errors.New("connection reset")
+		}
+		if f.receipts {
+			return http.StatusOK, []byte(fmt.Sprintf(`{"ticket":"run-%d","accepted_seq":%d}`, seq, seq)), nil
 		}
 		return http.StatusOK, []byte(`{}`), nil
 	case len(parts) == 3 && parts[2] == "read":
@@ -286,13 +355,30 @@ func (f *fakePlatform) Do(ctx context.Context, method, path string, body []byte)
 			return http.StatusInternalServerError, nil, nil
 		}
 		var req struct {
-			Offset int64 `json:"offset"`
+			Offset  int64  `json:"offset"`
+			TurnKey string `json:"turnKey"`
 		}
 		_ = json.Unmarshal(body, &req)
 		if req.Offset > int64(len(s.transcript)) {
 			req.Offset = int64(len(s.transcript))
 		}
 		raw, _ := json.Marshal(map[string]any{"payload": string(s.transcript[req.Offset:]), "nextOffset": len(s.transcript)})
+		if req.TurnKey != "" {
+			f.asks++
+			if f.skipAsks > 0 {
+				f.skipAsks--
+			} else if f.failAsks > 0 {
+				f.failAsks--
+				return http.StatusInternalServerError, nil, nil
+			}
+			if !f.noKeys {
+				turn := map[string]any{"turn_key": req.TurnKey, "state": "absent", "ticket": "", "seq": 0, "epoch": "e1" + f.epoch}
+				if k := f.keys[req.TurnKey]; k != nil {
+					turn["state"], turn["ticket"], turn["seq"] = k.state, fmt.Sprintf("run-%d", k.seq), k.seq
+				}
+				raw, _ = json.Marshal(map[string]any{"payload": "", "nextOffset": len(s.transcript), "turn": turn})
+			}
+		}
 		return http.StatusOK, raw, nil
 	case method == http.MethodPost && len(parts) == 3 && parts[2] == "snapshot":
 		s, ok := f.sessions[parts[1]]
@@ -314,6 +400,13 @@ func (f *fakePlatform) Do(ctx context.Context, method, path string, body []byte)
 		}
 		s.archived = true
 		return http.StatusOK, []byte(`{}`), nil
+	case len(parts) == 4 && parts[2] == "work" && strings.HasPrefix(parts[3], "tasks") && f.tasks != nil:
+		rows := []map[string]any{}
+		for _, id := range f.tasks {
+			rows = append(rows, map[string]any{"task": map[string]any{"id": id, "title": id, "status": "running"}})
+		}
+		raw, _ := json.Marshal(map[string]any{"tasks": rows})
+		return http.StatusOK, raw, nil
 	case len(parts) == 4 && parts[2] == "plugins" && parts[3] == "refresh":
 		if _, ok := f.sessions[parts[1]]; !ok {
 			return http.StatusNotFound, nil, nil
@@ -757,7 +850,7 @@ func TestEngine_CancelWithAStaleIDLeavesTheNewerMessage(t *testing.T) {
 	}
 	id := convID(t, store, 1)
 	// The turn ended and took it, and the user queued another behind the next.
-	if _, err := store.TakeQueued(ctx, 1, id); err != nil {
+	if _, err := store.ClearQueued(ctx, 1, id, "q-old"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.SetQueued(ctx, 1, id, "q-new", "second queued", 9); err != nil {

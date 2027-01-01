@@ -21,6 +21,7 @@ open docs/mockups/index.html
 | 파일 | 화면 | PRD | 핵심 AC |
 |---|---|---|---|
 | `screen-chat-text.html` | AI 채팅 — 텍스트 | PRD-1 | AC1 텍스트 송수신, AC4 대화 세션 관리 |
+| `screen-chat-topics.html` | AI 채팅 — 주제 (주제 대화·목록·보관함·등록창·전환·상세, 넓은 화면·다크·큰 글씨) | PRD-1 | AC17 주제별로 보고 쓴다, AC18 등록·메모·사전 조사, AC19 순서·전환, AC20 작업 연결 |
 | `screen-chat-voice.html` | AI 채팅 — 음성 | PRD-1 | AC2 음성 모드 진입, AC3 한·영 혼용 인식, AC5 인터럽트 |
 | `screen-scratchpad.html` | 임시공간 (목록·빈 상태·더 보기 미분류 배지) | PRD-4 | AC1 자동 수집, AC3 메타데이터, AC4 분류 이동, AC5 미분류 카운트 |
 | `screen-todo-personal.html` | 개인 — 할 일 (목록·빈 상태·불러오는 중·오류·완료 접힘, 검색 필드) | PRD-3 | AC3 영역별 시각 분리 (terracotta) |
@@ -79,7 +80,7 @@ open docs/mockups/index.html
 | V2 한·영 혼용 STT | chat-voice, shortcut-capture, keyboard-extension |
 | V3 영역 분리 작업 관리 | todo-personal ↔ todo-work (시각·동작 모두 분리), scratchpad |
 | V4 의도된 반복 노출 | affirmations, affirmations-priority-edit, widget |
-| V5 자연 대화 작업 처리 | chat-text, chat-voice, keyboard-extension |
+| V5 자연 대화 작업 처리 | chat-text, chat-topics, chat-voice, keyboard-extension |
 | V6 일상 정보 통합 시야 | widget |
 | V7 시스템 전역 글쓰기 보조 | keyboard-extension |
 | V8 일상 루틴 구조화 | routines |

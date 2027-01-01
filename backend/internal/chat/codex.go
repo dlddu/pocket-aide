@@ -126,8 +126,12 @@ type Platform interface {
 type Pending struct {
 	Content   string `json:"content"`
 	StartedAt int64  `json:"started_at"`
+	// TopicID is the topic the reply belongs to; zero is a general one.
+	TopicID int64 `json:"topic_id,omitempty"`
 
-	quiet bool
+	quiet      bool
+	origin     turnOrigin
+	unnumbered bool
 }
 
 // PluginRefresh is session-platform's answer to a plugin refresh.
@@ -177,7 +181,10 @@ type Engine struct {
 	// intent for the same receipt.
 	stops     map[stopKey]stopRecord
 	stopOrder []stopKey
-	running   sync.WaitGroup
+	// sending holds the sends being made, so one key is sent by one request at
+	// a time and mid-turn messages keep their order (send_keys.go).
+	sending map[string]chan struct{}
+	running sync.WaitGroup
 }
 
 func NewEngine(store *Store, platform Platform, logger *slog.Logger) *Engine {
@@ -252,6 +259,7 @@ func (e *Engine) Pending(userID int64) *Pending {
 	defer e.mu.Unlock()
 	if p, ok := e.turns[userID]; ok && !p.quiet {
 		copied := *p
+		copied.Content = hideTopicReport(copied.Content)
 		return &copied
 	}
 	return nil
@@ -294,6 +302,7 @@ func (e *Engine) resetPending(userID int64) {
 	e.mu.Lock()
 	if p, ok := e.turns[userID]; ok {
 		p.Content = ""
+		p.TopicID, p.origin, p.unnumbered = 0, turnOrigin{}, false
 		p.StartedAt = e.now().Unix()
 	}
 	e.mu.Unlock()
@@ -303,6 +312,12 @@ func (e *Engine) resetPending(userID int64) {
 // the reply in the background; the reply lands in chat_messages when the
 // turn ends. One turn per user at a time.
 func (e *Engine) Send(ctx context.Context, userID int64, content string, attachments ...Attachment) (Message, error) {
+	return e.send(ctx, userID, 0, content, attachments, "")
+}
+
+// send writes content as its own turn. sendID names a send the app has a key
+// for; one already made is errSendKnown.
+func (e *Engine) send(ctx context.Context, userID, topicID int64, content string, attachments []Attachment, sendID string) (Message, error) {
 	if !e.claim(userID) {
 		return Message{}, ErrBusy
 	}
@@ -332,39 +347,45 @@ func (e *Engine) Send(ctx context.Context, userID int64, content string, attachm
 			return Message{}, err
 		}
 	}
-	if sessionID == "" {
-		if sessionID, offset, err = e.openSession(ctx, userID, conv.ID); err != nil {
+	e.setOrigin(userID, turnOrigin{topicID: topicID, ok: true}, false)
+	var o openSend
+	again := false
+	if sendID != "" {
+		o, again, err = e.keyedSend(ctx, userID, conv.ID, sendID)
+		if err != nil {
 			return Message{}, err
 		}
 	}
-	status, body, err := e.writeWithAttachments(ctx, sessionID, content, attachments)
-	if err == nil && status == http.StatusNotFound {
-		// The platform session is gone (deleted or reclaimed): start a new one.
-		// The photos went to the old pod, so they are uploaded again to the new
-		// one before the write that names them — content addressing on the
-		// platform side makes a repeat upload the same file (AC-J5).
-		if sessionID, offset, err = e.openSession(ctx, userID, conv.ID); err != nil {
+	if !again {
+		out, err := e.compose(ctx, userID, turnOrigin{topicID: topicID}, content, attachments)
+		if err != nil {
 			return Message{}, err
 		}
-		status, body, err = e.writeWithAttachments(ctx, sessionID, content, attachments)
+		req := newSendRequest(out, content, attachments)
+		if sendID != "" {
+			o = openSend{key: queuedKey(sendID), sessionID: sessionID, req: req, keyed: true}
+			if sessionID != "" {
+				// What an absent turn is judged against if the answer is lost.
+				if answer, err := e.askSend(ctx, o); err == nil {
+					o.epoch = answer.epoch
+				}
+			}
+		} else if o, again, err = e.resend(ctx, userID, conv.ID, sessionID, req); err != nil {
+			return Message{}, err
+		} else if !again {
+			id, err := randomID()
+			if err != nil {
+				return Message{}, err
+			}
+			o = openSend{key: queuedKey(id), sessionID: sessionID, req: req}
+		}
 	}
+	o.offset = offset
+	o, msg, err := e.post(ctx, userID, conv.ID, o, !again)
 	if err != nil {
 		return Message{}, err
 	}
-	if status != http.StatusOK && status != http.StatusAccepted {
-		return Message{}, platformError("write", status, body)
-	}
-	// Stored only once the platform took it, so a failed send leaves no
-	// message without a reply; and stored even if the client went away. The
-	// receipt is stored with it, because the row is what a later intent names
-	// and a receipt kept only in memory would be gone after a restart while
-	// the turn it names is still running.
-	receipt := decodeWriteReceipt(body)
-	msg, err := e.store.AppendRequest(
-		context.WithoutCancel(ctx), userID, conv.ID, content, receipt.Ticket, receipt.Seq, attachments...)
-	if err != nil {
-		e.logger.Error("chat: save sent message", "user", userID, "err", err)
-	}
+	sessionID, offset = o.sessionID, o.offset
 	started = true
 	e.running.Add(1)
 	go func() {
@@ -380,12 +401,23 @@ func (e *Engine) Send(ctx context.Context, userID int64, content string, attachm
 // up to there is already stored: only what follows it becomes this reply.
 func (e *Engine) finishTurn(ctx context.Context, userID, convID int64, sessionID string, offset, delivered int64) {
 	f := &turnFollower{skipUntil: delivered}
-	next, err := e.follow(ctx, sessionID, offset, f, func(text string) { e.appendPending(userID, text) })
 	save := context.WithoutCancel(ctx)
-	if reply, interrupted, ok := turnReply(f, err); ok {
-		if _, saveErr := e.store.AppendReply(save, userID, convID, reply, interrupted); saveErr != nil {
-			e.logger.Error("chat: save codex reply", "user", userID, "err", saveErr)
+	shown := false
+	next, err := e.follow(ctx, sessionID, offset, f, func(text string) {
+		// The turn that answers first is not always the one just sent: the
+		// session may have started one of its own in between.
+		if !shown {
+			shown = true
+			e.showOrigin(userID, e.turnOrigin(save, userID, convID, f, nil))
 		}
+		e.appendPending(userID, text)
+	})
+	// A topic report that had only begun to arrive was not shown, so it is not
+	// delivered either: picking the turn up again reads it from its start.
+	raw := f.reply.String()
+	hidden := int64(len(raw) - len(hideTopicReport(raw)))
+	if saveErr := e.saveReply(save, userID, convID, sessionID, f, err); saveErr != nil {
+		e.logger.Error("chat: save codex reply", "user", userID, "err", saveErr)
 	}
 	if err != nil {
 		// What arrived is stored above as an interrupted answer, but the
@@ -402,7 +434,7 @@ func (e *Engine) finishTurn(ctx context.Context, userID, convID int64, sessionID
 		var saveErr error
 		switch {
 		case f.started():
-			saveErr = e.store.SetAbandoned(save, userID, convID, sessionID, f.startedAt, max(f.base, delivered))
+			saveErr = e.store.SetAbandoned(save, userID, convID, sessionID, f.startedAt, max(f.base-hidden, delivered))
 		case delivered > 0:
 			saveErr = e.store.SetAbandoned(save, userID, convID, sessionID, offset, delivered)
 		default:
@@ -423,24 +455,35 @@ func (e *Engine) finishTurn(ctx context.Context, userID, convID int64, sessionID
 
 // steer offers content to the turn in progress so it can change where that
 // turn is going (session-platform AC-J9). applied is true only when the
-// platform says the running turn took it; anything else — a turn that ended
-// first, a platform that does not take mid-turn messages — leaves the
-// message for the caller to queue instead, so it is never lost.
-func (e *Engine) steer(ctx context.Context, sessionID, content string) (bool, error) {
-	answer, status, err := e.steerPlatform(ctx, sessionID, content, "", 0, "")
+// platform says the running turn took it, and false when it says it did not.
+// An error is not knowing: the turn may have it. With a ticket only that turn
+// takes it, and an identical message it already has is not given to it twice:
+// that one was not taken either.
+func (e *Engine) steer(ctx context.Context, sessionID, content, ticket string) (applied bool, err error) {
+	// A caller that goes away must not cut the answer off: the platform then
+	// forgets a delivery its turn may have taken.
+	answer, status, err := e.steerPlatform(context.WithoutCancel(ctx), sessionID, content, ticket, 0, "")
 	if err != nil {
 		return false, err
 	}
-	switch status {
-	case http.StatusOK:
-		return answer.Status == steerApplied, nil
-	case http.StatusConflict, http.StatusUnprocessableEntity, http.StatusNotFound, http.StatusMethodNotAllowed:
-		// 409 the turn would not take it; 422/404/405 the platform has no
-		// mid-turn path for this session at all. Both mean: queue it.
+	switch {
+	case status == http.StatusOK && answer.Status == steerApplied:
+		return !answer.Replayed, nil
+	case status == http.StatusConflict && steerAnswerLost(answer.Reason):
+		return false, fmt.Errorf("session platform steer: %s", answer.Reason)
+	case status >= 400 && status < 500 && status != http.StatusRequestTimeout:
 		return false, nil
 	default:
 		return false, platformError("steer", status, answer.raw)
 	}
+}
+
+// steerAnswerLost reports whether a rejection only says that nobody was left to
+// answer. The platform reports a runner that ended after it was handed the
+// message (data-plane/cmd/agent/codex_steer.go errSteerRunnerGone), and a codex
+// that did (codex-runner/runner.mjs), the same way as a refusal.
+func steerAnswerLost(reason string) bool {
+	return strings.Contains(reason, "the runner stopped before it answered") || strings.Contains(reason, "codex app-server exited")
 }
 
 // steerAnswer is the platform's answer to one mid-turn message (AC-J9), and it
@@ -522,10 +565,36 @@ func (e *Engine) steerPlatform(
 //     shows up as a sent message;
 //  3. hold it for right after, as the queued message the user can cancel.
 //
+// A message the reply in progress may have taken without saying so is held
+// too, as QueuedUnconfirmed, and never sent by itself.
+//
 // At most one message waits at a time; a second arrival while one is already
 // queued is ErrQueueFull.
 func (e *Engine) Queue(ctx context.Context, userID int64, content string, attachments ...Attachment) (Message, *QueuedMessage, error) {
-	msg, err := e.Send(ctx, userID, content, attachments...)
+	return e.QueueInTopic(ctx, userID, 0, content, attachments...)
+}
+
+// QueueInTopic is Queue for a message sent in a topic, which has to be the
+// active one. Zero is a general message.
+func (e *Engine) QueueInTopic(ctx context.Context, userID, topicID int64, content string, attachments ...Attachment) (Message, *QueuedMessage, error) {
+	return e.queueInTopic(ctx, userID, topicID, content, attachments, "")
+}
+
+// queueInTopic is QueueInTopic for the send named sendID, when the app has a
+// key for it.
+func (e *Engine) queueInTopic(
+	ctx context.Context, userID, topicID int64, content string, attachments []Attachment, sendID string,
+) (Message, *QueuedMessage, error) {
+	if topicID != 0 {
+		topic, err := e.store.Topic(ctx, userID, topicID)
+		if err != nil {
+			return Message{}, nil, err
+		}
+		if topic.State != TopicActive {
+			return Message{}, nil, ErrTopicNotActive
+		}
+	}
+	msg, err := e.send(ctx, userID, topicID, content, attachments, sendID)
 	if err == nil {
 		return msg, nil, nil
 	}
@@ -536,40 +605,65 @@ func (e *Engine) Queue(ctx context.Context, userID int64, content string, attach
 	if cErr != nil {
 		return Message{}, nil, cErr
 	}
+	id := sendID
+	if id == "" {
+		if id, err = randomID(); err != nil {
+			return Message{}, nil, err
+		}
+	} else if known, err := e.store.sendMade(ctx, userID, sendID); err != nil {
+		return Message{}, nil, err
+	} else if known {
+		// The reply in progress may be this send's own.
+		return Message{}, nil, errSendKnown
+	}
+	q := QueuedMessage{ID: id, Content: content, QueuedAt: e.now().Unix(), AttachmentIDs: attachmentIDs(attachments), TopicID: topicID}
 	// The reply in progress may take the message and change course with it —
 	// but mid-turn delivery carries text only, so a message with photos is not
 	// offered to it at all. The platform refuses such a steer itself (422,
 	// session-platform AC-J5), and this skips the round trip that would only be
 	// refused: the message goes to the queue with its photos still attached.
 	if conv.PlatformSessionID != "" && len(attachments) == 0 {
-		applied, sErr := e.steer(ctx, conv.PlatformSessionID, content)
-		if sErr != nil {
-			e.logger.Warn("chat: mid-turn delivery failed; queueing instead", "user", userID, "err", sErr)
+		unlock, err := e.lockSending(ctx, steerLock(userID))
+		if err != nil {
+			return Message{}, nil, err
 		}
-		if applied {
-			// It belongs to the running turn now, so it reads as a message
-			// that went out — not as one still waiting.
-			sent, aErr := e.store.AppendMessage(context.WithoutCancel(ctx), userID, conv.ID, RoleUser, content)
-			if aErr != nil {
-				return Message{}, nil, aErr
+		defer unlock()
+	}
+	// A reply belongs to one topic, so a message from another one waits for it
+	// to end instead of turning it. So does one sent while an investigation is
+	// answered, or a turn the session started for a topic by itself. A topic's
+	// message names the turn it is for: a turn the session starts in between is
+	// then refused to it. Without a receipt to name, it waits. A general
+	// message does the same once there are topics a turn could belong to. Before
+	// that, and on a platform that never gave a receipt, it goes to whichever
+	// turn is running, as it always has.
+	running := e.Pending(userID)
+	offer, ticket := running == nil || running.TopicID == topicID && running.origin.kind == "", ""
+	if offer {
+		names := true
+		if topicID == 0 {
+			if names, err = e.store.namesTurns(ctx, userID, conv.ID); err != nil {
+				return Message{}, nil, err
 			}
-			return sent, nil, nil
+		}
+		if names {
+			if running != nil && running.origin.ok {
+				ticket = running.origin.ticket
+			}
+			offer = ticket != ""
 		}
 	}
-	existing, gErr := e.store.GetQueued(ctx, userID, conv.ID)
-	if gErr != nil {
-		return Message{}, nil, gErr
+	if conv.PlatformSessionID != "" && len(attachments) == 0 && offer {
+		if sent, held, err := e.steerOnce(ctx, userID, conv, q, ticket); err != nil || held != nil || sent.ID != 0 {
+			return sent, held, err
+		}
 	}
-	if existing != nil {
-		return Message{}, nil, ErrQueueFull
-	}
-	id, idErr := randomID()
-	if idErr != nil {
-		return Message{}, nil, idErr
-	}
-	q, sErr := e.store.SetQueued(ctx, userID, conv.ID, id, content, e.now().Unix(), attachmentIDs(attachments)...)
+	taken, sErr := e.store.queueMessage(ctx, userID, conv.ID, q)
 	if sErr != nil {
 		return Message{}, nil, sErr
+	}
+	if !taken {
+		return Message{}, nil, ErrQueueFull
 	}
 	// The turn in progress may have ended between the busy check above and
 	// the write just made, in which case nothing is left running to drain
@@ -647,16 +741,6 @@ func (e *Engine) forgetRetry(userID int64) {
 	e.mu.Unlock()
 }
 
-// keepQueued puts a taken message back under its own id after a dispatch
-// that failed, so a message the user was told is waiting is never dropped on
-// the floor: the next turn end or poll tries it again.
-func (e *Engine) keepQueued(ctx context.Context, userID, convID int64, queued *QueuedMessage) {
-	e.holdRetry(userID)
-	if _, err := e.store.SetQueued(context.WithoutCancel(ctx), userID, convID, queued.ID, queued.Content, queued.QueuedAt, queued.AttachmentIDs...); err != nil {
-		e.logger.Error("chat: keep queued message after a failed dispatch", "user", userID, "err", err)
-	}
-}
-
 // drainQueued sends the message waiting behind the turn that just ended, if
 // any, and follows its reply the same way a fresh Send would. The claim for
 // userID must already be held by the caller.
@@ -668,68 +752,115 @@ func (e *Engine) drainQueued(ctx context.Context, userID, convID int64) {
 		e.finishTurn(ctx, userID, convID, conv.PlatformSessionID, conv.transcriptOffset, conv.transcriptDelivered)
 		return
 	}
-	queued, err := e.store.TakeQueued(ctx, userID, convID)
+	queued, err := e.store.GetQueued(ctx, userID, convID)
 	if err != nil {
-		e.logger.Error("chat: take queued message", "user", userID, "err", err)
+		e.logger.Error("chat: queued message", "user", userID, "err", err)
 		return
 	}
 	if queued == nil {
+		e.startInvestigation(ctx, userID, convID)
 		return
 	}
+	// The message stays where it waits until post hands it over to a send, so
+	// nothing that goes wrong before then can lose it. A message that did not
+	// go out waits for the next turn end or poll.
 	conv, err := e.store.GetSession(ctx, userID, convID)
 	if err != nil {
 		e.logger.Error("chat: dequeue lookup conversation", "user", userID, "err", err)
-		e.keepQueued(ctx, userID, convID, queued)
+		e.holdRetry(userID)
 		return
 	}
-	sessionID, offset := conv.PlatformSessionID, conv.transcriptOffset
-	if sessionID == "" {
-		if sessionID, offset, err = e.openSession(ctx, userID, convID); err != nil {
-			e.logger.Error("chat: dequeue open session", "user", userID, "err", err)
-			e.keepQueued(ctx, userID, convID, queued)
+	o, again, err := e.queuedSend(ctx, userID, convID, conv, queued)
+	if err != nil {
+		e.logger.Error("chat: prepare dequeued message", "user", userID, "err", err)
+		e.holdRetry(userID)
+		return
+	}
+	if again && o.refused && o.attempts >= maxSendAttempts {
+		return
+	}
+	if o.req.Steer {
+		// The turn it was offered to may have it. It is the person's to cancel.
+		e.holdRetry(userID)
+		e.startInvestigation(ctx, userID, convID)
+		return
+	}
+	// The session is asked first, always: what it says now is what an absent
+	// turn can be judged against if the answer to the write is lost.
+	if o.sessionID != "" {
+		answer, err := e.askSend(ctx, o)
+		var gone *PlatformError
+		switch {
+		case err != nil && !again && errors.As(err, &gone) && gone.Status == http.StatusNotFound:
+			// post opens a new session.
+		case err != nil:
+			e.logger.Warn("chat: session unreadable; the message keeps waiting", "user", userID, "session", o.sessionID, "err", err)
+			e.holdRetry(userID)
 			return
+		case answer.fate == fateTaken:
+			// Its turn is read like one the session ran by itself, by the next
+			// catch-up: it may have ended long ago.
+			e.forgetRetry(userID)
+			if _, err := e.recordSend(ctx, userID, convID, o, answer.receipt); err != nil {
+				e.logger.Error("chat: save dequeued message", "user", userID, "err", err)
+			}
+			return
+		case again && !o.refused && (answer.fate != fateNotTaken || o.attempts >= maxSendAttempts):
+			e.logger.Warn("chat: message may have gone out; holding it", "user", userID, "session", o.sessionID, "fate", int(answer.fate))
+			e.holdRetry(userID)
+			return
+		}
+		o.epoch, o.refused = answer.epoch, o.refused || answer.fate == fateNotTaken
+	}
+	if again && o.sessionID != conv.PlatformSessionID {
+		o.sessionID, o.epoch = conv.PlatformSessionID, ""
+	}
+	o.offset = conv.transcriptOffset
+	e.setOrigin(userID, turnOrigin{topicID: queued.TopicID, ok: true}, false)
+	// A dequeued message is its own turn, so it gets its own receipt and can
+	// be named as its own request — the same as one sent straight away.
+	// The photos resolved for this dispatch are recorded with it: a message
+	// that waited behind a turn is no less the sender's for having waited, and
+	// a re-open has to name what it carried the same way.
+	o, _, err = e.post(ctx, userID, convID, o, !again)
+	switch {
+	case errors.Is(err, errNotWaiting):
+		return
+	case err != nil:
+		e.logger.Error("chat: dequeued message write failed", "user", userID, "err", err)
+		e.holdRetry(userID)
+		return
+	}
+	e.forgetRetry(userID)
+	e.finishTurn(ctx, userID, convID, o.sessionID, o.offset, 0)
+}
+
+// queuedSend is the request a waiting message goes out as. again is one that
+// was written before: it goes out exactly as it did then.
+func (e *Engine) queuedSend(ctx context.Context, userID, convID int64, conv Session, queued *QueuedMessage) (o openSend, again bool, err error) {
+	open, err := e.store.openSends(ctx, userID, convID)
+	if err != nil {
+		return openSend{}, false, err
+	}
+	for _, o := range open {
+		if o.key == queuedKey(queued.ID) {
+			return o, true, nil
 		}
 	}
 	// The photos this message was queued with are resolved again here rather
 	// than carried in memory: the turn that queued them may have died with the
 	// process, and the ids in the row are what survived (attachments.go).
-	attachments, aErr := e.queuedAttachments(ctx, userID, convID, queued)
-	if aErr != nil {
-		e.logger.Error("chat: dequeued message attachments", "user", userID, "err", aErr)
-		e.keepQueued(ctx, userID, convID, queued)
-		return
-	}
-	status, body, err := e.writeWithAttachments(ctx, sessionID, queued.Content, attachments)
-	if err == nil && status == http.StatusNotFound {
-		if sessionID, offset, err = e.openSession(ctx, userID, convID); err != nil {
-			e.logger.Error("chat: dequeue reopen session", "user", userID, "err", err)
-			e.keepQueued(ctx, userID, convID, queued)
-			return
-		}
-		status, body, err = e.writeWithAttachments(ctx, sessionID, queued.Content, attachments)
-	}
+	attachments, err := e.queuedAttachments(ctx, userID, convID, queued)
 	if err != nil {
-		e.logger.Error("chat: dequeued message write failed", "user", userID, "err", err)
-		e.keepQueued(ctx, userID, convID, queued)
-		return
+		return openSend{}, false, err
 	}
-	if status != http.StatusOK && status != http.StatusAccepted {
-		e.logger.Error("chat: dequeued message refused", "user", userID, "status", status, "body", string(body))
-		e.keepQueued(ctx, userID, convID, queued)
-		return
+	out, err := e.compose(ctx, userID, turnOrigin{topicID: queued.TopicID}, queued.Content, attachments)
+	if err != nil {
+		return openSend{}, false, err
 	}
-	e.forgetRetry(userID)
-	// A dequeued message is its own turn, so it gets its own receipt and can
-	// be named as its own request — the same as one sent straight away.
-	receipt := decodeWriteReceipt(body)
-	// The photos resolved for this dispatch are recorded with it: a message
-	// that waited behind a turn is no less the sender's for having waited, and
-	// a re-open has to name what it carried the same way.
-	if _, saveErr := e.store.AppendRequest(
-		ctx, userID, convID, queued.Content, receipt.Ticket, receipt.Seq, attachments...); saveErr != nil {
-		e.logger.Error("chat: save dequeued message", "user", userID, "err", saveErr)
-	}
-	e.finishTurn(ctx, userID, convID, sessionID, offset, 0)
+	req := newSendRequest(out, queued.Content, attachments)
+	req.Queued = queued
+	return openSend{key: queuedKey(queued.ID), sessionID: conv.PlatformSessionID, req: req}, false, nil
 }
 
 // CatchUp brings into the history the turns the session ran without a send
@@ -817,6 +948,10 @@ func (e *Engine) readable(ctx context.Context, sessionID string) bool {
 // transcriptDelivered: output before it is already stored and is not stored
 // again.
 func (e *Engine) catchUp(ctx context.Context, userID, convID int64, sessionID string, offset, delivered int64) (int64, error) {
+	// A send whose answer was lost may be one of the turns about to be read.
+	if _, err := e.settleSends(ctx, userID, convID); err != nil {
+		return offset, err
+	}
 	payload, _, status, err := e.read(ctx, sessionID, offset)
 	if err != nil {
 		return offset, err
@@ -853,6 +988,7 @@ func (e *Engine) catchUp(ctx context.Context, userID, convID int64, sessionID st
 					return offset, err
 				}
 			}
+			e.showOrigin(userID, e.turnOrigin(save, userID, convID, f, nil))
 			e.running.Add(1)
 			go func() {
 				defer e.running.Done()
@@ -863,10 +999,8 @@ func (e *Engine) catchUp(ctx context.Context, userID, convID int64, sessionID st
 		}
 		// Read out of the transcript rather than followed live, but the same
 		// turn either way: history and the live path get one rule.
-		if reply, interrupted, ok := turnReply(f, nil); ok {
-			if _, err := e.store.AppendReply(save, userID, convID, reply, interrupted); err != nil {
-				return offset, err
-			}
+		if err := e.saveReply(save, userID, convID, sessionID, f, nil); err != nil {
+			return offset, err
 		}
 		data = data[f.end-pos:]
 		pos = f.end
@@ -981,29 +1115,32 @@ func (e *Engine) queuedAttachments(ctx context.Context, userID, convID int64, qu
 // binds a photo to a turn, so a photo has to be in the pod before the write
 // that names it. An upload that fails fails the whole send, which is what puts
 // the message back in the queue with its photos still attached rather than
-// delivering the words without the picture.
-func (e *Engine) writeWithAttachments(ctx context.Context, sessionID, content string, attachments []Attachment) (int, []byte, error) {
+// delivering the words without the picture. sent is whether the write itself was
+// attempted: before it the platform cannot have taken the message.
+func (e *Engine) writeWithAttachments(ctx context.Context, sessionID, key, content string, attachments []Attachment) (sent bool, status int, body []byte, err error) {
 	if len(attachments) == 0 {
-		return e.write(ctx, sessionID, content)
+		status, body, err = e.write(ctx, sessionID, key, content)
+		return true, status, body, err
 	}
 	if e.attachments == nil {
-		return 0, nil, errors.New("chat attachments are not configured")
+		return false, 0, nil, errors.New("chat attachments are not configured")
 	}
 	digests := make([]string, 0, len(attachments))
 	for _, att := range attachments {
 		digest, status, body, err := e.uploadAttachment(ctx, sessionID, att)
 		if err != nil {
-			return 0, nil, err
+			return false, 0, nil, err
 		}
 		if status != http.StatusOK {
 			// 404 is answered by the caller, which opens a new session and tries
 			// the whole upload-then-write again; everything else is the sender's
 			// or the platform's and is relayed as it stands.
-			return status, body, nil
+			return false, status, body, nil
 		}
 		digests = append(digests, digest)
 	}
-	return e.writeNamingAttachments(ctx, sessionID, content, digests)
+	status, body, err = e.writeNamingAttachments(ctx, sessionID, key, content, digests)
+	return true, status, body, err
 }
 
 // uploadAttachment streams one stored photo to the session's pod and returns
@@ -1046,13 +1183,13 @@ func (e *Engine) uploadAttachment(ctx context.Context, sessionID string, att Att
 }
 
 // writeNamingAttachments is the write that shows the turn its photos.
-func (e *Engine) writeNamingAttachments(ctx context.Context, sessionID, content string, digests []string) (int, []byte, error) {
-	body, _ := json.Marshal(map[string]any{"payload": content, "attachments": digests})
+func (e *Engine) writeNamingAttachments(ctx context.Context, sessionID, key, content string, digests []string) (int, []byte, error) {
+	body, _ := json.Marshal(map[string]any{"payload": content, "turnKey": key, "attachments": digests})
 	return e.platform.Do(ctx, http.MethodPost, "/sessions/"+url.PathEscape(sessionID)+"/write", body)
 }
 
-func (e *Engine) write(ctx context.Context, sessionID, content string) (int, []byte, error) {
-	body, _ := json.Marshal(map[string]string{"payload": content})
+func (e *Engine) write(ctx context.Context, sessionID, key, content string) (int, []byte, error) {
+	body, _ := json.Marshal(map[string]string{"payload": content, "turnKey": key})
 	return e.platform.Do(ctx, http.MethodPost, "/sessions/"+url.PathEscape(sessionID)+"/write", body)
 }
 
@@ -1200,6 +1337,10 @@ func (e *Engine) RefreshPlugins(ctx context.Context, userID int64) (PluginRefres
 	return out, nil
 }
 
+// maxTurnInput is how much of a turn's input a follower keeps: enough to read
+// the line a platform event opens with.
+const maxTurnInput = 512
+
 // turnFollower picks the first turn out of transcript bytes fed to it in
 // order. Marker lines start with the sentinel byte, which the platform strips
 // from everything else it writes.
@@ -1217,6 +1358,10 @@ type turnFollower struct {
 	// status at all.
 	status string
 	reply  strings.Builder
+	// input is the start of what opened the turn, and whole its output from the
+	// beginning, including what skipUntil leaves out of reply.
+	input []byte
+	whole strings.Builder
 	// skipUntil is the transcript position up to which this turn's output was
 	// already stored when an earlier follow gave it up. Output before it is
 	// neither emitted nor kept, so picking the turn up again yields only what
@@ -1266,9 +1411,13 @@ func (f *turnFollower) feed(p []byte, emit func(string)) bool {
 }
 
 func (f *turnFollower) output(p []byte, emit func(string)) {
+	if f.stage == 1 {
+		f.input = append(f.input, p[:min(len(p), maxTurnInput-len(f.input))]...)
+	}
 	if f.stage != 2 {
 		return
 	}
+	f.whole.Write(p)
 	// p starts at f.base: drop what an earlier follow already delivered.
 	if skip := f.skipUntil - f.base; skip > 0 {
 		if skip >= int64(len(p)) {
@@ -1328,9 +1477,7 @@ func turnReply(f *turnFollower, followErr error) (reply string, interrupted, ok 
 	if f.resumed() && partial == "" {
 		return "", false, false
 	}
-	// A turn with no status= ended on a platform that wrote none, which only
-	// ever framed turns that ran to the end — so does old stored history.
-	finished := followErr == nil && (f.status == "" || f.status == turnStatusOK)
+	finished := turnFinished(f, followErr)
 	switch {
 	case finished && partial == "":
 		return emptyReply, false, true
@@ -1341,6 +1488,13 @@ func turnReply(f *turnFollower, followErr error) (reply string, interrupted, ok 
 	default:
 		return noteInterrupted(partial), true, true
 	}
+}
+
+// turnFinished reports whether the turn ran to its end. A turn with no status=
+// ended on a platform that wrote none, which only ever framed turns that ran to
+// the end — so does old stored history.
+func turnFinished(f *turnFollower, followErr error) bool {
+	return followErr == nil && (f.status == "" || f.status == turnStatusOK)
 }
 
 // noteInterrupted marks a partial answer as cut short without rewriting what

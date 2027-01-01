@@ -227,6 +227,7 @@ func main() {
 		p.Get("/api/chat/tasks", handlers.GetChatTasks(chatEngine))
 		p.Get("/api/chat/messages", handlers.GetChatMessages(chatStore))
 		p.Post("/api/chat/messages", handlers.SendChatMessage(chatStore, chatEngine))
+		handlers.ChatTopicRoutes(p, chatStore, chatEngine)
 		p.Post("/api/chat/attachments", handlers.PostChatAttachment(chatStore, chatEngine))
 		p.Delete("/api/chat/attachments/{id}", handlers.DeleteChatAttachment(chatStore, chatEngine))
 		p.Delete("/api/chat/queue", handlers.CancelQueuedChatMessage(chatEngine))
