@@ -1,5 +1,6 @@
 package com.dlddu.pocketaide.chat
 
+import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
@@ -28,7 +29,9 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.dlddu.pocketaide.api.ApiClient
 import com.dlddu.pocketaide.auth.InMemoryTokenStore
 import com.dlddu.pocketaide.auth.TokenBundle
@@ -78,6 +81,9 @@ class ChatTopicScreenTest {
 
     @Before
     fun setUp() {
+        // 앞 테스트가 쓰다 만 초안이 기기에 남아 있다.
+        InstrumentationRegistry.getInstrumentation().targetContext
+            .getSharedPreferences("pocketaide.chat.topics", Context.MODE_PRIVATE).edit().clear().commit()
         val http = OkHttpClient.Builder().addInterceptor { chain ->
             val url = chain.request().url
             val line = chain.request().method + " " + url.encodedPath + url.encodedQuery?.let { "?$it" }.orEmpty()
@@ -144,6 +150,7 @@ class ChatTopicScreenTest {
         type = 2f
         assertTrue("글씨가 두 배가 아니다: $before → ${titleHeight()}", titleHeight() > before * 1.8f)
         seesTheMessageAndEveryAction()
+        seesTheWholeHeader()
         compose.onNodeWithTag("chat.composer.topic").performClick()
         compose.onNodeWithTag("chat.register.cancel").performScrollTo().performClick()
         compose.onNodeWithTag("chat.composer.field").performTextInput("이어서")
@@ -168,18 +175,26 @@ class ChatTopicScreenTest {
         seesTheMessageAndEveryAction()
     }
 
-    // 가장 작은 화면에 둘이 겹치면 대화까지 보일 높이는 없다. 쓰고 보내는 것은 남아야 한다.
+    // 가장 작은 화면에 키보드 높이까지 겹친 것을 흉내 낸다. 실제 키보드는 아니다.
     @Test
-    fun theLargestTypeInTheShortestWindowStillLetsOneWriteAndSend() {
+    fun theLargestTypeInTheShortestWindowLeavesRoomForTheMessagesAndEveryAction() {
         openTheActiveTopic()
         height = 360.dp
         type = 2f
-        sees(ACTIONS - "chat.topic.detail")
+        seesTheMessageAndEveryAction()
+        seesTheWholeHeader()
         compose.onNodeWithTag("chat.composer.field").performTextInput("이어서")
         compose.onNodeWithTag("chat.composer.send").assertIsEnabled()
     }
 
     private fun titleHeight() = compose.onNodeWithTag("chat.topic.title").getUnclippedBoundsInRoot().height
+
+    @Test
+    fun aNarrowScreenKeepsTheTitleAndTheHeaderButtons() {
+        openTheActiveTopic()
+        seesTheWholeHeader()
+        sees(ACTIONS - "chat.topic.detail" + MESSAGE)
+    }
 
     private fun openTheActiveTopic() {
         compose.onNodeWithTag("chat.topic.list").performClick()
@@ -190,6 +205,17 @@ class ChatTopicScreenTest {
     private fun seesTheMessageAndEveryAction() {
         compose.onNodeWithTag("chat.topic.detail").performScrollTo()
         sees(ACTIONS + MESSAGE)
+    }
+
+    // 좁은 폭에서 제목이 밀려나거나 버튼이 찌그러지지 않는다.
+    private fun seesTheWholeHeader() {
+        HEADER.forEach { tag ->
+            val node = compose.onNodeWithTag(tag)
+            runCatching { node.performScrollTo() }
+            node.assertIsDisplayed()
+            val box = node.getUnclippedBoundsInRoot()
+            assertTrue("$tag: $box", box.width >= 30.dp && box.right <= 320.dp)
+        }
     }
 
     private fun sees(parts: List<String>) {
@@ -207,6 +233,7 @@ class ChatTopicScreenTest {
         const val WAIT = 10_000L
         const val MESSAGE = "주제 말"
         val ACTIONS = listOf("chat.topic.detail", "chat.composer.topic", "chat.composer.field", "chat.composer.send")
-        val AREAS = listOf("chat.screen", "chat.topic.bar", "chat.messages", "chat.composer.field", "chat.composer.send")
+        val HEADER = listOf("chat.header.title", "chat.header.count", "chat.stop.button", "chat.sync.button", "chat.refresh.button", "chat.archive.button")
+        val AREAS = listOf("chat.screen", "chat.header.title", "chat.header.count", "chat.archive.button", "chat.topic.bar", "chat.messages", "chat.composer.field", "chat.composer.send")
     }
 }

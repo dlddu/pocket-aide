@@ -14,11 +14,13 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.FlowRowScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,10 +29,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -53,6 +57,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,6 +69,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -91,6 +97,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -114,6 +121,13 @@ private val HEADER_BUTTON_SIZE = 36.dp
 private val HEADER_ICON_SIZE = 16.dp
 private val HEADER_LABEL_GAP = 2.dp
 private val HEADER_COUNT_BASELINE = 3.dp
+
+// In sp, so it grows with the words it keeps room for.
+private val TITLE_LEAST = 80.sp
+
+// At ordinary type. Under this the header and the topic bar share one scrolling part.
+private val SHORT_ROOM = 200.dp
+private const val TOP_SHARE = 0.4f
 private val AVATAR_SIZE = 28.dp
 private val BUBBLE_TAIL = 6.dp
 private val BUBBLE_VERTICAL = 10.dp
@@ -1021,24 +1035,40 @@ private fun Conversation(
     }
     if (shelf == null || beside) {
     Column(Modifier.weight(DesignTokens.Split.paneWeight).fillMaxHeight().testTag("chat.messages.pane")) {
-        Header(
-            state,
-            onSync = onSync,
-            onRefresh = onRefresh,
-            onArchiveRequested = onArchiveRequested,
-            panelOpen = panelOpen,
-            onOpenList = onOpenList,
-            onOpenDetail = onOpenDetail,
-            onTogglePanel = onTogglePanel,
-            onOpenRequests = onOpenRequests,
-        )
-        Box(Modifier.fillMaxWidth().height(RULE_WIDTH).background(DesignTokens.Colors.rule(CHAT_AREA)))
-        // What the header and the composer leave, so the keyboard and large type
-        // take from the topic bar before they take the messages.
+        // What the composer leaves. Where that is too short for a header that
+        // stays, the header scrolls with the topic bar under it, so nothing is
+        // dropped and the messages keep the larger part.
         BoxWithConstraints(Modifier.weight(1f)) {
             val room = maxHeight
+            val tight = room < SHORT_ROOM * LocalDensity.current.fontScale
+            var headerHeight by remember { mutableIntStateOf(0) }
             Column(Modifier.fillMaxSize()) {
-                if (topicModel != null) ChatTopicBar(topics, topicModel, reviews, room, onTopicDetail)
+                Column(
+                    if (tight) {
+                        Modifier.heightIn(max = room * TOP_SHARE).verticalScroll(rememberScrollState())
+                    } else {
+                        Modifier
+                    },
+                ) {
+                    Column(Modifier.onSizeChanged { headerHeight = it.height }) {
+                        Header(
+                            state,
+                            onSync = onSync,
+                            onRefresh = onRefresh,
+                            onArchiveRequested = onArchiveRequested,
+                            panelOpen = panelOpen,
+                            onOpenList = onOpenList,
+                            onOpenDetail = onOpenDetail,
+                            onTogglePanel = onTogglePanel,
+                            onOpenRequests = onOpenRequests,
+                        )
+                        Box(Modifier.fillMaxWidth().height(RULE_WIDTH).background(DesignTokens.Colors.rule(CHAT_AREA)))
+                    }
+                    if (topicModel != null) {
+                        val left = room - with(LocalDensity.current) { headerHeight.toDp() }
+                        ChatTopicBar(topics, topicModel, reviews, if (tight) null else left * TOP_SHARE, onTopicDetail)
+                    }
+                }
                 state.notice?.let {
                     Banner(it, DesignTokens.Colors.ink(CHAT_AREA), tag = "chat.notice", onDismiss = onDismissNotice)
                 }
@@ -1107,7 +1137,7 @@ private fun Header(
     onOpenRequests: () -> Unit = {},
 ) {
     val ink = DesignTokens.Colors.ink(CHAT_AREA)
-    Row(
+    TitleBesideActions(
         Modifier
             .fillMaxWidth()
             .padding(
@@ -1116,9 +1146,8 @@ private fun Header(
                 top = DesignTokens.Spacing.sm,
                 bottom = DesignTokens.Spacing.md,
             ),
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(HEADER_LABEL_GAP)) {
+        title = {
+        Column(verticalArrangement = Arrangement.spacedBy(HEADER_LABEL_GAP)) {
             AreaLabel(area = CHAT_AREA, text = "AI 채팅")
             Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm), verticalAlignment = Alignment.Bottom) {
                 Text(
@@ -1132,14 +1161,15 @@ private fun Header(
                 Text(
                     "${state.messages.size}개의 메시지",
                     style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
-                    maxLines = 1,
                     color = ink.copy(alpha = MUTED_OPACITY),
                     modifier = Modifier.padding(bottom = HEADER_COUNT_BASELINE).testTag("chat.header.count"),
                 )
             }
         }
+        },
+        actions = {
         if (panelOpen != null) {
-            PanelToggle(panelOpen, onTogglePanel, Modifier.padding(end = DesignTokens.Spacing.sm))
+            PanelToggle(panelOpen, onTogglePanel, Modifier.align(Alignment.Bottom))
         }
         // 레일에서는 접는 토글 대신 다음 칸으로 가는 길이 선다.
         if (onOpenDetail != null) {
@@ -1148,7 +1178,7 @@ private fun Header(
                 description = "보던 작업 상세로 바로 가기",
                 tag = "chat.rail.toDetail",
                 onClick = onOpenDetail,
-                modifier = Modifier.padding(end = DesignTokens.Spacing.sm),
+                modifier = Modifier.align(Alignment.Bottom),
             )
         }
         if (onOpenList != null) {
@@ -1157,12 +1187,11 @@ private fun Header(
                 description = "작업 목록 열기",
                 tag = "chat.rail.toList",
                 onClick = onOpenList,
-                modifier = Modifier.padding(end = DesignTokens.Spacing.sm),
+                modifier = Modifier.align(Alignment.Bottom),
             )
         }
         // 동기화·스킬 새로고침·세션 아카이브 아이콘 버튼을 간격으로 묶는다
         // (docs/design-system/components.md ScreenHeader action 슬롯, 허용 S10).
-        Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)) {
             // Always pressable, unlike the two beside it: what it opens is a
             // read that answers which of this person's requests are running,
             // and "none, the session is not awake" is one of its answers. A
@@ -1205,6 +1234,43 @@ private fun Header(
                 tag = "chat.archive.button",
                 onClick = onArchiveRequested,
             )
+        },
+    )
+}
+
+/**
+ * The actions at the end of the title's line, or under it where they would
+ * leave it less than [TITLE_LEAST]. They wrap as well, so large type on a narrow
+ * screen moves a button down and never squeezes one away.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TitleBesideActions(
+    modifier: Modifier,
+    title: @Composable () -> Unit,
+    actions: @Composable FlowRowScope.() -> Unit,
+) {
+    Layout(
+        content = {
+            Box { title() }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
+                verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
+                content = actions,
+            )
+        },
+        modifier = modifier,
+    ) { (titleSlot, actionSlot), constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val buttons = actionSlot.measure(loose)
+        val left = constraints.maxWidth - buttons.width
+        val beside = left >= TITLE_LEAST.roundToPx()
+        val words = titleSlot.measure(if (beside) loose.copy(maxWidth = left) else loose)
+        val gap = if (beside) 0 else DesignTokens.Spacing.xs.roundToPx()
+        val height = if (beside) maxOf(words.height, buttons.height) else words.height + gap + buttons.height
+        layout(constraints.maxWidth, height) {
+            words.placeRelative(0, if (beside) height - words.height else 0)
+            buttons.placeRelative(left, height - buttons.height)
         }
     }
 }

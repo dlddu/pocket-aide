@@ -63,9 +63,6 @@ private val RULE = 1.dp
 private const val MUTED = 0.6f
 private const val TASKS_OFFERED = 20
 
-// The bar's share of the room it and the messages have between them. Past it the bar scrolls.
-private const val BAR_SHARE = 0.4f
-
 @Composable
 private fun Words(
     text: String,
@@ -111,7 +108,8 @@ internal fun ChatTopicBar(
     state: ChatTopicsUiState,
     model: ChatTopicsModel,
     reviews: Set<String>,
-    room: Dp,
+    // Past this the bar scrolls by itself. Null where what it stands in scrolls.
+    most: Dp?,
     onDetail: () -> Unit,
 ) {
     val status = state.status ?: return
@@ -120,8 +118,7 @@ internal fun ChatTopicBar(
         Modifier
             .fillMaxWidth()
             .testTag("chat.topic.bar")
-            .heightIn(max = room * BAR_SHARE)
-            .verticalScroll(rememberScrollState())
+            .then(if (most == null) Modifier else Modifier.heightIn(max = most.coerceAtLeast(0.dp)).verticalScroll(rememberScrollState()))
             .padding(horizontal = DesignTokens.Spacing.xl, vertical = DesignTokens.Spacing.sm),
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
     ) {
