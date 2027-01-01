@@ -3,13 +3,17 @@ package com.dlddu.pocketaide.chat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,6 +42,8 @@ import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,6 +52,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,6 +75,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -131,9 +139,16 @@ fun ChatScreen(api: ApiClient, onManualApprovalDecided: () -> Unit = {}) {
         // The pins are this device's own, so the only store the real screen
         // gets is the device's settings — no request carries them and no other
         // device sees them (user decision, 2026-11-25).
-        ChatViewModel(api, SharedPreferencesChatTaskPinStore(context))
+        ChatViewModel(
+            api,
+            SharedPreferencesChatTaskPinStore(context),
+            topicStore = SharedPreferencesChatTopicStore(context, api.baseUrl.toString()),
+        )
     }
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    val whole by viewModel.state.collectAsStateWithLifecycle()
+    val topics by viewModel.topics.state.collectAsStateWithLifecycle()
+    // What is on screen: the whole conversation, or one topic's part of it.
+    val state = topics.view(whole)
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
     val taskReviewAnswer by viewModel.taskReviewAnswer.collectAsStateWithLifecycle()
     val taskTurns by viewModel.taskTurns.collectAsStateWithLifecycle()
@@ -182,7 +197,15 @@ fun ChatScreen(api: ApiClient, onManualApprovalDecided: () -> Unit = {}) {
     // One list state each for the conversation and the task list, held above the
     // layout branch, so both reading positions survive folding, unfolding,
     // collapsing the panel and stepping into a task and back.
-    val messageList = rememberLazyListState()
+    // One per topic, and a new one once its messages are in: a position can only
+    // be taken up again in a list that holds the message it names.
+    val read = whole.hasLoaded && (topics.topicId == 0L || topics.page.isRead)
+    val messageList = key(topics.topicId, read) { rememberLazyListState() }
+    val messageMemory = key(topics.topicId, read) {
+        remember { if (read) viewModel.topics.memory(topics.topicId, viewModel.scrollMemory) else ChatScrollMemory() }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.keepReading() }
+    DisposableEffect(viewModel) { onDispose { viewModel.keepReading() } }
     val taskList = rememberLazyListState()
     // The session the confirmation was drawn for. Held rather than read again
     // when the person confirms: drawing the confirmation and tapping it are two
@@ -282,13 +305,17 @@ fun ChatScreen(api: ApiClient, onManualApprovalDecided: () -> Unit = {}) {
         onDismissNotice = viewModel::dismissNotice,
         onDismissArchiveError = viewModel::dismissArchiveError,
         onCancelQueued = viewModel::cancelQueued,
-        onLoadOlder = viewModel::loadOlder,
+        onLoadOlder = { if (topics.topicId == 0L) viewModel.loadOlder() else viewModel.topics.loadOlder() },
         onAttach = viewModel::attach,
         onAttachRefused = viewModel::reportAttachmentRefusal,
         onRemoveAttachment = viewModel::removeAttachment,
         onDismissAttachmentError = viewModel::dismissAttachmentError,
         listState = messageList,
-        memory = viewModel.scrollMemory,
+        memory = messageMemory,
+        topics = topics,
+        topicModel = viewModel.topics,
+        onSendGeneral = viewModel::sendGeneral,
+        onRecheckQueued = viewModel::recheckQueued,
         panelOpen = panel.open,
         onTogglePanel = viewModel::togglePanel,
         stage = panel.railStage,
@@ -556,6 +583,11 @@ internal fun ChatPanes(
     // Defaulted so a caller that only exercises the panes' layout gets a memory
     // of its own, which reads as "nothing remembered" and lands at the end.
     memory: ChatScrollMemory = remember { ChatScrollMemory() },
+    // Left out, nothing about topics is drawn, as with a server that has none.
+    topics: ChatTopicsUiState = ChatTopicsUiState(),
+    topicModel: ChatTopicsModel? = null,
+    onSendGeneral: () -> Unit = {},
+    onRecheckQueued: () -> Unit = {},
     panelOpen: Boolean,
     onTogglePanel: () -> Unit,
     // 레일 위의 자리와 그것을 옮기는 길. 기본값이 있어 레이아웃만 보는 호출자는
@@ -639,6 +671,7 @@ internal fun ChatPanes(
     // Opening a recorded address is the platform's own browser handoff — the
     // app shows pull requests, it does not render them.
     val uriHandler = LocalUriHandler.current
+    var topicDetailOpen by rememberSaveable { mutableStateOf(false) }
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -706,6 +739,11 @@ internal fun ChatPanes(
                         onLoadOlder = onLoadOlder,
                         listState = listState,
                         memory = memory,
+                        topics = topics,
+                        topicModel = topicModel,
+                        onSendGeneral = onSendGeneral,
+                        onRecheckQueued = onRecheckQueued,
+                        onTopicDetail = { topicDetailOpen = true },
                         // 레일에는 접는 토글이 없다 — 다음 칸으로 나아가는 길만 있다.
                         panelOpen = null,
                         onTogglePanel = onTogglePanel,
@@ -741,7 +779,12 @@ internal fun ChatPanes(
                     )
                 },
                 detail = {
-                    if (openTask != null) {
+                    if (openTask != null) Column(Modifier.fillMaxSize()) {
+                        ChatTaskTopics(openTask.id, topics) { id ->
+                            topicModel?.open(id)
+                            onStage(ChatRailStage.Chat)
+                        }
+                        Box(Modifier.weight(1f)) {
                         ChatTaskDetailPane(
                             task = openTask,
                             draft = requestDraft,
@@ -770,6 +813,7 @@ internal fun ChatPanes(
                             // 목록의 선택 표시가 남고 「상세로 바로」가 살아 있다.
                             onBack = { onStage(ChatRailStage.List) },
                         )
+                        }
                     }
                 },
             )
@@ -790,6 +834,11 @@ internal fun ChatPanes(
                 onLoadOlder = onLoadOlder,
                 listState = listState,
                 memory = memory,
+                topics = topics,
+                topicModel = topicModel,
+                onSendGeneral = onSendGeneral,
+                onRecheckQueued = onRecheckQueued,
+                onTopicDetail = { topicDetailOpen = true },
                 panelOpen = if (wide) panelOpen else null,
                 onTogglePanel = onTogglePanel,
                 onOpenRequests = onOpenRequests,
@@ -862,6 +911,25 @@ internal fun ChatPanes(
             onRetry = onRetryRequests,
             onClose = onCloseRequests,
         )
+        if (topicModel != null) {
+            ChatTopicRegisterSheet(topics, topicModel)
+            topics.switching?.let { ChatTopicSwitchDialog(it, topicModel) }
+            val topic = topics.topic
+            if (topicDetailOpen && topic != null) {
+                // The tasks on offer are the panel's, so they are read while this is open too.
+                if (!panelShown) LaunchedEffect(Unit) { pollTasks() }
+                ChatTopicDetailSheet(
+                    topic = topic,
+                    tasks = tasks.tasks,
+                    model = topicModel,
+                    onOpenTask = {
+                        topicDetailOpen = false
+                        onOpenTask(it)
+                    },
+                    onClose = { topicDetailOpen = false },
+                )
+            }
+        }
     }
 }
 
@@ -912,9 +980,27 @@ private fun Conversation(
     // 작업이 있을 때만 — 그때는 목록을 건너뛴다.
     onOpenList: (() -> Unit)? = null,
     onOpenDetail: (() -> Unit)? = null,
+    topics: ChatTopicsUiState = ChatTopicsUiState(),
+    topicModel: ChatTopicsModel? = null,
+    onSendGeneral: () -> Unit = {},
+    onRecheckQueued: () -> Unit = {},
+    onTopicDetail: () -> Unit = {},
     modifier: Modifier,
 ) {
-    Column(modifier.fillMaxHeight().testTag("chat.messages.pane")) {
+    // The list of topics stands beside the conversation where this pane has the
+    // room for two, and over it where it does not.
+    val shelf = topicModel?.takeIf { topics.isOffered && topics.shelf != ChatShelf.NONE }
+    BoxWithConstraints(modifier.fillMaxHeight()) {
+    val beside = isWideChatWindow(maxWidth)
+    Row(Modifier.fillMaxSize()) {
+    if (shelf != null) {
+        ChatTopicShelf(topics, shelf, beside, Modifier.weight(DesignTokens.Split.paneWeight).fillMaxHeight())
+        if (beside) {
+            Box(Modifier.fillMaxHeight().width(DesignTokens.Split.rule).background(DesignTokens.Colors.rule(CHAT_AREA)))
+        }
+    }
+    if (shelf == null || beside) {
+    Column(Modifier.weight(DesignTokens.Split.paneWeight).fillMaxHeight().testTag("chat.messages.pane")) {
         Header(
             state,
             onSync = onSync,
@@ -927,6 +1013,7 @@ private fun Conversation(
             onOpenRequests = onOpenRequests,
         )
         Box(Modifier.fillMaxWidth().height(RULE_WIDTH).background(DesignTokens.Colors.rule(CHAT_AREA)))
+        if (topicModel != null) ChatTopicBar(topics, topicModel, onTopicDetail)
         state.notice?.let {
             Banner(it, DesignTokens.Colors.ink(CHAT_AREA), tag = "chat.notice", onDismiss = onDismissNotice)
         }
@@ -942,15 +1029,22 @@ private fun Conversation(
                 onDismiss = onDismissArchiveError,
             )
         }
-        Messages(
-            state,
-            Modifier.weight(1f),
-            listState,
-            onCancelQueued = onCancelQueued,
-            onLoadOlder = onLoadOlder,
-            memory = memory,
-        )
+        key(memory) {
+            Messages(
+                state,
+                Modifier.weight(1f),
+                listState,
+                onCancelQueued = onCancelQueued,
+                onRecheckQueued = onRecheckQueued,
+                onLoadOlder = onLoadOlder,
+                memory = memory,
+                emptyText = if (topics.topicId == 0L) EMPTY_CHAT else "아직 이 주제로 나눈 대화가 없어요.",
+            )
+        }
         Composer(
+            topics = topics,
+            topicModel = topicModel,
+            onSendGeneral = onSendGeneral,
             draft = draft,
             onDraftChange = onDraftChange,
             state = state,
@@ -961,7 +1055,12 @@ private fun Conversation(
             onDismissAttachmentError = onDismissAttachmentError,
         )
     }
+    }
+    }
+    }
 }
+
+private const val EMPTY_CHAT = "무엇이든 물어보세요. 첫 메시지를 보내면 ChatGPT 로그인 안내가 이 대화에 나와요."
 
 @Composable
 private fun Header(
@@ -1190,7 +1289,9 @@ internal fun Messages(
     // layout changing — folding, unfolding, or collapsing the task panel.
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
     onCancelQueued: () -> Unit = {},
+    onRecheckQueued: () -> Unit = {},
     onLoadOlder: () -> Unit = {},
+    emptyText: String = EMPTY_CHAT,
     // The default is a memory of its own, which reads as "nothing remembered"
     // and lands at the end — what a caller without a conversation to return to
     // wants. The screen passes the view model's, which outlives the tab.
@@ -1220,7 +1321,7 @@ internal fun Messages(
     if (state.hasLoaded && bubbles == 0) {
         Box(modifier.fillMaxWidth().padding(DesignTokens.Spacing.xl), contentAlignment = Alignment.Center) {
             Text(
-                "무엇이든 물어보세요. 첫 메시지를 보내면 ChatGPT 로그인 안내가 이 대화에 나와요.",
+                emptyText,
                 style = DesignTokens.Typography.style(DesignTokens.Typography.body),
                 color = DesignTokens.Colors.ink(CHAT_AREA).copy(alpha = MUTED_OPACITY),
                 modifier = Modifier.testTag("chat.empty"),
@@ -1260,7 +1361,11 @@ internal fun Messages(
                 if (message.isMine) {
                     MyMessage(message, Modifier.widthIn(max = width * ME_MAX_FRACTION))
                 } else {
-                    AiBubble(message.content, pending = false, Modifier.widthIn(max = width * AI_MAX_FRACTION))
+                    AiBubble(
+                        if (message.isInvestigation) "사전 조사 결과\n" + message.content else message.content,
+                        pending = false,
+                        Modifier.widthIn(max = width * AI_MAX_FRACTION),
+                    )
                 }
             }
             state.pending?.let { pending ->
@@ -1270,7 +1375,7 @@ internal fun Messages(
             }
             state.queued?.let { queued ->
                 item(key = "queued") {
-                    QueuedBubble(queued.content, onCancelQueued, Modifier.widthIn(max = width * ME_MAX_FRACTION))
+                    QueuedBubble(queued, onCancelQueued, onRecheckQueued, Modifier.widthIn(max = width * ME_MAX_FRACTION))
                 }
             }
         }
@@ -1465,7 +1570,7 @@ private fun rememberChatBubbleZones(): ChatBubbleZoneHandle {
 /** A message held for after the reply in progress (PRD-1 AC1, 2026-11-09
  * 개정) — dimmer than a sent bubble, with a cancel button while it waits. */
 @Composable
-private fun QueuedBubble(text: String, onCancel: () -> Unit, modifier: Modifier) {
+private fun QueuedBubble(queued: ChatQueued, onCancel: () -> Unit, onRecheck: () -> Unit, modifier: Modifier) {
     val shape = RoundedCornerShape(
         topStart = DesignTokens.Radius.bubble,
         topEnd = DesignTokens.Radius.bubble,
@@ -1479,7 +1584,7 @@ private fun QueuedBubble(text: String, onCancel: () -> Unit, modifier: Modifier)
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
     ) {
         Text(
-            text,
+            queued.content,
             style = DesignTokens.Typography.style(DesignTokens.Typography.bodyLg),
             color = DesignTokens.Colors.card(CHAT_AREA),
             modifier = modifier
@@ -1492,10 +1597,18 @@ private fun QueuedBubble(text: String, onCancel: () -> Unit, modifier: Modifier)
         )
         Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "대기 중",
+                when {
+                    queued.isUnconfirmed -> "접수 확인 안 됨"
+                    queued.isRefused -> "보내지 못함"
+                    else -> "대기 중"
+                },
                 style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
                 color = DesignTokens.Colors.ink(CHAT_AREA).copy(alpha = MUTED_OPACITY),
+                modifier = Modifier.testTag("chat.queued.state"),
             )
+            if (queued.isUnconfirmed || queued.isRefused) {
+                Chip("다시 확인", tag = "chat.queued.recheck", onClick = onRecheck)
+            }
             Chip("취소", tag = "chat.queued.cancel", onClick = onCancel)
         }
     }
@@ -1649,7 +1762,7 @@ private fun Typing() {
 }
 
 @Composable
-private fun Chip(
+internal fun Chip(
     label: String,
     tag: String = "chat.message.copy",
     modifier: Modifier = Modifier,
@@ -1670,29 +1783,26 @@ private fun Chip(
     )
 }
 
-private fun composerHint(state: ChatUiState): String = when {
+private fun composerHint(state: ChatUiState, topics: ChatTopicsUiState): String = when {
+    topics.composes == ChatComposes.NOTE -> "메모로 남겨요 — 시작하기 전까지 AI에게 전달하지 않아요"
+    topics.composes == ChatComposes.NOTHING -> "마무리한 주제예요 — 이어서 말하려면 다시 시작해 주세요"
+    state.queued?.isUnconfirmed == true -> "접수를 확인하지 못한 메시지가 있어요 — 다시 확인하거나 취소해 주세요"
+    state.queued?.isRefused == true -> "보내지 못한 메시지가 있어요 — 다시 확인하거나 취소해 주세요"
+    state.waitsElsewhere -> "다른 대화의 메시지가 기다리고 있어요 — 나간 뒤에 보낼 수 있어요"
     state.queued != null -> "대기 중인 메시지가 있어요 — 답이 끝나면 보낼게요"
     state.isReplying -> "답을 쓰는 중이에요 — 보내면 끝난 뒤 바로 전달돼요"
     else -> "ChatGPT 계정의 Codex가 답해요"
 }
 
-@Composable
-private fun Composer(
-    draft: String,
-    onDraftChange: (String) -> Unit,
-    state: ChatUiState,
-    onSend: () -> Unit,
-    onAttach: (String, ByteArray?) -> Unit = { _, _ -> },
-    onAttachRefused: (ChatAttachmentError) -> Unit = {},
-    onRemoveAttachment: (String) -> Unit = {},
-    onDismissAttachmentError: () -> Unit = {},
-) {
-    val ink = DesignTokens.Colors.ink(CHAT_AREA)
-    // Words, photos, or both — a photo on its own is a message too.
-    val canSend = state.canSend && state.hasSomethingToSend(draft)
-    val fieldShape = RoundedCornerShape(DesignTokens.Radius.cardLarge)
-    val context = androidx.compose.ui.platform.LocalContext.current
+/** The three ways to pick a file, for the composer and for a topic being registered. */
+internal class AttachPickers(val camera: () -> Unit, val gallery: () -> Unit, val files: () -> Unit)
 
+@Composable
+internal fun rememberAttachPickers(
+    onAttach: (String, ByteArray?) -> Unit,
+    onAttachRefused: (ChatAttachmentError) -> Unit,
+): AttachPickers {
+    val context = LocalContext.current
     // The camera writes into a file this app owns, so the URI has to exist
     // before the intent goes out and has to survive the trip.
     var capture by remember { mutableStateOf<android.net.Uri?>(null) }
@@ -1736,6 +1846,43 @@ private fun Composer(
             onAttach(picked.filename, picked.bytes)
         }
     }
+    return AttachPickers(
+        camera = { cameraPermission.launch(android.Manifest.permission.CAMERA) },
+        gallery = {
+            gallery.launch(
+                androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+            )
+        },
+        files = { files.launch(CHAT_ATTACHMENT_MIME_TYPES) },
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@Composable
+private fun Composer(
+    draft: String,
+    onDraftChange: (String) -> Unit,
+    state: ChatUiState,
+    onSend: () -> Unit,
+    onAttach: (String, ByteArray?) -> Unit = { _, _ -> },
+    onAttachRefused: (ChatAttachmentError) -> Unit = {},
+    onRemoveAttachment: (String) -> Unit = {},
+    onDismissAttachmentError: () -> Unit = {},
+    topics: ChatTopicsUiState = ChatTopicsUiState(),
+    topicModel: ChatTopicsModel? = null,
+    onSendGeneral: () -> Unit = {},
+) {
+    val ink = DesignTokens.Colors.ink(CHAT_AREA)
+    // Words, photos, or both — a photo on its own is a message too.
+    val canSend = state.hasSomethingToSend(draft) && when (topics.composes) {
+        ChatComposes.MESSAGE -> state.canSend
+        ChatComposes.NOTE -> !state.isAttaching && !topics.isActing
+        ChatComposes.NOTHING -> false
+    }
+    val offersTopics = topicModel != null && topics.isOffered
+    val fieldShape = RoundedCornerShape(DesignTokens.Radius.cardLarge)
+    val pickers = rememberAttachPickers(onAttach, onAttachRefused)
+    var menuOpen by remember { mutableStateOf(false) }
 
     Column(
         Modifier
@@ -1765,33 +1912,21 @@ private fun Composer(
                 onDismiss = onDismissAttachmentError,
             )
         }
+        // A row of its own that wraps, so the field keeps its width with the
+        // topic button there and with large type.
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
+            verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
+        ) {
+            // Disabled while one is uploading so two picks cannot race into the
+            // same message.
+            AttachButton("카메라", "chat.composer.attach.camera", !state.isAttaching, pickers.camera)
+            AttachButton("갤러리", "chat.composer.attach.gallery", !state.isAttaching, pickers.gallery)
+            AttachButton("파일", "chat.composer.attach.files", !state.isAttaching, pickers.files)
+            if (offersTopics) AttachButton("주제＋", "chat.composer.topic", true) { topicModel?.openRegister() }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm), verticalAlignment = Alignment.Bottom) {
-            // The three ways to attach a photo. Disabled while one is uploading
-            // so two picks cannot race into the same message.
-            AttachButton(
-                label = "카메라",
-                tag = "chat.composer.attach.camera",
-                enabled = !state.isAttaching,
-                onClick = { cameraPermission.launch(android.Manifest.permission.CAMERA) },
-            )
-            AttachButton(
-                label = "갤러리",
-                tag = "chat.composer.attach.gallery",
-                enabled = !state.isAttaching,
-                onClick = {
-                    gallery.launch(
-                        androidx.activity.result.PickVisualMediaRequest(
-                            ActivityResultContracts.PickVisualMedia.ImageOnly,
-                        ),
-                    )
-                },
-            )
-            AttachButton(
-                label = "파일",
-                tag = "chat.composer.attach.files",
-                enabled = !state.isAttaching,
-                onClick = { files.launch(CHAT_ATTACHMENT_MIME_TYPES) },
-            )
             Box(
                 Modifier
                     .weight(1f)
@@ -1803,7 +1938,7 @@ private fun Composer(
                 PlainTextField(
                     value = draft,
                     onValueChange = onDraftChange,
-                    placeholder = "메시지를 입력하세요",
+                    placeholder = if (topics.composes == ChatComposes.NOTE) "메모를 입력하세요" else "메시지를 입력하세요",
                     textStyle = DesignTokens.Typography.style(DesignTokens.Typography.bodyLg),
                     textColor = ink,
                     placeholderColor = ink.copy(alpha = MUTED_OPACITY),
@@ -1818,11 +1953,41 @@ private fun Composer(
                     .alpha(if (canSend) 1f else DISABLED_OPACITY)
                     .clip(CircleShape)
                     .background(DesignTokens.Colors.accent(CHAT_AREA))
-                    .clickable(enabled = canSend, role = Role.Button, onClick = onSend)
-                    .semantics { contentDescription = "보내기" }
+                    .then(
+                        if (offersTopics) {
+                            Modifier.combinedClickable(
+                                role = Role.Button,
+                                onLongClickLabel = "다른 방법으로 보내기",
+                                onLongClick = { menuOpen = true },
+                                onClick = { if (canSend) onSend() },
+                            )
+                        } else {
+                            Modifier.clickable(enabled = canSend, role = Role.Button, onClick = onSend)
+                        },
+                    )
+                    .semantics {
+                        contentDescription = if (topics.composes == ChatComposes.NOTE) "메모 남기기" else "보내기"
+                        if (!canSend) disabled()
+                    }
                     .testTag("chat.composer.send"),
                 contentAlignment = Alignment.Center,
             ) {
+                // Each choice is for this one time; the button goes back to
+                // sending where the person is.
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    SendChoice("일반 대화로 한 번 보내기", "chat.send.general", state.canSend && state.hasSomethingToSend(draft)) {
+                        menuOpen = false
+                        onSendGeneral()
+                    }
+                    SendChoice("새 주제로 등록", "chat.send.topic", true) {
+                        menuOpen = false
+                        topicModel?.openRegister(lifts = true)
+                    }
+                    SendChoice("다음 순서로 등록", "chat.send.next", true) {
+                        menuOpen = false
+                        topicModel?.openRegister(lifts = true, front = true)
+                    }
+                }
                 if (state.isSending) {
                     CircularProgressIndicator(
                         color = DesignTokens.Colors.card(CHAT_AREA),
@@ -1840,7 +2005,7 @@ private fun Composer(
             }
         }
         Text(
-            composerHint(state),
+            composerHint(state, topics),
             style = DesignTokens.Typography.style(DesignTokens.Typography.caption2xs),
             color = ink.copy(alpha = MUTED_OPACITY),
             modifier = Modifier.testTag("chat.composer.hint"),
@@ -1858,7 +2023,7 @@ private fun Composer(
  * chose and can see in their own gallery.
  */
 @Composable
-private fun AttachmentChip(attachment: ChatAttachment, onRemove: () -> Unit) {
+internal fun AttachmentChip(attachment: ChatAttachment, onRemove: () -> Unit) {
     val shape = RoundedCornerShape(DesignTokens.Radius.chip)
     Row(
         Modifier
@@ -1885,9 +2050,19 @@ private fun AttachmentChip(attachment: ChatAttachment, onRemove: () -> Unit) {
     }
 }
 
+@Composable
+private fun SendChoice(label: String, tag: String, enabled: Boolean, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(label, style = DesignTokens.Typography.style(DesignTokens.Typography.body)) },
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.testTag(tag),
+    )
+}
+
 /** One of the three ways to attach a photo. */
 @Composable
-private fun AttachButton(label: String, tag: String, enabled: Boolean, onClick: () -> Unit) {
+internal fun AttachButton(label: String, tag: String, enabled: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(DesignTokens.Radius.chip)
     Text(
         label,

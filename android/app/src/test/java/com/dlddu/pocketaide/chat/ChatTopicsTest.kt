@@ -423,6 +423,45 @@ class ChatTopicsTest {
     }
 
     @Test
+    fun aMessageWaitingElsewhereHoldsTheComposerWithoutShowingHere() = runTest {
+        serveTopics()
+        on(latest, chat(message(2, "user", "하나", 1), active = 1, queued = """{"id":"q","content":"일반","queued_at":1}"""))
+        val vm = vm()
+        vm.load()
+        vm.topics.performOpen(1)
+        val here = shown(vm)
+        assertNull(here.queued)
+        assertTrue(here.waitsElsewhere)
+        assertFalse(here.canSend)
+        assertFalse(here.canArchive)
+    }
+
+    @Test
+    fun whatIsNewToReadIsPerTopic() = runTest {
+        serveTopics()
+        val vm = vm()
+        vm.load()
+        assertTrue(vm.topics.state.value.unread.isEmpty())
+        on(topics, list(topic(1, "active", 2), topic(2, "waiting", 9), topic(3, "waiting")))
+        on("GET /api/chat?after=3", chat(active = 1, rev = 2))
+        vm.load()
+        assertEquals(setOf(2L), vm.topics.state.value.unread)
+        on("GET /api/chat/topics/2", topic(2, "waiting", 9))
+        vm.topics.performOpen(2)
+        assertTrue(vm.topics.state.value.unread.isEmpty())
+    }
+
+    @Test
+    fun onlyAWaitingTopicIsOfferedNext() {
+        val status = ChatTopicStatus()
+        val held = ChatTopic(1, state = ChatTopic.HELD)
+        val waiting = ChatTopic(2)
+        assertNull(ChatTopicsUiState(status = status, topics = listOf(held)).next)
+        assertEquals(waiting, ChatTopicsUiState(status = status, topics = listOf(held, waiting)).next)
+        assertNull(ChatTopicsUiState(status = status.copy(activeId = 9), topics = listOf(waiting)).next)
+    }
+
+    @Test
     fun anUnreadableBookIsAnEmptyOne() {
         assertEquals(ChatTopicBook(), decodeChatTopicBook("{broken"))
         val book = ChatTopicBook(topicId = 3, shelf = ChatShelf.ARCHIVE, composers = mapOf(3L to ChatComposerSave("글")))

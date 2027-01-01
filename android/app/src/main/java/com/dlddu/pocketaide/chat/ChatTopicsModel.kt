@@ -16,6 +16,8 @@ data class ChatTopicPage(
     val olderCursor: Long = 0,
     val isLoading: Boolean = false,
     val error: ChatError? = null,
+    /** The newest page is in; before that an empty page says nothing. */
+    val isRead: Boolean = false,
 )
 
 /** Another topic is active, so the person decides what becomes of it first. */
@@ -76,6 +78,8 @@ data class ChatTopicsUiState(
             olderCursor = page.olderCursor,
             isLoadingOlder = page.isLoading,
             olderError = page.error,
+            repliesElsewhere = chat.pending != null && chat.pending.topicId != topicId,
+            waitsElsewhere = chat.queued != null && chat.queued.topicId != topicId,
         )
     }
 }
@@ -261,6 +265,7 @@ class ChatTopicsModel internal constructor(
                             messages = it.page.messages.merging(read.messages),
                             hasOlder = read.hasMore,
                             olderCursor = if (read.hasMore) read.prevCursor else 0,
+                            isRead = true,
                         ).merging(topicId, chat.value.messages),
                     )
                 }

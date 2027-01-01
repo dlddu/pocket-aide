@@ -58,6 +58,9 @@ data class ChatUiState(
     val notice: String? = null,
     val error: ChatError? = null,
     val archiveError: ChatArchiveError? = null,
+    /** An answer being written, or a message waiting, that belongs to another topic than the one on screen. */
+    val repliesElsewhere: Boolean = false,
+    val waitsElsewhere: Boolean = false,
 ) {
     val isReplying: Boolean get() = pending != null
 
@@ -69,11 +72,11 @@ data class ChatUiState(
 
     // Sending while a reply is in progress queues instead of failing (server
     // decides), so only an already-queued message blocks the composer.
-    val canSend: Boolean get() = hasLoaded && !isSending && queued == null && !isRefreshing && !isAttaching
+    val canSend: Boolean get() = hasLoaded && !isSending && queued == null && !waitsElsewhere && !isRefreshing && !isAttaching
 
     /** A message is sendable with words, with photos, or with both. */
     fun hasSomethingToSend(draft: String): Boolean = draft.isNotBlank() || attachments.isNotEmpty()
-    val canRefresh: Boolean get() = hasLoaded && !isSending && !isReplying && !isRefreshing && messages.isNotEmpty()
+    val canRefresh: Boolean get() = hasLoaded && !isSending && !isReplying && !repliesElsewhere && !isRefreshing && messages.isNotEmpty()
     // A plain re-read of the conversation, so it stays available even while a
     // reply is in progress or sending — only guarded against itself (rapid taps).
     val canSync: Boolean get() = hasLoaded && !isSyncing
@@ -91,7 +94,7 @@ data class ChatUiState(
      */
     val canArchive: Boolean
         get() = hasLoaded && sessionId.isNotEmpty() && !isArchiving &&
-            !isSending && !isReplying && queued == null
+            !isSending && !isReplying && !repliesElsewhere && queued == null && !waitsElsewhere
 }
 
 /**
