@@ -634,21 +634,24 @@ func (e *Engine) queueInTopic(
 	// answered, or a turn the session started for a topic by itself. A topic's
 	// message names the turn it is for: a turn the session starts in between is
 	// then refused to it. Without a receipt to name, it waits. A general
-	// message does the same, except on a platform that never gave one: there it
-	// goes to whichever turn is running, as it always has.
+	// message does the same once there are topics a turn could belong to. Before
+	// that, and on a platform that never gave a receipt, it goes to whichever
+	// turn is running, as it always has.
 	running := e.Pending(userID)
 	offer, ticket := running == nil || running.TopicID == topicID && running.origin.kind == "", ""
-	if offer && running != nil && running.origin.ok {
-		ticket = running.origin.ticket
-	}
-	if offer && ticket == "" {
-		receipts := true
+	if offer {
+		names := true
 		if topicID == 0 {
-			if receipts, err = e.store.hasReceipts(ctx, conv.ID); err != nil {
+			if names, err = e.store.namesTurns(ctx, userID, conv.ID); err != nil {
 				return Message{}, nil, err
 			}
 		}
-		offer = !receipts
+		if names {
+			if running != nil && running.origin.ok {
+				ticket = running.origin.ticket
+			}
+			offer = ticket != ""
+		}
 	}
 	if conv.PlatformSessionID != "" && len(attachments) == 0 && offer {
 		if sent, held, err := e.steerOnce(ctx, userID, conv, q, ticket); err != nil || held != nil || sent.ID != 0 {

@@ -173,14 +173,17 @@ func (s *Store) setPlatform(ctx context.Context, userID, id int64, platformSessi
 	})
 }
 
-// hasReceipts reports whether the platform ever named a turn of this
-// conversation, which is when one without a name is not the person's.
-func (s *Store) hasReceipts(ctx context.Context, convID int64) (has bool, err error) {
+// namesTurns reports whether a general message has to name the turn it is for:
+// the person has topics, and the platform gave this conversation receipts to
+// name one by.
+func (s *Store) namesTurns(ctx context.Context, userID, convID int64) (names bool, err error) {
 	if err := s.db.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM chat_messages WHERE session_id = ? AND role = 'user' AND platform_ticket <> '')`, convID).Scan(&has); err != nil {
-		return false, fmt.Errorf("look up chat receipts: %w", err)
+		`SELECT EXISTS (SELECT 1 FROM chat_topics WHERE user_id = ?)
+		    AND EXISTS (SELECT 1 FROM chat_messages WHERE session_id = ? AND role = 'user' AND platform_ticket <> '')`,
+		userID, convID).Scan(&names); err != nil {
+		return false, fmt.Errorf("look up chat topics and receipts: %w", err)
 	}
-	return has, nil
+	return names, nil
 }
 
 // CreateSession starts an empty conversation.

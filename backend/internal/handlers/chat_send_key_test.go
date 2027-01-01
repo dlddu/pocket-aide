@@ -579,17 +579,9 @@ func TestChatSteer_AppliedOnce(t *testing.T) {
 		t.Fatalf("repeat = %+v", v)
 	}
 	p.wantRan(t, 1, 1)
-	// The same words meant twice are not lost to the platform's own replay:
-	// they wait and go out as a turn of their own.
-	if v := s.send(t, 1, 202, say("k2", "second")); v.Queued == nil {
-		t.Fatalf("meant again = %+v", v)
-	}
-	p.finish()
-	s.engine.Wait()
-	p.wantRan(t, 2, 1)
-	if prompts, _ := p.ran(); prompts[1] != "second" {
-		t.Fatalf("turns = %q", prompts)
-	}
+	// The same words meant twice reach the turn twice.
+	s.send(t, 1, 202, say("k2", "second"))
+	p.wantRan(t, 1, 2)
 }
 
 // An acceptance that arrives after the reply was stored is stored after it: the

@@ -559,10 +559,12 @@ func TestChatSteer_TurnChangesOnTheWay(t *testing.T) {
 }
 
 // A general message is for the reply the person sees being written. It waits out
-// a turn the session started by itself, already up or coming in between.
+// a turn the session started by itself, already up or coming in between, once
+// the person has topics such a turn could be about.
 func TestChatSteer_GeneralMessageKeepsOutOfTheSessionsOwnTurn(t *testing.T) {
 	t.Run("coming in between", func(t *testing.T) {
 		s, p, _ := newSendTest(t)
+		s.topic(t, obj{"title": "대기 주제"})
 		p.held, p.steer = true, "apply"
 		s.send(t, 1, 202, obj{"content": "g1"})
 		p.set(func() { p.onSteer = p.swapTurn(func() { p.start("loop") }) })
@@ -581,6 +583,7 @@ func TestChatSteer_GeneralMessageKeepsOutOfTheSessionsOwnTurn(t *testing.T) {
 	})
 	t.Run("already up", func(t *testing.T) {
 		s, p, _ := newSendTest(t)
+		s.topic(t, obj{"title": "대기 주제"})
 		s.send(t, 1, 202, obj{"content": "g1"})
 		s.engine.Wait()
 		p.set(func() { p.held, p.steer = true, "apply"; p.start("loop") })
@@ -603,6 +606,7 @@ func TestChatSteer_GeneralMessageKeepsOutOfTheSessionsOwnTurn(t *testing.T) {
 	})
 	t.Run("its own turn", func(t *testing.T) {
 		s, p, _ := newSendTest(t)
+		s.topic(t, obj{"title": "대기 주제"})
 		p.held, p.steer = true, "apply"
 		s.send(t, 1, 202, obj{"content": "g1"})
 		if v := s.send(t, 1, 202, obj{"content": "g2"}); v.Message == nil {
