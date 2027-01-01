@@ -508,9 +508,9 @@ func (s *Store) appendMessage(
 		return Message{}, fmt.Errorf("lookup chat session: %w", err)
 	}
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO chat_messages (session_id, role, content, interrupted, platform_ticket, platform_seq, topic_id, topic_kind)
-		 VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, 0), ?)`,
-		sessionID, string(role), content, interrupted, ticket, seq, origin.topicID, origin.kind)
+		`INSERT INTO chat_messages (session_id, role, content, interrupted, platform_ticket, platform_seq, topic_id, topic_kind, topic_run)
+		 VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, 0), ?, ?)`,
+		sessionID, string(role), content, interrupted, ticket, seq, origin.topicID, origin.kind, origin.run)
 	if err != nil {
 		return Message{}, fmt.Errorf("insert chat message: %w", err)
 	}

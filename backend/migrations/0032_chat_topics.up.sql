@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS chat_topics (
     summary_message_id INTEGER NOT NULL DEFAULT 0,
     proposal TEXT NOT NULL DEFAULT '' CHECK (proposal IN ('', 'wrap_up')),
     investigation_state TEXT NOT NULL DEFAULT '' CHECK (investigation_state IN ('', 'queued', 'running', 'done', 'failed')),
+    -- Counts the investigations asked for, so a result can say which one it answers.
+    investigation_run INTEGER NOT NULL DEFAULT 0,
     investigation_question TEXT NOT NULL DEFAULT '',
     investigation_result TEXT NOT NULL DEFAULT '',
     investigation_at INTEGER NOT NULL DEFAULT 0,
@@ -71,6 +73,8 @@ CREATE TABLE IF NOT EXISTS chat_topic_tasks (
 -- NULL is a general message, which is what every earlier row is.
 ALTER TABLE chat_messages ADD COLUMN topic_id INTEGER REFERENCES chat_topics(id) ON DELETE SET NULL;
 ALTER TABLE chat_messages ADD COLUMN topic_kind TEXT NOT NULL DEFAULT '';
+-- The investigation_run a request or its reply belongs to.
+ALTER TABLE chat_messages ADD COLUMN topic_run INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS idx_chat_messages_topic ON chat_messages(topic_id, id) WHERE topic_id IS NOT NULL;
 
 ALTER TABLE chat_sessions ADD COLUMN queued_topic_id INTEGER;

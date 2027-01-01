@@ -330,9 +330,9 @@ func (s *Store) CreateTopic(ctx context.Context, userID, sessionID int64, in New
 			return err
 		}
 		res, err := tx.ExecContext(ctx,
-			`INSERT INTO chat_topics (user_id, session_id, title, title_source, position, investigation_state, client_key)
-			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			userID, sessionID, title, source, position, investigation, in.ClientKey)
+			`INSERT INTO chat_topics (user_id, session_id, title, title_source, position, investigation_state, investigation_run, client_key)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			userID, sessionID, title, source, position, investigation, in.Investigate, in.ClientKey)
 		if err != nil {
 			return fmt.Errorf("insert chat topic: %w", err)
 		}
@@ -517,12 +517,14 @@ func moveTopic(ctx context.Context, tx *sql.Tx, userID, topicID int64, state str
 		}
 	}
 	// Starting or resuming puts the topic's summary and notes in front of the
-	// session again with its next message.
+	// session again with its next message. Finishing it drops an investigation
+	// that has not gone out; one that has may still deliver its result.
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE chat_topics SET state = ?, position = ?, proposal = '',
 		        needs_context = CASE WHEN ? = 'active' THEN 1 ELSE needs_context END,
+		        investigation_state = CASE WHEN ? = 'done' AND investigation_state = 'queued' THEN '' ELSE investigation_state END,
 		        rev = rev + 1, updated_at = unixepoch()
-		 WHERE id = ? AND user_id = ?`, state, position, state, topicID, userID); err != nil {
+		 WHERE id = ? AND user_id = ?`, state, position, state, state, topicID, userID); err != nil {
 		return fmt.Errorf("move chat topic: %w", err)
 	}
 	return nil
@@ -660,7 +662,7 @@ func (s *Store) TopicMessages(ctx context.Context, userID, topicID, beforeID int
 // QueueInvestigation asks for a topic to be looked into before it starts.
 func (s *Store) QueueInvestigation(ctx context.Context, userID, topicID int64, question string, now int64) (Topic, error) {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE chat_topics SET investigation_state = 'queued', investigation_question = ?, investigation_result = '',
+		`UPDATE chat_topics SET investigation_state = 'queued', investigation_run = investigation_run + 1, investigation_question = ?, investigation_result = '',
 		        investigation_at = ?, rev = rev + 1, updated_at = unixepoch()
 		 WHERE id = ? AND user_id = ? AND state <> 'done'
 		   AND (investigation_state IN ('', 'done', 'failed')
@@ -682,38 +684,60 @@ func (s *Store) QueueInvestigation(ctx context.Context, userID, topicID int64, q
 	return t, nil
 }
 
-// takeInvestigation claims the oldest queued investigation, or returns 0.
-func (s *Store) takeInvestigation(ctx context.Context, userID, now int64) (int64, error) {
-	var id int64
-	err := s.db.QueryRowContext(ctx,
+// takeInvestigation claims the oldest queued investigation and the run it is,
+// or returns zeros.
+func (s *Store) takeInvestigation(ctx context.Context, userID, now int64) (topicID, run int64, err error) {
+	err = s.db.QueryRowContext(ctx,
 		`UPDATE chat_topics SET investigation_state = 'running', investigation_at = ?, rev = rev + 1
 		 WHERE id = (SELECT id FROM chat_topics WHERE user_id = ? AND investigation_state = 'queued' ORDER BY investigation_at, id LIMIT 1)
-		 RETURNING id`, now, userID).Scan(&id)
+		   AND investigation_state = 'queued'
+		 RETURNING id, investigation_run`, now, userID).Scan(&topicID, &run)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
+		return 0, 0, nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("take chat topic investigation: %w", err)
+		return 0, 0, fmt.Errorf("take chat topic investigation: %w", err)
 	}
-	return id, nil
+	return topicID, run, nil
 }
 
-func (s *Store) investigationQueued(ctx context.Context, userID int64) bool {
+func (s *Store) investigationQueued(ctx context.Context, userID int64) (bool, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM chat_topics WHERE user_id = ? AND investigation_state = 'queued'`, userID).Scan(&n)
-	return err == nil && n > 0
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM chat_topics WHERE user_id = ? AND investigation_state = 'queued'`, userID).Scan(&n); err != nil {
+		return false, fmt.Errorf("count queued chat topic investigations: %w", err)
+	}
+	return n > 0, nil
 }
 
-// finishInvestigation settles a running investigation. A result that arrives
-// after the run was given up on still counts; one for a run that has been asked
-// for again does not.
-func (s *Store) finishInvestigation(ctx context.Context, userID, topicID int64, state, result string) error {
-	if _, err := s.db.ExecContext(ctx,
-		`UPDATE chat_topics SET investigation_state = ?, investigation_result = ?, investigation_at = unixepoch(),
+// settleInvestigation records what run came to and reports whether it counted.
+// Only the run asked for last counts, and only until it is done: an older run's
+// result and a repeated one change nothing. A failure is not final, because it
+// may only mean this server lost sight of the run: the same run may still
+// report that it is working or finished.
+func (s *Store) settleInvestigation(ctx context.Context, userID, topicID, run int64, state, result string, now int64) (bool, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE chat_topics SET investigation_state = ?, investigation_result = ?, investigation_at = ?,
 		        rev = rev + 1, updated_at = unixepoch()
-		 WHERE id = ? AND user_id = ? AND investigation_state IN ('running', 'failed')`, state, result, topicID, userID); err != nil {
-		return fmt.Errorf("finish chat topic investigation: %w", err)
+		 WHERE id = ? AND user_id = ? AND investigation_run = ?
+		   AND (investigation_state = 'running' OR (investigation_state = 'failed' AND ? <> 'failed'))`,
+		state, result, now, topicID, userID, run, state)
+	if err != nil {
+		return false, fmt.Errorf("settle chat topic investigation: %w", err)
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// expireInvestigations fails the user's runs that have said nothing for
+// investigationStale, so none shows as running for good.
+func (s *Store) expireInvestigations(ctx context.Context, userID, now int64, result string) error {
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE chat_topics SET investigation_state = 'failed', investigation_result = ?, investigation_at = ?,
+		        rev = rev + 1, updated_at = unixepoch()
+		 WHERE user_id = ? AND investigation_state = 'running' AND investigation_at < ?`,
+		result, now, userID, now-investigationStale); err != nil {
+		return fmt.Errorf("expire chat topic investigations: %w", err)
 	}
 	return nil
 }
@@ -785,7 +809,9 @@ func clip(s string) string {
 type turnOrigin struct {
 	topicID int64
 	kind    string
-	ok      bool
+	// run is which investigation of the topic it is, for that kind only.
+	run int64
+	ok  bool
 }
 
 // turnOriginBySeq finds the message that became the turn numbered seq: the
@@ -796,12 +822,12 @@ func (s *Store) turnOriginBySeq(ctx context.Context, sessionID int64, seq int) (
 	var out turnOrigin
 	var topic sql.NullInt64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT m.topic_id, m.topic_kind FROM chat_messages m
+		`SELECT m.topic_id, m.topic_kind, m.topic_run FROM chat_messages m
 		 WHERE m.id = (SELECT MAX(id) FROM chat_messages WHERE session_id = ? AND role = 'user' AND platform_ticket <> '')
 		   AND m.platform_seq = ?
 		   AND NOT EXISTS (SELECT 1 FROM chat_messages r WHERE r.session_id = m.session_id AND r.id > m.id
 		                   AND r.role = 'assistant' AND r.platform_seq = m.platform_seq AND r.interrupted = 0)`,
-		sessionID, seq).Scan(&topic, &out.kind)
+		sessionID, seq).Scan(&topic, &out.kind, &out.run)
 	if errors.Is(err, sql.ErrNoRows) {
 		return turnOrigin{}, nil
 	}

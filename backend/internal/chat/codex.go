@@ -348,7 +348,7 @@ func (e *Engine) send(ctx context.Context, userID, topicID int64, content string
 		}
 	}
 	e.setOrigin(userID, turnOrigin{topicID: topicID, ok: true}, false)
-	out, err := e.compose(ctx, userID, topicID, "", content, attachments)
+	out, err := e.compose(ctx, userID, turnOrigin{topicID: topicID}, content, attachments)
 	if err != nil {
 		return Message{}, err
 	}
@@ -733,7 +733,7 @@ func (e *Engine) drainQueued(ctx context.Context, userID, convID int64) {
 		return
 	}
 	e.setOrigin(userID, turnOrigin{topicID: queued.TopicID, ok: true}, false)
-	out, err := e.compose(ctx, userID, queued.TopicID, "", queued.Content, attachments)
+	out, err := e.compose(ctx, userID, turnOrigin{topicID: queued.TopicID}, queued.Content, attachments)
 	if err != nil {
 		e.logger.Error("chat: dequeued message topic", "user", userID, "err", err)
 		e.keepQueued(ctx, userID, convID, queued)

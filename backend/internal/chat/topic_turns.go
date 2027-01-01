@@ -27,6 +27,8 @@ type topicReport struct {
 	Tasks   []string      `json:"tasks"`
 	// Investigation is running while a worker is still on it.
 	Investigation string `json:"investigation"`
+	// InvestigationRun is the run the request named, given back.
+	InvestigationRun int64 `json:"investigation_run"`
 }
 
 // splitTopicReport takes the report out of a reply. A report that does not
@@ -69,13 +71,15 @@ type outgoing struct {
 	attachments []Attachment
 	topic       *Topic
 	notes       []int64
-	kind        string
+	origin      turnOrigin
 }
 
-// compose puts a topic's header in front of content. topicID 0 is a general
+// compose puts the header of origin's topic in front of content. No topic is a general
 // message, which goes out exactly as it was written.
-func (e *Engine) compose(ctx context.Context, userID, topicID int64, kind, content string, attachments []Attachment) (outgoing, error) {
-	out := outgoing{text: content, attachments: attachments, kind: kind}
+func (e *Engine) compose(ctx context.Context, userID int64, origin turnOrigin, content string, attachments []Attachment) (outgoing, error) {
+	origin.ok = true
+	topicID, kind := origin.topicID, origin.kind
+	out := outgoing{text: content, attachments: attachments, origin: origin}
 	if topicID == 0 {
 		return out, nil
 	}
@@ -134,8 +138,9 @@ func (e *Engine) compose(ctx context.Context, userID, topicID int64, kind, conte
 	if kind == topicKindInvestigation {
 		b.WriteString("이 요청은 주제를 시작하기 전의 읽기 전용 사전 조사입니다. 읽고 찾는 일만 하고 " +
 			"구현·수정·커밋·승인·배포·운영 조치는 하지 마세요. 오래 걸리면 기존 작업 실행 체계에 읽기 전용 조사로 맡기세요. " +
-			"결과가 나오면 본문에 쓰고, 그 답의 맨 끝에 다음 한 줄을 붙이세요. 아직 진행 중이면 investigation 을 \"running\", 실패했으면 \"failed\" 로 적으세요.\n" +
-			topicReportOpen + ` {"topic_id":` + id + `,"title":"짧은 제목","investigation":"done","tasks":["맡긴 작업 ID"]} ` + topicReportClose + "\n")
+			"결과가 나오면 본문에 쓰고, 그 답의 맨 끝에 다음 한 줄을 붙이세요. 아직 진행 중이면 investigation 을 \"running\", 실패했으면 \"failed\" 로 적으세요. " +
+			"작업에 맡겼다면 나중에 결과를 전하는 답에도 같은 investigation_run 을 그대로 적으세요.\n" +
+			topicReportOpen + ` {"topic_id":` + id + `,"title":"짧은 제목","investigation":"done","investigation_run":` + strconv.FormatInt(origin.run, 10) + `,"tasks":["맡긴 작업 ID"]} ` + topicReportClose + "\n")
 	} else {
 		b.WriteString("답의 맨 끝에 다음 한 줄을 붙이세요. 요약은 이 주제 전체를 누적해 적고, tasks 에는 이 주제로 만들었거나 다룬 작업 ID만, " +
 			"이 주제가 마무리될 만하면 wrap_up 을 true 로 적습니다. 주제 전환은 사용자가 정하므로 스스로 다음 주제로 넘어가지 마세요.\n" +
@@ -161,21 +166,13 @@ func (e *Engine) attachmentKept(a Attachment) bool {
 	return true
 }
 
-func (o outgoing) origin() turnOrigin {
-	origin := turnOrigin{kind: o.kind, ok: true}
-	if o.topic != nil {
-		origin.topicID = o.topic.ID
-	}
-	return origin
-}
-
 // delivered records a message the platform took, with the topic it was sent in.
 func (e *Engine) delivered(ctx context.Context, userID, convID int64, content string, body []byte, out outgoing) (Message, error) {
 	receipt := decodeWriteReceipt(body)
-	origin := out.origin()
+	origin := out.origin
 	msg, err := e.store.appendMessage(ctx, userID, convID, RoleUser, content, false, receipt.Ticket, receipt.Seq, out.attachments, origin)
 	e.setOrigin(userID, origin, receipt.Seq == 0)
-	if out.topic != nil && out.kind != topicKindInvestigation {
+	if out.topic != nil && origin.kind != topicKindInvestigation {
 		if mErr := e.store.markTopicDelivered(ctx, out.topic.ID, out.notes, true); mErr != nil {
 			e.logger.Error("chat: mark topic delivered", "user", userID, "topic", out.topic.ID, "err", mErr)
 		}
@@ -230,7 +227,7 @@ func (e *Engine) saveReply(ctx context.Context, userID, convID int64, sessionID 
 		if _, err := e.store.Topic(ctx, userID, report.TopicID); err == nil {
 			origin.topicID = report.TopicID
 			if report.Investigation != "" {
-				origin.kind = topicKindInvestigation
+				origin.kind, origin.run = topicKindInvestigation, report.InvestigationRun
 			}
 		}
 	}
@@ -242,24 +239,29 @@ func (e *Engine) saveReply(ctx context.Context, userID, convID int64, sessionID 
 	if report != nil && report.TopicID != 0 && report.TopicID != origin.topicID {
 		report = nil
 	}
+	if origin.kind == topicKindInvestigation {
+		// A reply of a run that no longer counts stays in the history and
+		// changes nothing else of the topic.
+		state, result := InvestigationDone, reply
+		switch {
+		case interrupted || (report != nil && report.Investigation == InvestigationFailed):
+			state = InvestigationFailed
+		case report != nil && report.Investigation == InvestigationRunning:
+			state, result = InvestigationRunning, ""
+		}
+		counted, err := e.store.settleInvestigation(ctx, userID, origin.topicID, origin.run, state, result, e.now().Unix())
+		if err != nil {
+			e.logger.Error("chat: settle investigation", "user", userID, "topic", origin.topicID, "run", origin.run, "err", err)
+		}
+		if !counted {
+			return nil
+		}
+	}
 	if report != nil {
 		if err := e.store.applyTopicReport(ctx, userID, origin.topicID, msg.ID, *report); err != nil {
 			e.logger.Error("chat: save topic report", "user", userID, "topic", origin.topicID, "err", err)
 		}
 		e.linkReported(ctx, userID, origin.topicID, sessionID, report.Tasks)
-	}
-	if origin.kind != topicKindInvestigation {
-		return nil
-	}
-	state := InvestigationDone
-	switch {
-	case interrupted || (report != nil && report.Investigation == InvestigationFailed):
-		state = InvestigationFailed
-	case report != nil && report.Investigation == InvestigationRunning:
-		return nil
-	}
-	if err := e.store.finishInvestigation(ctx, userID, origin.topicID, state, reply); err != nil {
-		e.logger.Error("chat: finish investigation", "user", userID, "topic", origin.topicID, "err", err)
 	}
 	return nil
 }
@@ -319,9 +321,25 @@ func (e *Engine) Investigate(ctx context.Context, userID, topicID int64, questio
 }
 
 // ResumeInvestigations starts a queued investigation when nothing is running.
-// The chat poll calls it, so one queued before a restart still goes out.
+// The chat poll calls it, so one queued before a restart still goes out, and
+// one whose result never came stops showing as running.
 func (e *Engine) ResumeInvestigations(ctx context.Context, userID int64) {
-	if e.platform == nil || !e.store.investigationQueued(ctx, userID) || !e.claim(userID) {
+	// A turn in progress may be the investigation itself, however long it takes.
+	if !e.busy(userID) {
+		if err := e.store.expireInvestigations(ctx, userID, e.now().Unix(),
+			"조사 결과가 오지 않았습니다. 다시 요청해 주세요."); err != nil {
+			e.logger.Error("chat: expire investigations", "user", userID, "err", err)
+		}
+	}
+	if e.platform == nil {
+		return
+	}
+	queued, err := e.store.investigationQueued(ctx, userID)
+	if err != nil {
+		e.logger.Error("chat: queued investigations", "user", userID, "err", err)
+		return
+	}
+	if !queued || !e.claim(userID) {
 		return
 	}
 	conv, err := e.store.Conversation(ctx, userID)
@@ -337,12 +355,19 @@ func (e *Engine) ResumeInvestigations(ctx context.Context, userID int64) {
 	}()
 }
 
+func (e *Engine) busy(userID int64) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	_, ok := e.turns[userID]
+	return ok
+}
+
 // startInvestigation sends the next queued investigation as a turn of its own.
 // The claim must be held. A send that fails is reported on the topic and not
 // repeated: whether the platform took it may be unknown, and the person can
 // ask again.
 func (e *Engine) startInvestigation(ctx context.Context, userID, convID int64) {
-	topicID, err := e.store.takeInvestigation(ctx, userID, e.now().Unix())
+	topicID, run, err := e.store.takeInvestigation(ctx, userID, e.now().Unix())
 	if err != nil {
 		e.logger.Error("chat: take investigation", "user", userID, "err", err)
 		return
@@ -350,11 +375,11 @@ func (e *Engine) startInvestigation(ctx context.Context, userID, convID int64) {
 	if topicID == 0 {
 		return
 	}
-	sessionID, offset, err := e.sendInvestigation(ctx, userID, convID, topicID)
+	sessionID, offset, err := e.sendInvestigation(ctx, userID, convID, topicID, run)
 	if err != nil {
 		e.logger.Error("chat: start investigation", "user", userID, "topic", topicID, "err", err)
-		if fErr := e.store.finishInvestigation(ctx, userID, topicID, InvestigationFailed,
-			"조사를 시작했는지 확인하지 못했습니다. 다시 요청해 주세요."); fErr != nil {
+		if _, fErr := e.store.settleInvestigation(ctx, userID, topicID, run, InvestigationFailed,
+			"조사를 시작했는지 확인하지 못했습니다. 다시 요청해 주세요.", e.now().Unix()); fErr != nil {
 			e.logger.Error("chat: fail investigation", "user", userID, "topic", topicID, "err", fErr)
 		}
 		return
@@ -362,7 +387,7 @@ func (e *Engine) startInvestigation(ctx context.Context, userID, convID int64) {
 	e.finishTurn(ctx, userID, convID, sessionID, offset, 0)
 }
 
-func (e *Engine) sendInvestigation(ctx context.Context, userID, convID, topicID int64) (string, int64, error) {
+func (e *Engine) sendInvestigation(ctx context.Context, userID, convID, topicID, run int64) (string, int64, error) {
 	conv, err := e.store.GetSession(ctx, userID, convID)
 	if err != nil {
 		return "", 0, err
@@ -375,8 +400,9 @@ func (e *Engine) sendInvestigation(ctx context.Context, userID, convID, topicID 
 	if topic.Investigation != nil && topic.Investigation.Question != "" {
 		content += "\n" + topic.Investigation.Question
 	}
-	e.setOrigin(userID, turnOrigin{topicID: topicID, kind: topicKindInvestigation, ok: true}, false)
-	out, err := e.compose(ctx, userID, topicID, topicKindInvestigation, content, nil)
+	origin := turnOrigin{topicID: topicID, kind: topicKindInvestigation, run: run, ok: true}
+	e.setOrigin(userID, origin, false)
+	out, err := e.compose(ctx, userID, origin, content, nil)
 	if err != nil {
 		return "", 0, err
 	}

@@ -335,7 +335,7 @@ func TestTopics_Investigation(t *testing.T) {
 	s := platform.sessions["cx1"]
 	s.turns++
 	s.transcript = append(s.transcript, marker("input", s.turns, "")+"event\n"+marker("output", s.turns, "")+
-		"만 원입니다"+report(topic.ID, `,"investigation":"done"`)+platform.endMarker(s.turns)...)
+		"만 원입니다"+report(topic.ID, `,"investigation":"done","investigation_run":1`)+platform.endMarker(s.turns)...)
 	platform.mu.Unlock()
 	engine.WithCatchUpEvery(0).CatchUp(ctx, 1)
 	engine.Wait()
