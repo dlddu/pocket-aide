@@ -4,6 +4,8 @@
 
 ```mermaid
 erDiagram
+    app_installations ||--o{ app_update_requests : installation_ref
+    app_releases ||--o{ app_update_requests : target_version
     approval_caller_keys ||--o{ approval_requests : caller_key_id
     approval_caller_keys ||--o{ commit_status_requests : caller_key_id
     approval_caller_keys ||--o{ external_notifications : caller_key_id
@@ -13,6 +15,8 @@ erDiagram
     routine_steps ||--o{ routine_step_checks : step_id
     routines ||--o{ routine_steps : routine_id
     users ||--o{ affirmations : user_id
+    users ||--o{ app_installations : user_id
+    users ||--o{ app_update_requests : user_id
     users ||--o{ approval_caller_keys : user_id
     users ||--o{ approval_requests : user_id
     users ||--o{ chat_attachments : user_id
@@ -49,6 +53,69 @@ erDiagram
 | 인덱스 | 컬럼 | UNIQUE | 조건 |
 | --- | --- | --- | --- |
 | `idx_affirmations_user_id` | `user_id` | NO | - |
+
+### `app_installations`
+
+의미: [`appupdate.Installation`](../../backend/internal/appupdate/store.go)
+
+| 컬럼 | 타입 | NULL | 키 |
+| --- | --- | --- | --- |
+| `id` | INTEGER | NO | PK |
+| `user_id` | INTEGER | NO | FK → users.id |
+| `installation_id` | TEXT | NO |  |
+| `name` | TEXT | NO |  |
+| `version_code` | INTEGER | NO |  |
+| `version_name` | TEXT | NO |  |
+| `sdk_int` | INTEGER | NO |  |
+| `direct_update` | INTEGER | NO |  |
+| `reported_at` | INTEGER | NO |  |
+
+| 인덱스 | 컬럼 | UNIQUE | 조건 |
+| --- | --- | --- | --- |
+| `UNIQUE(app_installations.user_id,app_installations.installation_id)` | `user_id`, `installation_id` | YES | - |
+
+### `app_releases`
+
+의미: [`appupdate.Release`](../../backend/internal/appupdate/store.go)
+
+| 컬럼 | 타입 | NULL | 키 |
+| --- | --- | --- | --- |
+| `version_code` | INTEGER | NO | PK |
+| `version_name` | TEXT | NO |  |
+| `sha256` | TEXT | NO |  |
+| `size` | INTEGER | NO |  |
+| `min_sdk` | INTEGER | NO |  |
+| `commit_sha` | TEXT | NO |  |
+| `run_id` | TEXT | NO |  |
+| `available` | INTEGER | NO |  |
+| `published_at` | INTEGER | NO |  |
+
+| 인덱스 | 컬럼 | UNIQUE | 조건 |
+| --- | --- | --- | --- |
+| `idx_app_releases_available_version` | `available`, `version_code` | NO | - |
+
+### `app_update_requests`
+
+의미: [`appupdate.Request`](../../backend/internal/appupdate/store.go)
+
+| 컬럼 | 타입 | NULL | 키 |
+| --- | --- | --- | --- |
+| `id` | TEXT | YES | PK |
+| `user_id` | INTEGER | NO | FK → users.id |
+| `installation_ref` | INTEGER | NO | FK → app_installations.id |
+| `from_version` | INTEGER | NO |  |
+| `target_version` | INTEGER | NO | FK → app_releases.version_code |
+| `source` | TEXT | NO |  |
+| `requester` | TEXT | NO |  |
+| `state` | TEXT | NO |  |
+| `reason` | TEXT | NO |  |
+| `created_at` | INTEGER | NO |  |
+| `updated_at` | INTEGER | NO |  |
+
+| 인덱스 | 컬럼 | UNIQUE | 조건 |
+| --- | --- | --- | --- |
+| `idx_app_update_requests_active` | `installation_ref` | YES | `state IN ('REQUESTED', 'DOWNLOADING', 'AWAITING_USER')` |
+| `idx_app_update_requests_user_created` | `user_id`, `created_at` | NO | - |
 
 ### `approval_caller_keys`
 

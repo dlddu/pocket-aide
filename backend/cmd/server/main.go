@@ -20,6 +20,7 @@ import (
 	"github.com/dlddu/pocket-aide/backend/internal/apns"
 	"github.com/dlddu/pocket-aide/backend/internal/approvalpush"
 	"github.com/dlddu/pocket-aide/backend/internal/approvals"
+	"github.com/dlddu/pocket-aide/backend/internal/appupdate"
 	"github.com/dlddu/pocket-aide/backend/internal/auth"
 	"github.com/dlddu/pocket-aide/backend/internal/chat"
 	"github.com/dlddu/pocket-aide/backend/internal/commitstatus"
@@ -126,6 +127,10 @@ func main() {
 	// notes about one gesture, read by their owner while a fault is being
 	// chased, and worth nothing after a restart.
 	chatDiagnostics := chat.NewDiagnostics()
+	appUpdates := appupdate.New(conn)
+	appReleaseFiles := appupdate.NewFiles(cfg.DatabasePath)
+	r.Put("/api/app-releases/{version}", handlers.PublishAppRelease(appUpdates, appReleaseFiles,
+		auth.NewReleasePublisher(auth.GitHubActionsKeys(context.Background()))))
 
 	var apnsClient *apns.Client
 	if cfg.PRMonitorEnabled && !cfg.APNSDisabled {
@@ -262,6 +267,10 @@ func main() {
 		p.Post("/api/chat/archive", handlers.ArchiveChatSession(chatEngine))
 		p.Post("/api/chat/diagnostics", handlers.PostChatDiagnostics(chatDiagnostics))
 		p.Delete("/api/chat/diagnostics", handlers.DeleteChatDiagnostics(chatDiagnostics))
+		p.Put("/api/app-update/installation", handlers.ReportAppInstallation(appUpdates))
+		p.Post("/api/app-update/requests", handlers.StartAppUpdate(appUpdates))
+		p.Post("/api/app-update/requests/{id}/progress", handlers.AdvanceAppUpdate(appUpdates))
+		p.Get("/api/app-update/releases/{version}/apk", handlers.DownloadAppRelease(appUpdates, appReleaseFiles))
 		p.Get("/api/sessions/config", handlers.SessionConfig(sessionsPlatform))
 		p.Get("/api/sessions", handlers.ListSessions(sessionsPlatform))
 		p.Post("/api/sessions", handlers.CreateSession(sessionsPlatform))
@@ -303,6 +312,9 @@ func main() {
 		x.Post("/api/external/commit-status-requests", handlers.CreateExternalCommitStatusRequest(commitStatusStore, commitStatusPusher, operatorPlatform))
 		x.Get("/api/external/chat-presence", handlers.GetExternalChatPresence(chatPresence))
 		x.Get("/api/external/chat-diagnostics", handlers.GetExternalChatDiagnostics(chatDiagnostics))
+		x.Get("/api/external/app-updates", handlers.ListExternalAppUpdates(appUpdates))
+		x.Post("/api/external/app-updates", handlers.StartExternalAppUpdate(appUpdates))
+		x.Get("/api/external/app-updates/{id}", handlers.GetExternalAppUpdate(appUpdates))
 	})
 
 	srv := &http.Server{
