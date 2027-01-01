@@ -237,17 +237,6 @@ public struct ChatDraft: Hashable, Sendable {
     }
 }
 
-/// A send either went out at once or, with a reply already in progress, is
-/// held to go right after (PRD-1 AC1, 2026-11-09 개정).
-public enum ChatSendOutcome: Sendable {
-    case sent(ChatMessage)
-    case queued(ChatQueued)
-    /// Handed over, but whether it was taken is not known. Only the same key may ask again.
-    case unconfirmed
-    /// This key's message was cancelled before it went out.
-    case canceled
-}
-
 public struct ChatPluginRefresh: Codable, Hashable, Sendable {
     public let state: String
     public let revision: String?
@@ -261,70 +250,6 @@ public struct ChatPluginRefresh: Codable, Hashable, Sendable {
         if state == "unconfigured" { return "이 대화에는 새로 받을 스킬이 없어요." }
         if changedCount == 0 { return "스킬이 이미 최신이에요." }
         return "스킬을 새로 받았어요 — 추가 \(added.count) · 수정 \(updated.count) · 삭제 \(removed.count). 다음 답부터 반영돼요."
-    }
-}
-
-public enum ChatError: Hashable, Sendable {
-    case busy
-    case noConversation
-    case tooLarge
-    case unreachable
-    case slotsBusy
-    case failed
-    case topicNotActive
-    case topicGone
-    case queueFull
-    case keyReused
-    case unconfirmed
-    case canceled
-    case attachmentGone
-
-    public static let maxMessageBytes = 16 * 1024
-
-    public init(_ error: Error, refreshing: Bool = false) {
-        switch error as? APIError {
-        case let .badStatus(_, body)? where Self.code(in: body) != nil:
-            self = Self.code(in: body) ?? .failed
-        case let .badStatus(status, body)?:
-            switch status {
-            case 409: self = refreshing && body.contains("send a message first") ? .noConversation : .busy
-            case 413: self = .tooLarge
-            case 503: self = body.contains(APIError.authPoolExhaustedCode) ? .slotsBusy : .unreachable
-            case 502, 504: self = .unreachable
-            default: self = .failed
-            }
-        case .transport?, .missingBaseURL?:
-            self = .unreachable
-        default:
-            self = .failed
-        }
-    }
-
-    public var message: String {
-        switch self {
-        case .busy: return "이전 답이 끝난 뒤에 다시 해 주세요."
-        case .noConversation: return "먼저 메시지를 한 번 보내 주세요."
-        case .tooLarge: return "메시지가 너무 깁니다."
-        case .unreachable: return "세션 플랫폼에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요."
-        case .slotsBusy: return "로그인 슬롯이 모두 사용 중이에요. 다른 세션이 끝난 뒤 다시 시도해 주세요."
-        case .failed: return "요청을 처리하지 못했어요."
-        case .topicNotActive: return "이 주제는 지금 진행 중이 아니에요. 쓴 내용은 그대로 두었어요."
-        case .topicGone: return "이 주제를 찾지 못했어요. 쓴 내용은 그대로 두었어요."
-        case .queueFull: return "이미 기다리는 메시지가 있어요. 그 메시지가 나간 뒤에 다시 보내 주세요."
-        case .keyReused: return "보낸 내용이 바뀌어 보내지 않았어요. 다시 보내 주세요."
-        case .unconfirmed: return "메시지가 접수됐는지 확인하지 못했어요. 그대로 다시 보내면 같은 메시지로 확인하고 두 번 보내지 않아요."
-        case .attachmentGone: return "보관 기한이 지난 첨부가 있어 보내지 않았어요. 표시된 첨부를 빼거나 다시 골라 주세요. 글과 다른 첨부는 그대로예요."
-        case .canceled: return "취소한 메시지라 보내지 않았어요. 보내려면 다시 눌러 주세요."
-        }
-    }
-
-    private static func code(in body: String) -> ChatError? {
-        let codes: [(String, ChatError)] = [
-            ("topic_not_active", .topicNotActive), ("topic_not_found", .topicGone),
-            ("queue_full", .queueFull), ("client_key_reused", .keyReused),
-            ("attachments_gone", .attachmentGone),
-        ]
-        return codes.first { body.contains("\"\($0.0)\"") }?.1
     }
 }
 
@@ -367,38 +292,6 @@ public func chatLinkRanges(in text: String) -> [Range<String.Index>] {
     return ranges
 }
 
-struct ChatSendPayload: Encodable {
-    let content: String
-    /// Photos already uploaded that this message carries. Omitted when there
-    /// are none, so a send with no attachments is byte-identical to what the
-    /// app sent before attachments existed.
-    let attachmentIds: [String]?
-    let topicID: Int64?
-    let clientKey: String?
-
-    enum CodingKeys: String, CodingKey {
-        case content
-        case attachmentIds = "attachment_ids"
-        case topicID = "topic_id"
-        case clientKey = "client_key"
-    }
-
-    init(content: String, attachmentIds: [String]? = nil, topicID: Int64? = nil, clientKey: String? = nil) {
-        self.content = content
-        self.attachmentIds = attachmentIds
-        self.topicID = topicID
-        self.clientKey = clientKey
-    }
-}
-
-struct ChatSendResponse: Decodable {
-    struct Receipt: Decodable { let state: String? }
-
-    let message: ChatMessage?
-    let queued: ChatQueued?
-    let send: Receipt?
-}
-
 struct ChatEmptyPayload: Encodable {}
 
 public extension APIClient {
@@ -423,37 +316,6 @@ public extension APIClient {
     /// showing of either.
     func chatMessages(before beforeID: Int64, limit: Int) async throws -> ChatMessagePage {
         try await get("/api/chat/messages?before=\(beforeID)&limit=\(limit)", authenticated: true)
-    }
-
-    /// The page with a message in it, or the one right after it; in one topic, 0 for the whole conversation.
-    func chatMessages(at messageID: Int64, after: Bool, topicID: Int64, limit: Int) async throws -> ChatMessagePage {
-        let path = topicID == 0 ? "/api/chat/messages" : "/api/chat/topics/\(topicID)/messages"
-        return try await get("\(path)?\(after ? "after" : "around")=\(messageID)&limit=\(limit)", authenticated: true)
-    }
-
-    /// Always safe to call whether or not a reply is in progress: the
-    /// server sends at once when it can, and otherwise holds the message
-    /// to send right after (PRD-1 AC1, 2026-11-09 개정).
-    func sendChatMessage(_ content: String, attachmentIds: [String] = [], topicID: Int64 = 0, clientKey: String? = nil) async throws -> ChatSendOutcome {
-        let payload = ChatSendPayload(
-            content: content,
-            attachmentIds: attachmentIds.isEmpty ? nil : attachmentIds,
-            topicID: topicID == 0 ? nil : topicID,
-            clientKey: clientKey
-        )
-        let response: ChatSendResponse = try await post("/api/chat/messages", body: payload, authenticated: true)
-        if let message = response.message {
-            return .sent(message)
-        }
-        guard let queued = response.queued else {
-            switch response.send?.state {
-            case "canceled": return .canceled
-            case "unconfirmed", "refused": return .unconfirmed
-            default: break
-            }
-            throw APIError.badStatus(200, "chat send answered with neither a message nor a queued one")
-        }
-        return .queued(queued)
     }
 
     /// Drops the message held for after the reply in progress, if it has
@@ -502,23 +364,6 @@ public struct ChatAttachment: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
-/// The files a refused request named that the server no longer has. Nothing of that request was taken.
-public func goneChatAttachments(_ error: Error) -> Set<String> {
-    struct Gone: Decodable {
-        let code: String
-        let attachment_ids: [String]
-    }
-    guard case let .badStatus(_, body)? = error as? APIError,
-          let named = try? JSONDecoder().decode(Gone.self, from: Data(body.utf8)), named.code == "attachments_gone" else { return [] }
-    return Set(named.attachment_ids)
-}
-
-public extension [ChatAttachment] {
-    mutating func mark(gone: Set<String>) {
-        for at in indices where gone.contains(self[at].id) { self[at].gone = true }
-    }
-}
-
 struct ChatAttachmentResponse: Decodable {
     let attachment: ChatAttachment
 }
@@ -562,14 +407,6 @@ public enum ChatAttachmentError: Hashable, Sendable {
     public static let maxAttachmentBytes = 10 * 1024 * 1024
     public static let maxMessageAttachmentBytes = 20 * 1024 * 1024
     public static let maxAttachmentsPerMessage = 20
-
-    /// Why a file of `bytes` cannot join `held`, before uploading it; nil when it can.
-    public static func refusal(held: [ChatAttachment], adding bytes: Int) -> ChatAttachmentError? {
-        if held.count >= maxAttachmentsPerMessage { return .tooMany }
-        if bytes > maxAttachmentBytes { return .tooLarge }
-        let total = held.reduce(0) { $0 + Int($1.bytes) }
-        return total + bytes > maxMessageAttachmentBytes ? .tooLargeTogether : nil
-    }
 }
 
 extension APIClient {
