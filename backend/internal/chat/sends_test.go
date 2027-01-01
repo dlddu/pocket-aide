@@ -90,10 +90,9 @@ func TestSends_LostAnswerIsFoundAfterARestart(t *testing.T) {
 	store, engine, platform := newEngine(t)
 	ctx := context.Background()
 	a := activeTopic(t, store, engine, platform)
-	b := addTopic(t, store, 1, chat.NewTopic{Title: "B", Investigate: true})
-	if err := store.LinkTopicTask(ctx, 1, b.ID, "T1", "", "user"); err != nil {
-		t.Fatal(err)
-	}
+	b := addTopic(t, store, 1, chat.NewTopic{Title: "B"})
+	delegating(platform, b.ID)
+	investigate(t, engine, b.ID)
 	for _, id := range []int64{a.ID, 0} {
 		start := len(messages(t, store, 1))
 		if id == 0 {
@@ -127,11 +126,9 @@ func TestSends_LostAnswerIsFoundAfterARestart(t *testing.T) {
 			t.Fatalf("history = %q, want %q", attributed(got), want)
 		}
 	}
-	if got, _ := store.Topic(ctx, 1, b.ID); got.Investigation.State != chat.InvestigationQueued {
-		t.Fatalf("investigation = %+v", got.Investigation)
-	}
-	if platform.writes != 3 {
-		t.Fatalf("%d turns ran, want 3", platform.writes)
+	wantInvestigation(t, store, b.ID, chat.InvestigationRunning, "")
+	if platform.writes != 4 {
+		t.Fatalf("%d turns ran, want 4", platform.writes)
 	}
 }
 
@@ -156,12 +153,6 @@ func TestSends_WaitingMessageRunsOnce(t *testing.T) {
 			conv, _ := store.Conversation(ctx, 1)
 			file, err := attachments.Put(ctx, 1, conv.ID, "a.txt", strings.NewReader("a"))
 			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := store.SetQueued(ctx, 1, conv.ID, "q1", "덮일 것", 1); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := store.ClearQueued(ctx, 1, conv.ID, "q1"); err != nil {
 				t.Fatal(err)
 			}
 			platform.hold = make(chan struct{})
