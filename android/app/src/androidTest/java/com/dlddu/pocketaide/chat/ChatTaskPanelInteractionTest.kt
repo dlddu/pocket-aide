@@ -201,7 +201,6 @@ class ChatTaskPanelInteractionTest {
         compose.waitForIdle()
     }
 
-    /** 마지막 저장이 함께 보낸 출처와 기준 version. */
     // The turn a pick named, or zero for the person's own words.
     private var sentPick: Long = 0L
 
@@ -543,7 +542,6 @@ class ChatTaskPanelInteractionTest {
         assertEquals(1, stores)
     }
 
-    // 빈 요청으로는 저장할 수 없다.
     @Test
     fun anEmptyRequestCannotBeStored() {
         start()
@@ -569,7 +567,6 @@ class ChatTaskPanelInteractionTest {
         assertEquals("답을 쓰는 중이어도 저장된다", 1, stores)
     }
 
-    // 저장됐다는 말은 처리됐다는 말이 아니다.
     @Test
     fun theStoredNoteSaysWaitingNotDone() {
         start(
@@ -770,7 +767,6 @@ class ChatTaskPanelInteractionTest {
 
     // ── 선택지 위의, 그 선택지를 올린 턴 ───────────────────────────────────
 
-    /** 상세에 보이는 노드의 위쪽 좌표. 위아래 순서를 좌표로 확인한다. */
     private fun topOf(tag: String): Float =
         compose.onNodeWithTag(tag).getUnclippedBoundsInRoot().top.value
 

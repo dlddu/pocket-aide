@@ -136,17 +136,10 @@ class ChatTaskTurnsRenderTest {
                     onLoadTurns = { turnLoads++ },
                     onRetryTurns = { turnRetries++ },
                     onLoadMoreTurns = { turnMores++ },
-                    // 이 테스트가 고정하는 것은 턴 렌더링이다. 검토 자료는
-                    // **이 작업의** 읽은 빈 상태로 둬서 그 영역의 빈 표시가 함께
-                    // 그려진다 — 상세는 자기 작업의 답이 왔을 때만 본문을 세우므로
-                    // (한 로딩 상태) 그 답이 어느 작업의 것인지 적어야 한다.
                     materials = ChatTaskMaterialsUiState(taskId = task.id, hasLoaded = true),
                     onLoadMaterials = {},
                     onRetryMaterials = {},
                     onOpenArtifact = {},
-                    // 이 테스트가 고정하는 것은 수동 승인이 아니지만, 상세의 한
-                    // 로딩 상태에는 이것도 든다(사용자 결정 2026-12-21) — **열린
-                    // 작업의** 읽은 빈 상태로 둬야 본문이 선다.
                     manualApproval = ChatTaskManualApprovalUiState(taskId = task.id, hasLoaded = true),
                     onLoadManualApproval = {},
                     onRetryManualApproval = {},
@@ -184,17 +177,10 @@ class ChatTaskTurnsRenderTest {
                     onLoadTurns = { turnLoads++ },
                     onRetryTurns = { turnRetries++ },
                     onLoadMoreTurns = { turnMores++ },
-                    // 이 테스트가 고정하는 것은 턴 렌더링이다. 검토 자료는
-                    // **이 작업의** 읽은 빈 상태로 둬서 그 영역의 빈 표시가 함께
-                    // 그려진다 — 상세는 자기 작업의 답이 왔을 때만 본문을 세우므로
-                    // (한 로딩 상태) 그 답이 어느 작업의 것인지 적어야 한다.
                     materials = ChatTaskMaterialsUiState(taskId = task.id, hasLoaded = true),
                     onLoadMaterials = {},
                     onRetryMaterials = {},
                     onOpenArtifact = {},
-                    // 이 테스트가 고정하는 것은 수동 승인이 아니지만, 상세의 한
-                    // 로딩 상태에는 이것도 든다(사용자 결정 2026-12-21) — **열린
-                    // 작업의** 읽은 빈 상태로 둬야 본문이 선다.
                     manualApproval = ChatTaskManualApprovalUiState(taskId = task.id, hasLoaded = true),
                     onLoadManualApproval = {},
                     onRetryManualApproval = {},
@@ -507,7 +493,6 @@ class ChatTaskTurnsRenderTest {
 
     // ── 선택지를 올린 턴의 말 ───────────────────────────────────────────────
 
-    /** 선택지를 올린 그 턴이 한 말. 셋 다 적혀 있는 평범한 경우. */
     private val offering = ChatTaskChoiceTurn(
         request = "리뷰 코멘트 반영해 줘",
         explanation = "필수 3건은 반영했고 2건은 의견이 갈려요.",
