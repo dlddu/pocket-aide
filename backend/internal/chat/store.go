@@ -125,7 +125,8 @@ func (s *Store) Conversation(ctx context.Context, userID int64) (Session, error)
 		// Requests arriving together for a person's first conversation share
 		// one: what each keeps apart by conversation would not meet otherwise.
 		if _, err := s.db.ExecContext(ctx,
-			`INSERT INTO chat_sessions (user_id) SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM chat_sessions WHERE user_id = ?1)`, userID); err != nil {
+			`INSERT INTO chat_sessions (user_id) SELECT u.id FROM users u
+			 WHERE u.id = ? AND NOT EXISTS (SELECT 1 FROM chat_sessions c WHERE c.user_id = u.id)`, userID); err != nil {
 			return Session{}, fmt.Errorf("insert chat session: %w", err)
 		}
 		out, err = read()
@@ -176,14 +177,19 @@ func (s *Store) setPlatform(ctx context.Context, userID, id int64, platformSessi
 // namesTurns reports whether a general message has to name the turn it is for:
 // the person has topics, and the platform gave this conversation receipts to
 // name one by.
-func (s *Store) namesTurns(ctx context.Context, userID, convID int64) (names bool, err error) {
-	if err := s.db.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM chat_topics WHERE user_id = ?)
-		    AND EXISTS (SELECT 1 FROM chat_messages WHERE session_id = ? AND role = 'user' AND platform_ticket <> '')`,
-		userID, convID).Scan(&names); err != nil {
+func (s *Store) namesTurns(ctx context.Context, userID, convID int64) (bool, error) {
+	var names int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT 1 FROM chat_topics t JOIN chat_messages m
+		 WHERE t.user_id = ? AND m.session_id = ? AND m.role = 'user' AND m.platform_ticket <> '' LIMIT 1`,
+		userID, convID).Scan(&names)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
 		return false, fmt.Errorf("look up chat topics and receipts: %w", err)
 	}
-	return names, nil
+	return true, nil
 }
 
 // CreateSession starts an empty conversation.

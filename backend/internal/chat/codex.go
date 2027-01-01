@@ -610,7 +610,7 @@ func (e *Engine) queueInTopic(
 		if id, err = randomID(); err != nil {
 			return Message{}, nil, err
 		}
-	} else if known, err := e.store.sendMade(ctx, sendID); err != nil {
+	} else if known, err := e.store.sendMade(ctx, userID, sendID); err != nil {
 		return Message{}, nil, err
 	} else if known {
 		// The reply in progress may be this send's own.

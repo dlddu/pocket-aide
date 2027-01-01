@@ -62,12 +62,15 @@ type TopicInvestigation struct {
 	At       int64  `json:"at"`
 }
 
+// TopicTask is a task linked to a topic. The link is all that is kept here: the
+// task itself stays with the session platform.
 type TopicTask struct {
 	TaskID string `json:"task_id"`
 	Title  string `json:"title"`
 	Source string `json:"source"`
 }
 
+// TopicNote is something added to a topic before the session was told of it.
 type TopicNote struct {
 	ID          int64               `json:"id"`
 	Content     string              `json:"content"`
@@ -76,6 +79,8 @@ type TopicNote struct {
 	Attachments []MessageAttachment `json:"attachments"`
 }
 
+// Topic is one subject of a person's conversation, waiting its turn, talked
+// about now, held or done.
 type Topic struct {
 	ID            int64               `json:"id"`
 	Title         string              `json:"title"`
@@ -686,26 +691,30 @@ func (s *Store) MoveTopicTask(ctx context.Context, userID, fromID, toID int64, t
 			return ErrTopicTaskMoved
 		}
 		// A run is counted within its own topic, so it does not go along.
+		var title string
+		err := tx.QueryRowContext(ctx,
+			`SELECT title FROM chat_topic_tasks WHERE topic_id = ? AND task_id = ?`, fromID, taskID).Scan(&title)
+		if errors.Is(err, sql.ErrNoRows) {
+			var linked bool
+			if err := tx.QueryRowContext(ctx,
+				`SELECT COUNT(*) FROM chat_topic_tasks WHERE topic_id = ? AND task_id = ?`, toID, taskID).Scan(&linked); err != nil {
+				return fmt.Errorf("check moved chat topic task: %w", err)
+			}
+			if !linked {
+				return ErrTopicTaskMoved
+			}
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read chat topic task to move: %w", err)
+		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO chat_topic_tasks (topic_id, task_id, title, source)
-			 SELECT ?, task_id, title, 'user' FROM chat_topic_tasks WHERE topic_id = ? AND task_id = ?
-			 ON CONFLICT (topic_id, task_id) DO NOTHING`, toID, fromID, taskID); err != nil {
+			`INSERT INTO chat_topic_tasks (topic_id, task_id, title, source) VALUES (?, ?, ?, 'user')
+			 ON CONFLICT (topic_id, task_id) DO NOTHING`, toID, taskID, title); err != nil {
 			return fmt.Errorf("move chat topic task: %w", err)
 		}
-		var linked bool
-		if err := tx.QueryRowContext(ctx,
-			`SELECT EXISTS (SELECT 1 FROM chat_topic_tasks WHERE topic_id = ? AND task_id = ?)`, toID, taskID).Scan(&linked); err != nil {
-			return fmt.Errorf("check moved chat topic task: %w", err)
-		}
-		if !linked {
-			return ErrTopicTaskMoved
-		}
-		res, err := tx.ExecContext(ctx, `DELETE FROM chat_topic_tasks WHERE topic_id = ? AND task_id = ?`, fromID, taskID)
-		if err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM chat_topic_tasks WHERE topic_id = ? AND task_id = ?`, fromID, taskID); err != nil {
 			return fmt.Errorf("unlink moved chat topic task: %w", err)
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return nil
 		}
 		if err := touchTopic(ctx, tx, fromID); err != nil {
 			return err

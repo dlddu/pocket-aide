@@ -480,9 +480,9 @@ func (a *Attachments) Prune(ctx context.Context) error {
 	// count once the note has gone to the session.
 	rows, err := a.db.QueryContext(ctx,
 		`SELECT id, kind FROM chat_attachments WHERE created_at < ?
-		   AND id NOT IN (SELECT na.attachment_id FROM chat_topic_note_attachments na
-		                  JOIN chat_topic_notes n ON n.id = na.note_id
-		                  WHERE n.delivered = 0)`, cutoff)
+		   AND NOT EXISTS (SELECT 1 FROM chat_topic_note_attachments na
+		                   JOIN chat_topic_notes n ON n.id = na.note_id
+		                   WHERE na.attachment_id = chat_attachments.id AND n.delivered = 0)`, cutoff)
 	if err != nil {
 		return fmt.Errorf("list expired chat attachments: %w", err)
 	}

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 // An app names a send with a key of its own, so that repeating the request
@@ -209,7 +210,7 @@ func (e *Engine) keyedSend(ctx context.Context, userID, convID int64, sendID str
 		o.epoch, o.keyed = answer.epoch, true
 		return o, true, nil
 	}
-	made, err := e.store.sendMade(ctx, sendID)
+	made, err := e.store.sendMade(ctx, userID, sendID)
 	if err == nil && made {
 		err = errSendKnown
 	}
@@ -250,6 +251,8 @@ func (e *Engine) steerOnce(ctx context.Context, userID int64, conv Session, q Qu
 	return Message{}, nil, err
 }
 
+// sendKey is what became of one send the app named, so that asking again with the
+// same key finds it instead of sending twice.
 type sendKey struct {
 	key, digest, sendID string
 	messageID           int64
@@ -282,22 +285,26 @@ func (s *Store) saveSendKey(ctx context.Context, convID int64, k sendKey, now in
 // answerKey notes the message a send became, whatever was thought of it before.
 func answerKey(ctx context.Context, tx *sql.Tx, turnKey string, messageID int64) error {
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE chat_send_keys SET message_id = ? WHERE 'chat-' || send_id = ?`, messageID, turnKey); err != nil {
+		`UPDATE chat_send_keys SET message_id = ? WHERE send_id = ?`, messageID, strings.TrimPrefix(turnKey, "chat-")); err != nil {
 		return fmt.Errorf("answer chat send key: %w", err)
 	}
 	return nil
 }
 
 // sendMade reports whether the send was recorded, waits, or may have gone out.
-func (s *Store) sendMade(ctx context.Context, sendID string) (made bool, err error) {
-	err = s.db.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM chat_send_keys WHERE send_id = ?1 AND (message_id <> 0 OR outcome <> ''))
-		     OR EXISTS (SELECT 1 FROM chat_sessions WHERE queued_id = ?1)
-		     OR EXISTS (SELECT 1 FROM chat_sends WHERE turn_key = 'chat-' || ?1)`, sendID).Scan(&made)
+func (s *Store) sendMade(ctx context.Context, userID int64, sendID string) (bool, error) {
+	var made int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT 1 FROM chat_send_keys WHERE send_id = ? AND (message_id <> 0 OR outcome <> '')
+		 UNION ALL SELECT 1 FROM chat_sessions WHERE user_id = ? AND queued_id = ?
+		 UNION ALL SELECT 1 FROM chat_sends WHERE turn_key = ? LIMIT 1`, sendID, userID, sendID, queuedKey(sendID)).Scan(&made)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
 	if err != nil {
 		return false, fmt.Errorf("look up chat send: %w", err)
 	}
-	return made, nil
+	return true, nil
 }
 
 // sendResult is what the send of k came to so far. An empty State is one that
@@ -355,7 +362,7 @@ func (s *Store) sendResult(ctx context.Context, userID, convID int64, k sendKey)
 func (s *Store) giveUpSend(ctx context.Context, turnKey string) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE chat_send_keys SET outcome = 'unconfirmed' WHERE 'chat-' || send_id = ? AND outcome = ''`, turnKey); err != nil {
+			`UPDATE chat_send_keys SET outcome = 'unconfirmed' WHERE send_id = ? AND outcome = ''`, strings.TrimPrefix(turnKey, "chat-")); err != nil {
 			return fmt.Errorf("give up chat send key: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM chat_sends WHERE turn_key = ?`, turnKey); err != nil {
@@ -374,9 +381,9 @@ func (s *Store) openSteer(ctx context.Context, userID, convID int64, o openSend)
 	}
 	res, err := s.db.ExecContext(ctx,
 		`INSERT INTO chat_sends (turn_key, user_id, session_id, platform_session_id, request, created_at)
-		 SELECT ?, ?, ?, ?, ?, ?
-		 WHERE NOT EXISTS (SELECT 1 FROM chat_sends WHERE session_id = ? AND json_extract(request, '$.steer'))`,
-		o.key, userID, convID, o.sessionID, string(raw), o.createdAt, convID)
+		 SELECT ?, ?, c.id, ?, ?, ? FROM chat_sessions c
+		 WHERE c.id = ? AND NOT EXISTS (SELECT 1 FROM chat_sends w WHERE w.session_id = c.id AND json_extract(w.request, '$.steer'))`,
+		o.key, userID, o.sessionID, string(raw), o.createdAt, convID)
 	if err != nil {
 		return fmt.Errorf("save chat steer: %w", err)
 	}
