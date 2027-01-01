@@ -201,6 +201,16 @@ func (s *Store) PendingForRepository(ctx context.Context, userID int64, owner, r
 	return collect(rows, err)
 }
 
+// ForTarget is every request the user has on one commit and context, decided ones included, newest first.
+func (s *Store) ForTarget(ctx context.Context, userID int64, owner, repo, sha, context string) ([]Request, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+requestColumns+` FROM commit_status_requests r JOIN approval_caller_keys k ON k.id = r.caller_key_id
+		 WHERE r.user_id = ? AND r.status IN ('PENDING', 'APPROVED', 'REJECTED') AND r.owner = ? AND r.repo = ? AND r.sha = ? AND r.context = ?
+		 ORDER BY r.created_at DESC, r.id DESC`,
+		userID, owner, repo, strings.ToLower(sha), context)
+	return collect(rows, err)
+}
+
 // Get returns one of the user's requests.
 func (s *Store) Get(ctx context.Context, userID int64, id string) (Request, error) {
 	r, err := scanRequest(s.db.QueryRowContext(ctx,
