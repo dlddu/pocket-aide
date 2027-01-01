@@ -26,6 +26,7 @@ final class ChatTopicsModel: ObservableObject {
     @Published private(set) var topicID: Int64 = 0
     @Published private(set) var detail: ChatTopic?
     @Published private(set) var page = ChatTopicPage()
+    @Published private(set) var past: ChatPast?
     @Published private(set) var register: ChatTopicRegister?
     @Published private(set) var isSaving = false
     @Published private(set) var registerError: String?
@@ -218,6 +219,7 @@ final class ChatTopicsModel: ObservableObject {
         topicID = id
         detail = nil
         page = ChatTopicPage()
+        past = nil
         elsewhere = 0
         error = nil
         swapComposer(book.composers[id] ?? ChatComposerSave())
@@ -294,6 +296,94 @@ final class ChatTopicsModel: ObservableObject {
             page.error = ChatError(error)
             return false
         }
+    }
+
+    /// Shows the messages around one in place of the newest ones, which stay held.
+    func openPast(_ messageID: Int64) async -> ChatReach {
+        guard let api else { return .missed }
+        let place = topicID
+        do {
+            let read = try await api.chatMessages(at: messageID, after: false, topicID: place, limit: ChatViewModel.reachPage)
+            guard place == topicID else { return .missed }
+            guard read.messages.contains(where: { $0.id == messageID }) else { return .gone }
+            past = ChatPast(messages: read.messages, hasOlder: read.hasMore ?? false)
+            joinPast()
+            return .found
+        } catch APIError.badStatus(let status, _) where status == 404 || status == 400 {
+            // 400 is a server that does not know the question yet.
+            return .gone
+        } catch {
+            return .missed
+        }
+    }
+
+    @discardableResult
+    func readPast(after: Bool) async -> Bool {
+        guard let api, let from = past, let first = from.messages.first?.id, let last = from.messages.last?.id,
+              !from.isLoadingOlder, !from.isLoadingNewer, after || from.hasOlder else { return false }
+        let place = topicID
+        // Left, or another stretch by now: what was read is not for it.
+        func settle(_ change: (inout ChatPast) -> Void) {
+            guard place == topicID, var now = past, now.messages.first?.id == first, now.messages.last?.id == last else { return }
+            change(&now)
+            past = now
+        }
+        settle {
+            if after {
+                $0.isLoadingNewer = true
+                $0.newerError = nil
+            } else {
+                $0.isLoadingOlder = true
+                $0.olderError = nil
+            }
+        }
+        do {
+            let read: ChatMessagePage
+            if after {
+                read = try await api.chatMessages(at: last, after: true, topicID: place, limit: ChatViewModel.pageSize)
+            } else if place == 0 {
+                read = try await api.chatMessages(before: first, limit: ChatViewModel.pageSize)
+            } else {
+                read = try await api.chatTopicMessages(place, before: first, limit: ChatViewModel.pageSize)
+            }
+            settle {
+                $0.messages = $0.messages.merging(read.messages)
+                if !after { $0.hasOlder = read.hasMore ?? false }
+                $0.isLoadingOlder = false
+                $0.isLoadingNewer = false
+            }
+            joinPast()
+            return true
+        } catch {
+            settle {
+                $0.isLoadingOlder = false
+                $0.isLoadingNewer = false
+                if after { $0.newerError = ChatError(error) } else { $0.olderError = ChatError(error) }
+            }
+            return false
+        }
+    }
+
+    /// Once the stretch reaches what is held of the newest messages, the two are one list again.
+    private func joinPast() {
+        guard let met = past, let last = met.messages.last?.id, let chat,
+              let from = chat.newestMessages.first?.id, last >= from else { return }
+        openSeq += 1
+        if topicID == 0 {
+            chat.join(met)
+        } else {
+            page.messages = met.messages.merging(page.messages)
+            page.hasOlder = met.hasOlder
+            page.olderCursor = met.hasOlder ? met.messages.first?.id ?? 0 : 0
+            page.isLoading = false
+            page.error = nil
+        }
+        past = nil
+    }
+
+    /// Back to the newest messages.
+    func leavePast() {
+        if past != nil { past = nil }
     }
 
     func search(_ text: String) async {

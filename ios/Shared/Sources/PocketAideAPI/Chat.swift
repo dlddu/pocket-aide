@@ -198,11 +198,13 @@ public struct ChatMessagePage: Codable, Sendable {
     public let messages: [ChatMessage]
     public let hasMore: Bool?
     public let prevCursor: Int64?
+    public let hasNewer: Bool?
 
     enum CodingKeys: String, CodingKey {
         case messages
         case hasMore = "has_more"
         case prevCursor = "prev_cursor"
+        case hasNewer = "has_newer"
     }
 }
 
@@ -421,6 +423,12 @@ public extension APIClient {
     /// showing of either.
     func chatMessages(before beforeID: Int64, limit: Int) async throws -> ChatMessagePage {
         try await get("/api/chat/messages?before=\(beforeID)&limit=\(limit)", authenticated: true)
+    }
+
+    /// The page with a message in it, or the one right after it; in one topic, 0 for the whole conversation.
+    func chatMessages(at messageID: Int64, after: Bool, topicID: Int64, limit: Int) async throws -> ChatMessagePage {
+        let path = topicID == 0 ? "/api/chat/messages" : "/api/chat/topics/\(topicID)/messages"
+        return try await get("\(path)?\(after ? "after" : "around")=\(messageID)&limit=\(limit)", authenticated: true)
     }
 
     /// Always safe to call whether or not a reply is in progress: the

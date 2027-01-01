@@ -146,6 +146,10 @@ func GetChat(store *chat.Store, engine *chat.Engine, presence *chat.Presence) ht
 // only ever appends messages newer than everything stored, and a page bounded
 // by `before=<id>` cannot contain one — the work would change nothing.
 //
+// ?around=<id> is the page with that message in it, 404 when it is gone, and
+// ?after=<id> the one right after it; both say `has_newer`. They are for going
+// back to where a reading was left without reading everything in between.
+//
 // The conversation is the caller's own, so no reader can name someone else's.
 func GetChatMessages(store *chat.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -154,9 +158,9 @@ func GetChatMessages(store *chat.Store) http.HandlerFunc {
 			http.Error(w, "no user in context", http.StatusInternalServerError)
 			return
 		}
-		before, ok := chatIDParam(r, "before")
-		if !ok || before <= 0 {
-			http.Error(w, "before must be a message id", http.StatusBadRequest)
+		at, ok := chatPageParam(r)
+		if !ok || at == (chatPageAt{}) {
+			http.Error(w, chatPageError, http.StatusBadRequest)
 			return
 		}
 		limit, ok := chatLimitParam(r)
@@ -169,12 +173,48 @@ func GetChatMessages(store *chat.Store) http.HandlerFunc {
 			http.Error(w, "get failed", http.StatusInternalServerError)
 			return
 		}
-		page, err := store.MessagesBefore(r.Context(), u.ID, conv.ID, before, limit)
+		page, err := at.read(r.Context(), store, u.ID, conv.ID, 0, limit)
+		if errors.Is(err, chat.ErrNotFound) {
+			http.Error(w, "message not found", http.StatusNotFound)
+			return
+		}
 		if err != nil {
 			http.Error(w, "get failed", http.StatusInternalServerError)
 			return
 		}
 		writeJSON(w, http.StatusOK, page)
+	}
+}
+
+const chatPageError = "name one of before, after and around, a message id"
+
+// chatPageAt is where a page of the past is: before or after a message, or
+// around one a reading was left at, which has to be there still.
+type chatPageAt struct{ before, after, around int64 }
+
+func chatPageParam(r *http.Request) (at chatPageAt, ok bool) {
+	named := 0
+	for name, id := range map[string]*int64{"before": &at.before, "after": &at.after, "around": &at.around} {
+		if *id, ok = chatIDParam(r, name); !ok {
+			return at, false
+		}
+		if *id > 0 {
+			named++
+		}
+	}
+	return at, named <= 1
+}
+
+func (at chatPageAt) read(ctx context.Context, store *chat.Store, userID, sessionID, topicID int64, limit int) (chat.MessagePage, error) {
+	switch {
+	case at.around > 0:
+		return store.MessagesAround(ctx, userID, sessionID, topicID, at.around, limit)
+	case at.after > 0:
+		return store.MessagesFollowing(ctx, userID, sessionID, topicID, at.after, limit)
+	case topicID > 0:
+		return store.TopicMessages(ctx, userID, topicID, at.before, limit)
+	default:
+		return store.MessagesBefore(ctx, userID, sessionID, at.before, limit)
 	}
 }
 

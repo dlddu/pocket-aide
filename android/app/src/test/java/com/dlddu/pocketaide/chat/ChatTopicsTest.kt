@@ -5,6 +5,7 @@ import com.dlddu.pocketaide.auth.InMemoryTokenStore
 import com.dlddu.pocketaide.auth.TokenBundle
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -196,6 +197,67 @@ class ChatTopicsTest {
         val before = asked.size
         assertEquals(ChatReach.GONE, vm.reach(10))
         assertEquals(before, asked.size)
+    }
+
+    private fun more(before: Long, hasNewer: Boolean = false) =
+        ""","has_more":true,"prev_cursor":$before""" + if (hasNewer) ""","has_newer":true""" else ""
+
+    /** Far enough back that reading everything in between would not do. */
+    private suspend fun TestScope.farBack(): ChatViewModel {
+        serveTopics()
+        on(latest, chat(message(9000, "user", "새것"), active = 1).dropLast(1) + more(9000) + "}")
+        on("GET /api/chat/messages?before=9000&$reaching", page(message(8000, "user", "가"), more = more(8000)))
+        on("GET /api/chat/messages?before=8000&$reaching", page(message(7000, "user", "나"), more = more(7000)))
+        val vm = vm()
+        vm.load()
+        return vm
+    }
+
+    @Test
+    fun aReadingThousandsBackIsShownFromAroundIt() = runTest {
+        val vm = farBack()
+        on("GET /api/chat/messages?around=50&$reaching", page(message(40, "user", "앞"), message(50, "user", "여기"), message(60, "user", "뒤"), more = more(40, hasNewer = true)))
+        val before = asked.size
+        assertEquals(ChatReach.FOUND, vm.reach(50))
+        assertEquals("three reads, however far back it is", 3, asked.size - before)
+        assertEquals(listOf(40L, 50L, 60L), shown(vm).messages.map { it.id })
+        assertTrue(shown(vm).hasNewer)
+
+        // Reading on in both directions, over a failure, until it meets the newest messages.
+        on("GET /api/chat/messages?before=40&limit=${ChatViewModel.CHAT_PAGE}", page(message(30, "user", "더 앞")))
+        assertTrue(vm.topics.readPast(after = false))
+        val next = "GET /api/chat/messages?after=60&limit=${ChatViewModel.CHAT_PAGE}"
+        on(next, "down", code = 503)
+        assertFalse(vm.topics.readPast(after = true))
+        assertEquals(listOf(30L, 40L, 50L, 60L), shown(vm).messages.map { it.id })
+        assertTrue(shown(vm).newerError != null && !shown(vm).isLoadingNewer)
+        on(next, page(message(6999, "user", "사이"), message(7000, "user", "나")))
+        assertTrue(vm.topics.readPast(after = true))
+        assertEquals(listOf(30L, 40L, 50L, 60L, 6999L, 7000L, 8000L, 9000L), shown(vm).messages.map { it.id })
+        assertFalse(shown(vm).hasNewer || shown(vm).hasOlder)
+    }
+
+    @Test
+    fun theNewestMessagesAreStillThereBehindAFarReading() = runTest {
+        val vm = farBack()
+        on("GET /api/chat/messages?around=50&$reaching", page(message(50, "user", "여기"), more = more(50, hasNewer = true)))
+        assertEquals(ChatReach.FOUND, vm.reach(50))
+        vm.topics.leavePast()
+        assertEquals(listOf(7000L, 8000L, 9000L), shown(vm).messages.map { it.id })
+
+        on("GET /api/chat/messages?before=7000&$reaching", page(more = more(7000)))
+        // Gone, or not for this person any more: the end, and nothing else in its place.
+        on("GET /api/chat/messages?around=49&$reaching", "message not found", code = 404)
+        on("GET /api/chat/messages?around=48&$reaching", "down", code = 503)
+        assertEquals(ChatReach.GONE, vm.reach(49))
+        assertEquals(ChatReach.MISSED, vm.reach(48))
+        assertEquals(listOf(7000L, 8000L, 9000L), shown(vm).messages.map { it.id })
+
+        // Another place on screen starts at its own newest messages.
+        assertEquals(ChatReach.FOUND, vm.reach(50))
+        on(messagesOf(1), page(message(80, "user", "하나", 1)))
+        vm.topics.performOpen(1)
+        assertEquals(listOf(80L), shown(vm).messages.map { it.id })
     }
 
     @Test

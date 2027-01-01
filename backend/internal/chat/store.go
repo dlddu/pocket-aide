@@ -229,6 +229,8 @@ type MessagePage struct {
 	Messages   []Message `json:"messages"`
 	HasMore    bool      `json:"has_more,omitempty"`
 	PrevCursor int64     `json:"prev_cursor,omitempty"`
+	// HasNewer is set by the reads that can end short of the newest message.
+	HasNewer bool `json:"has_newer,omitempty"`
 }
 
 // MessagePageLimit is the page a read gets when it names no size, and
@@ -308,6 +310,84 @@ func (s *Store) MessagesAfter(ctx context.Context, userID, sessionID, afterID in
 		return nil, err
 	}
 	return out, nil
+}
+
+// MessagesAround is the page a reader returning to messageID asks for: that
+// message with what is on either side of it, however far back it is. topicID
+// keeps it to one topic; 0 is the whole conversation. A message that is not
+// there, or not in that topic, is ErrNotFound.
+func (s *Store) MessagesAround(ctx context.Context, userID, sessionID, topicID, messageID int64, limit int) (MessagePage, error) {
+	at, err := s.Request(ctx, userID, sessionID, messageID)
+	if err != nil {
+		return MessagePage{}, err
+	}
+	if topicID != 0 && at.TopicID != topicID {
+		return MessagePage{}, ErrNotFound
+	}
+	middle := []Message{at}
+	if err := loadAttachments(ctx, s.db, sessionID, middle); err != nil {
+		return MessagePage{}, err
+	}
+	half := max(messagePageLimit(limit)/2, 1)
+	var page MessagePage
+	if topicID == 0 {
+		page, err = s.MessagesBefore(ctx, userID, sessionID, messageID, half)
+	} else {
+		page, err = s.TopicMessages(ctx, userID, topicID, messageID, half)
+	}
+	if err != nil {
+		return MessagePage{}, err
+	}
+	after, err := s.MessagesFollowing(ctx, userID, sessionID, topicID, messageID, half)
+	if err != nil {
+		return MessagePage{}, err
+	}
+	page.Messages = append(append(page.Messages, middle...), after.Messages...)
+	page.HasNewer = after.HasNewer
+	return page, nil
+}
+
+// MessagesFollowing is the page right after afterID, oldest first, saying
+// whether there is more after it.
+func (s *Store) MessagesFollowing(ctx context.Context, userID, sessionID, topicID, afterID int64, limit int) (MessagePage, error) {
+	if _, err := s.GetSession(ctx, userID, sessionID); err != nil {
+		return MessagePage{}, err
+	}
+	limit = messagePageLimit(limit)
+	var rows *sql.Rows
+	var err error
+	if topicID == 0 {
+		rows, err = s.db.QueryContext(ctx,
+			`SELECT `+messageColumns+` FROM chat_messages WHERE session_id = ? AND id > ? ORDER BY id LIMIT ?`,
+			sessionID, afterID, limit+1)
+	} else {
+		rows, err = s.db.QueryContext(ctx,
+			`SELECT `+messageColumns+` FROM chat_messages WHERE topic_id = ? AND session_id = ? AND id > ? ORDER BY id LIMIT ?`,
+			topicID, sessionID, afterID, limit+1)
+	}
+	out, err := scanMessages(rows, err)
+	if err != nil {
+		return MessagePage{}, err
+	}
+	page := MessagePage{Messages: out, HasNewer: len(out) > limit}
+	if page.HasNewer {
+		page.Messages = out[:limit]
+	}
+	return page, loadAttachments(ctx, s.db, sessionID, page.Messages)
+}
+
+// topicTalk is the last of what was said in a topic, newest first, without its
+// investigations.
+func (s *Store) topicTalk(ctx context.Context, sessionID, topicID int64, limit int) ([]Message, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+messageColumns+` FROM chat_messages
+		 WHERE topic_id = ? AND session_id = ? AND topic_kind <> 'investigation' ORDER BY id DESC LIMIT ?`,
+		topicID, sessionID, limit)
+	out, err := scanMessages(rows, err)
+	if err != nil {
+		return nil, err
+	}
+	return out, loadAttachments(ctx, s.db, sessionID, out)
 }
 
 func messagePageLimit(limit int) int {

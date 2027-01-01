@@ -262,7 +262,9 @@ struct ChatTab: View {
                         // nobody can ask for; a read in flight and a read that
                         // failed keep it there, as the spinner and the retry.
                         if showsOlder {
-                            olderPage
+                            pageHandle(
+                                "older", "이전 대화 더 보기", isLoading: isLoadingOlder, error: olderError, load: loadOlder
+                            )
                         }
                         ForEach(viewModel.shownMessages) { message in
                             Group {
@@ -284,6 +286,11 @@ struct ChatTab: View {
                         if let queued = viewModel.shownQueued {
                             queuedBubble(queued)
                         }
+                        if let past = topics.past {
+                            pageHandle(
+                                "newer", "이후 대화 더 보기", isLoading: past.isLoadingNewer, error: past.newerError
+                            ) { await topics.readPast(after: true) }
+                        }
                         Color.clear.frame(height: 1).id(Self.bottomAnchor)
                     }
                     .scrollTargetLayout()
@@ -297,7 +304,8 @@ struct ChatTab: View {
                             topics.keepReading(at: nil)
                             return
                         }
-                        followsLatest = Self.isAtEnd(
+                        // The end of a stretch of the past is a place to read on from, not to stay at.
+                        followsLatest = topics.past == nil && Self.isAtEnd(
                             visibleMaxY: context.geometry.visibleRect.maxY,
                             contentHeight: context.geometry.contentSize.height
                         )
@@ -335,6 +343,13 @@ struct ChatTab: View {
                     proxy.scrollTo(reached, anchor: .top)
                     reachedMessage = nil
                 }
+                // Leaving a stretch of the past puts other messages on screen;
+                // meeting the newest ones keeps its own.
+                .onChange(of: topics.past?.messages.first?.id) { before, now in
+                    guard let before, now == nil, let first = viewModel.shownMessages.first?.id, first > before else { return }
+                    followsLatest = true
+                    follow(proxy)
+                }
                 .onChange(of: viewModel.shownPending) { _, _ in follow(proxy) }
                 // A message held for after the reply is the newest thing on
                 // screen, so following the end (AC9) covers it too.
@@ -344,7 +359,7 @@ struct ChatTab: View {
                     if !takeUpReading(proxy) { follow(proxy) }
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if showsListEnd {
+                    if showsListEnd || topics.past != nil {
                         listEndButton(proxy).padding(DesignTokens.Spacing.lg)
                     }
                 }
@@ -357,10 +372,26 @@ struct ChatTab: View {
     /// Fetching, failed (tap to try again) and "there is more" are three
     /// different things, and none of them takes the conversation off the screen
     /// — a read of the past that fails leaves exactly what was being read.
-    private var isLoadingOlder: Bool { topics.topicID == 0 ? viewModel.isLoadingOlder : topics.page.isLoading }
-    private var olderError: ChatError? { topics.topicID == 0 ? viewModel.olderError : topics.page.error }
+    private var isLoadingOlder: Bool {
+        topics.past?.isLoadingOlder ?? (topics.topicID == 0 ? viewModel.isLoadingOlder : topics.page.isLoading)
+    }
+    private var olderError: ChatError? {
+        if let past = topics.past { return past.olderError }
+        return topics.topicID == 0 ? viewModel.olderError : topics.page.error
+    }
     private var showsOlder: Bool {
-        isLoadingOlder || olderError != nil || (topics.topicID == 0 ? viewModel.canLoadOlder : topics.page.hasOlder)
+        isLoadingOlder || olderError != nil
+            || topics.past?.hasOlder ?? (topics.topicID == 0 ? viewModel.canLoadOlder : topics.page.hasOlder)
+    }
+
+    private func loadOlder() async {
+        if topics.topicID == 0, topics.past == nil {
+            await viewModel.loadOlder()
+            return
+        }
+        let first = viewModel.shownMessages.first?.id
+        let read = topics.past == nil ? await topics.loadOlder() : await topics.readPast(after: false)
+        if read { olderAnchor = first }
     }
 
     private var shownCount: Int {
@@ -398,39 +429,34 @@ struct ChatTab: View {
     }
 
     @ViewBuilder
-    private var olderPage: some View {
+    private func pageHandle(
+        _ name: String, _ label: String, isLoading: Bool, error: ChatError?, load: @escaping () async -> Void
+    ) -> some View {
         HStack {
             Spacer()
-            if isLoadingOlder {
+            if isLoading {
                 ProgressView()
                     .tint(DesignTokens.Color.ink(area).opacity(Self.mutedOpacity))
-                    .accessibilityIdentifier("chat.older.loading")
-            } else if let failure = olderError {
+                    .accessibilityIdentifier("chat.\(name).loading")
+            } else if let error {
                 VStack(spacing: DesignTokens.Spacing.xs) {
-                    Text(failure.message)
+                    Text(error.message)
                         .font(DesignTokens.Typography.font(size: DesignTokens.Typography.captionSm))
                         .foregroundStyle(DesignTokens.StatusColor.failure)
-                        .accessibilityIdentifier("chat.older.error")
-                    olderPageButton("다시 시도", identifier: "chat.older.retry")
+                        .accessibilityIdentifier("chat.\(name).error")
+                    pageButton("다시 시도", identifier: "chat.\(name).retry", load: load)
                 }
             } else {
-                olderPageButton("이전 대화 더 보기", identifier: "chat.older.more")
+                pageButton(label, identifier: "chat.\(name).more", load: load)
             }
             Spacer()
         }
         .frame(maxWidth: .infinity)
     }
 
-    private func olderPageButton(_ label: String, identifier: String) -> some View {
+    private func pageButton(_ label: String, identifier: String, load: @escaping () async -> Void) -> some View {
         Button {
-            Task {
-                if topics.topicID == 0 {
-                    await viewModel.loadOlder()
-                } else {
-                    let first = topics.page.messages.first?.id
-                    if await topics.loadOlder() { olderAnchor = first }
-                }
-            }
+            Task { await load() }
         } label: {
             Text(label)
                 .font(DesignTokens.Typography.font(size: DesignTokens.Typography.captionSm))
@@ -453,6 +479,7 @@ struct ChatTab: View {
     /// followed again from here on.
     private func listEndButton(_ proxy: ScrollViewProxy) -> some View {
         Button {
+            topics.leavePast()
             followsLatest = true
             proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
         } label: {

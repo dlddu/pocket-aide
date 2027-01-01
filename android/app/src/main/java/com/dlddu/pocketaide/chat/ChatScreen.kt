@@ -306,6 +306,8 @@ fun ChatScreen(api: ApiClient, onManualApprovalDecided: () -> Unit = {}) {
         onDismissArchiveError = viewModel::dismissArchiveError,
         onCancelQueued = viewModel::cancelQueued,
         onLoadOlder = { if (topics.topicId == 0L) viewModel.loadOlder() else viewModel.topics.loadOlder() },
+        onLoadNewer = viewModel.topics::loadNewer,
+        onLeavePast = viewModel.topics::leavePast,
         onAttach = viewModel::attach,
         onAttachRefused = viewModel::reportAttachmentRefusal,
         onRemoveAttachment = viewModel::removeAttachment,
@@ -580,6 +582,8 @@ internal fun ChatPanes(
     // Defaulted like Messages' own callbacks, so a test about the task panel
     // does not have to say anything about reading the conversation's past.
     onLoadOlder: () -> Unit = {},
+    onLoadNewer: () -> Unit = {},
+    onLeavePast: () -> Unit = {},
     listState: androidx.compose.foundation.lazy.LazyListState,
     // Defaulted so a caller that only exercises the panes' layout gets a memory
     // of its own, which reads as "nothing remembered" and lands at the end.
@@ -743,6 +747,8 @@ internal fun ChatPanes(
                         onDismissArchiveError = onDismissArchiveError,
                         onCancelQueued = onCancelQueued,
                         onLoadOlder = onLoadOlder,
+                        onLoadNewer = onLoadNewer,
+                        onLeavePast = onLeavePast,
                         listState = listState,
                         memory = memory,
                         reach = reach,
@@ -840,6 +846,8 @@ internal fun ChatPanes(
                 onDismissArchiveError = onDismissArchiveError,
                 onCancelQueued = onCancelQueued,
                 onLoadOlder = onLoadOlder,
+                onLoadNewer = onLoadNewer,
+                onLeavePast = onLeavePast,
                 listState = listState,
                 memory = memory,
                 reach = reach,
@@ -975,6 +983,8 @@ private fun Conversation(
     onDismissArchiveError: () -> Unit,
     onCancelQueued: () -> Unit,
     onLoadOlder: () -> Unit,
+    onLoadNewer: () -> Unit = {},
+    onLeavePast: () -> Unit = {},
     listState: androidx.compose.foundation.lazy.LazyListState,
     memory: ChatScrollMemory,
     reach: suspend (Long) -> ChatReach = { ChatReach.GONE },
@@ -1047,6 +1057,8 @@ private fun Conversation(
                 onCancelQueued = onCancelQueued,
                 onRecheckQueued = onRecheckQueued,
                 onLoadOlder = onLoadOlder,
+                onLoadNewer = onLoadNewer,
+                onLeavePast = onLeavePast,
                 memory = memory,
                 reach = reach,
                 emptyText = if (topics.topicId == 0L) EMPTY_CHAT else "아직 이 주제로 나눈 대화가 없어요.",
@@ -1302,6 +1314,8 @@ internal fun Messages(
     onCancelQueued: () -> Unit = {},
     onRecheckQueued: () -> Unit = {},
     onLoadOlder: () -> Unit = {},
+    onLoadNewer: () -> Unit = {},
+    onLeavePast: () -> Unit = {},
     emptyText: String = EMPTY_CHAT,
     // The default is a memory of its own, which reads as "nothing remembered"
     // and lands at the end — what a caller without a conversation to return to
@@ -1312,7 +1326,11 @@ internal fun Messages(
     // The queued bubble is one more item, so following the list end (AC9)
     // reaches it too — a message held for after the reply is the newest thing
     // on screen and must not sit below the fold.
-    val bubbles = state.messages.size + (if (state.isReplying) 1 else 0) + (if (state.queued != null) 1 else 0)
+    // What is being written or waiting comes after the newest message, so it is
+    // not drawn while the list ends short of that.
+    val pending = state.pending.takeUnless { state.hasNewer }
+    val queued = state.queued.takeUnless { state.hasNewer }
+    val bubbles = state.messages.size + (if (pending != null) 1 else 0) + (if (queued != null || state.hasNewer) 1 else 0)
     // The row that reads the conversation's past sits at the top of the list,
     // where the past is. It is an item like any other, so following the end has
     // to count it — the end is the list's last index, not the last bubble.
@@ -1323,7 +1341,15 @@ internal fun Messages(
     val readsBack = state.canLoadOlder || state.isLoadingOlder || state.olderError != null
     val leading = if (readsBack) 1 else 0
     val follows = rememberFollowsListEnd(memory)
-    FollowLatestMessage(listState, bubbles + leading, state.pending?.content, follows)
+    FollowLatestMessage(listState, bubbles + leading, pending?.content, follows, endsAtNewest = !state.hasNewer)
+    // Leaving a stretch of the past puts other messages on screen; meeting the
+    // newest ones keeps its own, which is how the two are told apart.
+    val pastFrom = remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(state.hasNewer) {
+        val first = state.messages.firstOrNull()?.id
+        pastFrom.value?.let { if (!state.hasNewer && first != null && first > it) follows.value = true }
+        pastFrom.value = first.takeIf { state.hasNewer }
+    }
     // The reading position is remembered as a *message*, so the memory has to
     // be told how many items sit in front of them (AC11 · AC1 2026-11-28 개정).
     // Without that, the row above the first bubble would make the recorded
@@ -1367,7 +1393,7 @@ internal fun Messages(
             // anchored on by its key and keeps it where it was (AC1 2026-11-28
             // 개정 · AC9 「앞선 메시지도 제자리에 있다」).
             if (readsBack) {
-                item(key = "older") { OlderPage(state, onLoadOlder) }
+                item(key = "older") { PageHandle("older", "이전 대화 더 보기", state.isLoadingOlder, state.olderError, onLoadOlder) }
             }
             items(state.messages, key = { it.id }) { message ->
                 if (message.isMine) {
@@ -1380,24 +1406,30 @@ internal fun Messages(
                     )
                 }
             }
-            state.pending?.let { pending ->
+            pending?.let { pending ->
                 item(key = "pending") {
                     AiBubble(pending.content, pending = true, Modifier.widthIn(max = width * AI_MAX_FRACTION))
                 }
             }
-            state.queued?.let { queued ->
+            queued?.let { queued ->
                 item(key = "queued") {
                     QueuedBubble(queued, onCancelQueued, onRecheckQueued, Modifier.widthIn(max = width * ME_MAX_FRACTION))
                 }
+            }
+            if (state.hasNewer) {
+                item(key = "newer") { PageHandle("newer", "이후 대화 더 보기", state.isLoadingNewer, state.newerError, onLoadNewer) }
             }
         }
         }
         // Outside the CompositionLocalProvider on purpose: `align` is a
         // BoxScope extension and that provider's body is not BoxScope.
         val showsListEnd by rememberShowsListEndButton(listState)
-        if (showsListEnd) {
+        if (showsListEnd || state.hasNewer) {
             ListEndButton(
-                onClick = { follows.value = true },
+                onClick = {
+                    onLeavePast()
+                    follows.value = true
+                },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(DesignTokens.Spacing.lg),
             )
         }
@@ -1439,37 +1471,38 @@ private fun ListEndButton(onClick: () -> Unit, modifier: Modifier) {
 }
 
 /**
- * The top of the list: reading the conversation's past one page at a time.
+ * The end of a list that goes on past it: reading the conversation's past one
+ * page at a time, back from the top or on from the bottom.
  *
  * Fetching, failed (tap to try again) and «there is more» are three different
  * things, and none of them takes the conversation off the screen — a read of
  * the past that fails leaves exactly what was being read.
  */
 @Composable
-private fun OlderPage(state: ChatUiState, onLoadOlder: () -> Unit) {
+private fun PageHandle(tag: String, label: String, isLoading: Boolean, error: ChatError?, onLoad: () -> Unit) {
     val ink = DesignTokens.Colors.ink(CHAT_AREA)
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         when {
-            state.isLoadingOlder -> CircularProgressIndicator(
+            isLoading -> CircularProgressIndicator(
                 color = ink.copy(alpha = MUTED_OPACITY),
                 strokeWidth = SPINNER_STROKE,
-                modifier = Modifier.size(SPINNER_SIZE).testTag("chat.older.loading"),
+                modifier = Modifier.size(SPINNER_SIZE).testTag("chat.$tag.loading"),
             )
 
-            state.olderError != null -> Column(
+            error != null -> Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
             ) {
                 Text(
-                    state.olderError.message,
+                    error.message,
                     style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
                     color = DesignTokens.StatusColors.failure(),
-                    modifier = Modifier.testTag("chat.older.error"),
+                    modifier = Modifier.testTag("chat.$tag.error"),
                 )
-                Chip("다시 시도", tag = "chat.older.retry", onClick = onLoadOlder)
+                Chip("다시 시도", tag = "chat.$tag.retry", onClick = onLoad)
             }
 
-            else -> Chip("이전 대화 더 보기", tag = "chat.older.more", onClick = onLoadOlder)
+            else -> Chip(label, tag = "chat.$tag.more", onClick = onLoad)
         }
     }
 }

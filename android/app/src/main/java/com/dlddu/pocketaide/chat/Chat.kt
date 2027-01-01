@@ -125,6 +125,7 @@ data class ChatMessagePage(
     val messages: List<ChatMessage> = emptyList(),
     @SerialName("has_more") val hasMore: Boolean = false,
     @SerialName("prev_cursor") val prevCursor: Long = 0,
+    @SerialName("has_newer") val hasNewer: Boolean = false,
 )
 
 /**
@@ -362,6 +363,12 @@ suspend fun ApiClient.chatAfter(afterId: Long, etag: String?): Conditional<ChatV
  */
 suspend fun ApiClient.chatMessagesBefore(beforeId: Long, limit: Int): ChatMessagePage =
     get("/api/chat/messages?before=$beforeId&limit=$limit", ChatMessagePage.serializer())
+
+/** The page with [messageId] in it, or the one right after it; in topic [topicId], 0 for the whole conversation. */
+suspend fun ApiClient.chatMessagesAt(topicId: Long, messageId: Long, after: Boolean, limit: Int): ChatMessagePage {
+    val of = if (topicId == 0L) "/api/chat/messages" else "/api/chat/topics/$topicId/messages"
+    return get("$of?${if (after) "after" else "around"}=$messageId&limit=$limit", ChatMessagePage.serializer())
+}
 
 /** These messages and [newer] together, each id once, oldest first. */
 fun List<ChatMessage>.merging(newer: List<ChatMessage>): List<ChatMessage> =

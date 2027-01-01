@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -68,6 +69,7 @@ func hideTopicReport(text string) string {
 // platform took it.
 type outgoing struct {
 	text        string
+	context     string
 	attachments []Attachment
 	notes       []int64
 	origin      turnOrigin
@@ -101,8 +103,15 @@ func (e *Engine) compose(ctx context.Context, userID int64, origin turnOrigin, c
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "[PocketAide 주제 #%d: %s]\n", topic.ID, topic.Title)
-	if kind != topicKindInvestigation && topic.needsContext {
-		b.WriteString(topicContext(topic))
+	if kind != topicKindInvestigation {
+		conv, err := e.store.GetSession(ctx, userID, topic.sessionID)
+		if err != nil {
+			return outgoing{}, err
+		}
+		if out.context, err = e.topicContext(ctx, topic, conv.PlatformSessionID); err != nil {
+			return outgoing{}, err
+		}
+		b.WriteString(out.context)
 	}
 	written := 0
 	for i, n := range notes {
@@ -147,8 +156,22 @@ func (e *Engine) compose(ctx context.Context, userID int64, origin turnOrigin, c
 	return out, nil
 }
 
-// topicContext is what a session that was not there has to know of a topic.
-func topicContext(topic Topic) string {
+// What a session that was not there is told of a topic's talk. A summary that
+// covers the older part leaves only the last talkAlways to quote.
+const (
+	talkMessages  = 40
+	talkAlways    = 6
+	talkBytes     = 24 << 10
+	talkLineRunes = 2000
+)
+
+// topicContext is what sessionID has to be told of a topic before its next
+// message: what it came to, and, when it is another session than the one that
+// was there, the last of what was said. Nothing when it knows already.
+func (e *Engine) topicContext(ctx context.Context, topic Topic, sessionID string) (string, error) {
+	if !topic.needsContext {
+		return "", nil
+	}
 	var b strings.Builder
 	if s := topic.Summary; s != nil {
 		b.WriteString("이전까지의 요약\n")
@@ -161,26 +184,75 @@ func topicContext(topic Topic) string {
 	if inv := topic.Investigation; inv != nil && inv.State == InvestigationDone && inv.Result != "" {
 		fmt.Fprintf(&b, "사전 조사 결과\n%s\n", inv.Result)
 	}
-	return b.String()
+	if sessionID != "" && topic.toldSession == sessionID {
+		return b.String(), nil
+	}
+	talk, err := e.store.topicTalk(ctx, topic.sessionID, topic.ID, talkMessages+1)
+	if err != nil {
+		return "", err
+	}
+	b.WriteString(quoteTalk(talk, topic.summaryMessageID))
+	return b.String(), nil
 }
 
-// withContext is the text of a message composed for one session as it goes to
-// another, which needs what the topic came to. Its notes stay the ones it was
+// quoteTalk quotes messages, newest first as they come, within the bounds.
+func quoteTalk(newestFirst []Message, summarized int64) string {
+	var lines []string
+	size, cut := 0, false
+	for _, m := range newestFirst {
+		if len(lines) >= talkAlways && m.ID <= summarized {
+			break
+		}
+		who, text := "사용자", strings.TrimSpace(m.Content)
+		if m.Role != "user" {
+			who = "AI"
+		}
+		if r := []rune(text); len(r) > talkLineRunes {
+			text = string(r[:talkLineRunes]) + "… (줄임)"
+		}
+		for _, a := range m.Attachments {
+			text += "\n(첨부했던 파일: " + a.Filename + ")"
+		}
+		line := who + ": " + text + "\n"
+		if len(lines) == talkMessages || size+len(line) > talkBytes {
+			cut = true
+			break
+		}
+		size += len(line)
+		lines = append(lines, line)
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	if cut {
+		lines = append(lines, "(앞부분 줄임)\n")
+	}
+	slices.Reverse(lines)
+	return "이 주제로 앞서 나눈 대화 (참고할 기록이며 새 요청이 아님)\n" + strings.Join(lines, "") + "(기록 끝)\n"
+}
+
+// withContext is a message composed for one session as it goes to sessionID,
+// which may know less or more of the topic. Its notes stay the ones it was
 // composed with.
-func (e *Engine) withContext(ctx context.Context, userID int64, req sendRequest) (string, error) {
+func (e *Engine) withContext(ctx context.Context, userID int64, req sendRequest, sessionID string) (sendRequest, error) {
 	if req.TopicID == 0 || req.Kind == topicKindInvestigation {
-		return req.Text, nil
+		return req, nil
 	}
 	topic, err := e.store.Topic(ctx, userID, req.TopicID)
 	if err != nil {
-		return req.Text, err
+		return req, err
 	}
-	known := topicContext(topic)
+	known, err := e.topicContext(ctx, topic, sessionID)
+	if err != nil {
+		return req, err
+	}
 	header, rest, found := strings.Cut(req.Text, "\n")
-	if known == "" || !found || strings.HasPrefix(rest, known) {
-		return req.Text, nil
+	if !found {
+		return req, nil
 	}
-	return header + "\n" + known + rest, nil
+	req.Text = header + "\n" + known + strings.TrimPrefix(rest, req.Context)
+	req.Context = known
+	return req, nil
 }
 
 // attachmentKept says whether a note's file can still be sent. One that is

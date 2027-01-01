@@ -1,6 +1,7 @@
 package com.dlddu.pocketaide.chat
 
 import com.dlddu.pocketaide.api.ApiClient
+import com.dlddu.pocketaide.api.ApiException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,6 +21,19 @@ data class ChatTopicPage(
     val isRead: Boolean = false,
 )
 
+/**
+ * A stretch of the conversation around a reading that was left far back, shown
+ * instead of its newest messages until the two meet.
+ */
+data class ChatPast(
+    val messages: List<ChatMessage>,
+    val hasOlder: Boolean,
+    val isLoadingOlder: Boolean = false,
+    val olderError: ChatError? = null,
+    val isLoadingNewer: Boolean = false,
+    val newerError: ChatError? = null,
+)
+
 /** Another topic is active, so the person decides what becomes of it first. */
 data class ChatTopicSwitch(val topicId: Long, val title: String, val activeId: Long, val activeTitle: String)
 
@@ -33,6 +47,7 @@ data class ChatTopicsUiState(
     val topicId: Long = 0,
     val detail: ChatTopic? = null,
     val page: ChatTopicPage = ChatTopicPage(),
+    val past: ChatPast? = null,
     val register: ChatTopicRegister? = null,
     val isSaving: Boolean = false,
     val registerError: String? = null,
@@ -67,7 +82,20 @@ data class ChatTopicsUiState(
         }
 
     /** The conversation as this screen shows it: all of it, or only what belongs to the topic. */
-    fun view(chat: ChatUiState): ChatUiState = if (topicId == 0L) {
+    fun view(chat: ChatUiState): ChatUiState = past?.let {
+        here(chat).copy(
+            messages = it.messages,
+            hasOlder = it.hasOlder,
+            olderCursor = it.messages.first().id,
+            isLoadingOlder = it.isLoadingOlder,
+            olderError = it.olderError,
+            hasNewer = true,
+            isLoadingNewer = it.isLoadingNewer,
+            newerError = it.newerError,
+        )
+    } ?: here(chat)
+
+    private fun here(chat: ChatUiState): ChatUiState = if (topicId == 0L) {
         chat
     } else {
         chat.copy(
@@ -244,7 +272,7 @@ class ChatTopicsModel internal constructor(
         keepComposer()
         write { it.copy(topicId = topicId) }
         _state.update {
-            it.copy(topicId = topicId, detail = null, page = ChatTopicPage(), elsewhere = 0, error = null)
+            it.copy(topicId = topicId, detail = null, page = ChatTopicPage(), past = null, elsewhere = 0, error = null)
         }
         val saved = book.composer(topicId)
         draft.update { it.copy(text = saved.text) }
@@ -298,6 +326,7 @@ class ChatTopicsModel internal constructor(
     }
 
     internal suspend fun performLoadOlder(limit: Int = ChatViewModel.CHAT_PAGE): Boolean {
+        if (_state.value.past != null) return readPast(after = false)
         val s = _state.value
         if (s.topicId == 0L || s.page.isLoading) return false
         if (!s.page.hasOlder) {
@@ -326,6 +355,110 @@ class ChatTopicsModel internal constructor(
             if (mine == openSeq) _state.update { it.copy(page = it.page.copy(isLoading = false, error = ChatError.from(e))) }
             false
         }
+    }
+
+    /** Shows the messages around [messageId] in place of the newest ones, which stay held. */
+    internal suspend fun performOpenPast(messageId: Long): ChatReach {
+        val from = _state.value.topicId
+        return try {
+            val read = api.chatMessagesAt(from, messageId, after = false, ChatViewModel.REACH_PAGE)
+            if (_state.value.topicId != from) return ChatReach.MISSED
+            if (read.messages.none { it.id == messageId }) return ChatReach.GONE
+            _state.update { it.copy(past = ChatPast(read.messages, read.hasMore)) }
+            joinPast()
+            ChatReach.FOUND
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiException.BadStatus) {
+            // 400 is a server that does not know the question yet.
+            if (e.status == 404 || e.status == 400) ChatReach.GONE else ChatReach.MISSED
+        } catch (e: Exception) {
+            ChatReach.MISSED
+        }
+    }
+
+    fun loadNewer() {
+        scope().launch { readPast(after = true) }
+    }
+
+    internal suspend fun readPast(after: Boolean): Boolean {
+        val s = _state.value
+        val past = s.past ?: return false
+        if (past.isLoadingOlder || past.isLoadingNewer || (!after && !past.hasOlder)) return false
+        fun settle(change: (ChatPast) -> ChatPast) = _state.update {
+            // Left, or another stretch by now: what was read is not for it.
+            if (it.topicId == s.topicId && it.past?.messages == past.messages) it.copy(past = change(past)) else it
+        }
+        settle { if (after) it.copy(isLoadingNewer = true, newerError = null) else it.copy(isLoadingOlder = true, olderError = null) }
+        return try {
+            val read = if (after) {
+                api.chatMessagesAt(s.topicId, past.messages.last().id, after = true, ChatViewModel.CHAT_PAGE)
+            } else if (s.topicId == 0L) {
+                api.chatMessagesBefore(past.messages.first().id, ChatViewModel.CHAT_PAGE)
+            } else {
+                api.chatTopicMessages(s.topicId, past.messages.first().id, ChatViewModel.CHAT_PAGE)
+            }
+            settle {
+                it.copy(
+                    messages = it.messages.merging(read.messages),
+                    hasOlder = if (after) it.hasOlder else read.hasMore,
+                    isLoadingOlder = false,
+                    isLoadingNewer = false,
+                )
+            }
+            joinPast()
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val failure = ChatError.from(e)
+            settle {
+                if (after) it.copy(isLoadingNewer = false, newerError = failure) else it.copy(isLoadingOlder = false, olderError = failure)
+            }
+            false
+        }
+    }
+
+    /** Once the stretch reaches what is held of the newest messages, the two are one list again. */
+    private fun joinPast() {
+        val s = _state.value
+        val past = s.past ?: return
+        val newest = if (s.topicId == 0L) chat.value.messages else s.page.messages
+        val from = newest.firstOrNull()?.id ?: return
+        if (past.messages.last().id < from) return
+        // A read of the past in the air was from where the list no longer starts.
+        openSeq++
+        val cursor = if (past.hasOlder) past.messages.first().id else 0
+        if (s.topicId == 0L) {
+            chat.update {
+                it.copy(
+                    messages = past.messages.merging(it.messages),
+                    hasOlder = past.hasOlder,
+                    olderCursor = cursor,
+                    isLoadingOlder = false,
+                    olderError = null,
+                )
+            }
+            _state.update { it.copy(past = null) }
+        } else {
+            _state.update {
+                it.copy(
+                    past = null,
+                    page = it.page.copy(
+                        messages = past.messages.merging(it.page.messages),
+                        hasOlder = past.hasOlder,
+                        olderCursor = cursor,
+                        isLoading = false,
+                        error = null,
+                    ),
+                )
+            }
+        }
+    }
+
+    /** Back to the newest messages. */
+    fun leavePast() {
+        _state.update { it.copy(past = null) }
     }
 
     fun search(query: String) {

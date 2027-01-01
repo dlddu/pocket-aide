@@ -99,7 +99,10 @@ type Topic struct {
 	// Notes are read with one topic and left out of the list.
 	Notes []TopicNote `json:"notes,omitempty"`
 
-	needsContext bool
+	needsContext     bool
+	toldSession      string
+	sessionID        int64
+	summaryMessageID int64
 }
 
 // TopicStatus is what the chat poll carries: enough to draw the topic bar, and
@@ -129,7 +132,7 @@ type NewNote struct {
 	ClientKey, ClientDigest string
 }
 
-const topicSelect = `SELECT t.id, t.title, t.title_source, t.state, t.position, t.needs_context,
+const topicSelect = `SELECT t.id, t.title, t.title_source, t.state, t.position, t.needs_context, t.told_session, t.session_id,
 	t.summary_agreed, t.summary_result, t.summary_open, t.summary_next, t.summary_message_id, t.proposal,
 	t.investigation_state, t.investigation_question, t.investigation_result, t.investigation_at,
 	t.created_at, t.updated_at,
@@ -142,13 +145,12 @@ func scanTopic(row interface{ Scan(...any) error }) (Topic, error) {
 	t := Topic{Tasks: []TopicTask{}}
 	var s TopicSummary
 	var inv TopicInvestigation
-	var summaryAt int64
-	err := row.Scan(&t.ID, &t.Title, &t.TitleSource, &t.State, &t.Position, &t.needsContext,
-		&s.Agreed, &s.Result, &s.Open, &s.Next, &summaryAt, &t.Proposal,
+	err := row.Scan(&t.ID, &t.Title, &t.TitleSource, &t.State, &t.Position, &t.needsContext, &t.toldSession, &t.sessionID,
+		&s.Agreed, &s.Result, &s.Open, &s.Next, &t.summaryMessageID, &t.Proposal,
 		&inv.State, &inv.Question, &inv.Result, &inv.At,
 		&t.CreatedAt, &t.UpdatedAt, &t.NoteCount, &t.PendingNotes, &t.LastMessageID)
-	if summaryAt > 0 {
-		s.Stale = t.LastMessageID > summaryAt
+	if t.summaryMessageID > 0 {
+		s.Stale = t.LastMessageID > t.summaryMessageID
 		t.Summary = &s
 	}
 	if inv.State != "" {
@@ -740,17 +742,25 @@ func (s *Store) UnlinkTopicTask(ctx context.Context, userID, topicID int64, task
 	})
 }
 
+// TopicConversation is the conversation topicID of userID belongs to.
+func (s *Store) TopicConversation(ctx context.Context, userID, topicID int64) (sessionID int64, err error) {
+	err = s.db.QueryRowContext(ctx,
+		`SELECT session_id FROM chat_topics WHERE id = ? AND user_id = ?`, topicID, userID).Scan(&sessionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrTopicNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("get chat topic: %w", err)
+	}
+	return sessionID, nil
+}
+
 // TopicMessages is the page of one topic's messages before beforeID (0 for the
 // newest), oldest first.
 func (s *Store) TopicMessages(ctx context.Context, userID, topicID, beforeID int64, limit int) (MessagePage, error) {
-	var sessionID int64
-	err := s.db.QueryRowContext(ctx,
-		`SELECT session_id FROM chat_topics WHERE id = ? AND user_id = ?`, topicID, userID).Scan(&sessionID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return MessagePage{}, ErrTopicNotFound
-	}
+	sessionID, err := s.TopicConversation(ctx, userID, topicID)
 	if err != nil {
-		return MessagePage{}, fmt.Errorf("get chat topic: %w", err)
+		return MessagePage{}, err
 	}
 	limit = messagePageLimit(limit)
 	rows, err := s.db.QueryContext(ctx,
@@ -858,9 +868,9 @@ func (s *Store) markTopicDelivered(ctx context.Context, topicID int64, notes []i
 		// Only what the session in use was told: a message settled late may have
 		// gone to the one before it.
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE chat_topics SET needs_context = 0 WHERE id = ?
+			`UPDATE chat_topics SET needs_context = 0, told_session = ? WHERE id = ?
 			   AND EXISTS (SELECT 1 FROM chat_sessions c WHERE c.id = chat_topics.session_id AND c.platform_session_id = ?)`,
-			topicID, sessionID); err != nil {
+			sessionID, topicID, sessionID); err != nil {
 			return fmt.Errorf("mark chat topic context delivered: %w", err)
 		}
 		return touchTopic(ctx, tx, topicID)

@@ -46,7 +46,9 @@ var errNotWaiting = errors.New("the message is no longer waiting")
 type sendRequest struct {
 	Content string `json:"content"`
 	// Text is the payload: a write repeated under its key has to be the same.
-	Text        string       `json:"text"`
+	Text string `json:"text"`
+	// Context is the part of Text that depends on the session it is for.
+	Context     string       `json:"context,omitempty"`
 	Attachments []Attachment `json:"attachments,omitempty"`
 	// Own is the digests of the message's own files, without the notes'.
 	Own     []string `json:"own,omitempty"`
@@ -66,7 +68,7 @@ func (r sendRequest) origin() turnOrigin {
 }
 
 func newSendRequest(out outgoing, content string, own []Attachment) sendRequest {
-	return sendRequest{Content: content, Text: out.text, Attachments: out.attachments, Own: digestsOf(own), Notes: out.notes,
+	return sendRequest{Content: content, Text: out.text, Context: out.context, Attachments: out.attachments, Own: digestsOf(own), Notes: out.notes,
 		TopicID: out.origin.topicID, Kind: out.origin.kind, Run: out.origin.run}
 }
 
@@ -183,7 +185,7 @@ func (e *Engine) post(ctx context.Context, userID, convID int64, s openSend, fre
 		if s.sessionID, s.offset, err = e.openSession(ctx, userID, convID); err != nil {
 			return err
 		}
-		if s.req.Text, err = e.withContext(ctx, userID, s.req); err != nil || (s.req.Queued == nil && !s.keyed) {
+		if s.req, err = e.withContext(ctx, userID, s.req, s.sessionID); err != nil || (s.req.Queued == nil && !s.keyed) {
 			return err
 		}
 		if answer, err := e.askSend(ctx, s); err == nil {

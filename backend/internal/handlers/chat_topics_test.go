@@ -493,6 +493,46 @@ func (p *sendPlatform) swapTurn(next func()) func() {
 	}
 }
 
+// Going back to a reading inside a topic shows only that topic, and a message
+// of another one, or of somebody else's, is not there.
+func TestChatTopicRoutes_MessagesAroundAReading(t *testing.T) {
+	s, _, _ := newSendTest(t)
+	id, other := s.topic(t, obj{"title": "가"}), s.topic(t, obj{"title": "나"})
+	s.activate(t, id, 0, "")
+	for i := range 4 {
+		s.send(t, 1, 202, obj{"content": fmt.Sprintf("주제 %d", i), "topic_id": id})
+		s.engine.Wait()
+		s.send(t, 1, 202, obj{"content": "일반"})
+		s.engine.Wait()
+	}
+	ids := func(page obj) (out []int64) {
+		for _, m := range page["messages"].([]any) {
+			out = append(out, int64(m.(obj)["id"].(float64)))
+		}
+		return out
+	}
+	get := func(topic int64, query string, want int) obj {
+		t.Helper()
+		return s.call(t, 1, http.MethodGet, topicPath(topic, "/messages?"+query), nil, want)
+	}
+	all := ids(get(id, "limit=100", 200))
+	if len(all) != 8 {
+		t.Fatalf("topic has %v", all)
+	}
+	page := get(id, fmt.Sprintf("around=%d&limit=4", all[3]), 200)
+	if !sameIDs(ids(page), all[1:6]) || page["has_more"] != true || page["has_newer"] != true {
+		t.Fatalf("around = %v", page)
+	}
+	page = get(id, fmt.Sprintf("after=%d", all[5]), 200)
+	if !sameIDs(ids(page), all[6:]) || page["has_newer"] != nil {
+		t.Fatalf("after = %v", page)
+	}
+	general := ids(s.call(t, 1, http.MethodGet, "/api/chat", nil, 200))[2]
+	get(id, fmt.Sprintf("around=%d", general), 404)
+	get(other, fmt.Sprintf("around=%d", all[3]), 404)
+	s.call(t, 2, http.MethodGet, topicPath(id, fmt.Sprintf("/messages?around=%d", all[3])), nil, 404)
+}
+
 // The turn a message is offered to can end on the way there. It must not reach
 // the next one, which answers another topic.
 func TestChatSteer_TurnChangesOnTheWay(t *testing.T) {

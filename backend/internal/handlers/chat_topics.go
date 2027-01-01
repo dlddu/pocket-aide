@@ -223,9 +223,9 @@ func PatchChatTopic(store *chat.Store) http.HandlerFunc {
 
 func GetChatTopicMessages(store *chat.Store) http.HandlerFunc {
 	return topicRoute(func(w http.ResponseWriter, r *http.Request, userID, topicID int64) {
-		before, ok := chatIDParam(r, "before")
+		at, ok := chatPageParam(r)
 		if !ok {
-			http.Error(w, "before must be a message id", http.StatusBadRequest)
+			http.Error(w, chatPageError, http.StatusBadRequest)
 			return
 		}
 		limit, ok := chatLimitParam(r)
@@ -233,7 +233,15 @@ func GetChatTopicMessages(store *chat.Store) http.HandlerFunc {
 			http.Error(w, chatLimitError, http.StatusBadRequest)
 			return
 		}
-		page, err := store.TopicMessages(r.Context(), userID, topicID, before, limit)
+		conv, err := store.TopicConversation(r.Context(), userID, topicID)
+		var page chat.MessagePage
+		if err == nil {
+			page, err = at.read(r.Context(), store, userID, conv, topicID, limit)
+		}
+		if errors.Is(err, chat.ErrNotFound) {
+			http.Error(w, "message not found", http.StatusNotFound)
+			return
+		}
 		if err != nil {
 			if !writeTopicError(w, err) {
 				http.Error(w, "get failed", http.StatusInternalServerError)

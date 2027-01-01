@@ -9,6 +9,8 @@ CREATE TABLE IF NOT EXISTS chat_topics (
     state TEXT NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'active', 'held', 'done')),
     position INTEGER NOT NULL DEFAULT 0,
     needs_context INTEGER NOT NULL DEFAULT 1,
+    -- The platform session that has heard what was said in the topic.
+    told_session TEXT NOT NULL DEFAULT '',
     summary_agreed TEXT NOT NULL DEFAULT '',
     summary_result TEXT NOT NULL DEFAULT '',
     summary_open TEXT NOT NULL DEFAULT '',

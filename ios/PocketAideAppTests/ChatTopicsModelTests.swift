@@ -367,6 +367,58 @@ final class ChatTopicsModelTests: XCTestCase {
         XCTAssertEqual(TopicWire.count(older), 2)
     }
 
+    func testAReadingThousandsBackIsShownFromAroundIt() async {
+        serveTopics()
+        let more = { (cursor: Int64) in #","has_more":true,"prev_cursor":\#(cursor)"# }
+        let newer = #","has_newer":true"#
+        let size = ChatViewModel.pageSize
+        TopicWire.on(latest, chat([message(9000, "user", "새것")], active: 1).dropLast() + more(9000) + "}")
+        TopicWire.on("GET /api/chat/messages?before=9000&limit=200", page(message(8000, "user", "가"), more: more(8000)))
+        TopicWire.on("GET /api/chat/messages?before=8000&limit=200", page(message(7000, "user", "나"), more: more(7000)))
+        TopicWire.on("GET /api/chat/messages?before=7000&limit=200", page(more: more(7000)))
+        let around = "GET /api/chat/messages?around=50&limit=200"
+        TopicWire.on(around, page(message(40, "user", "앞"), message(50, "user", "여기"), message(60, "user", "뒤"), more: more(40) + newer))
+        let vm = viewModel()
+        await vm.load()
+        var reached = await vm.reach(50)
+        XCTAssertEqual(reached, .found)
+        XCTAssertEqual(vm.shownMessages.map(\.id), [40, 50, 60])
+        XCTAssertEqual(vm.newestMessages.map(\.id), [7000, 8000, 9000])
+
+        // Back at the end, a message that is gone leaves the newest ones on screen.
+        vm.topics.leavePast()
+        TopicWire.on("GET /api/chat/messages?around=49&limit=200", "message not found", code: 404)
+        TopicWire.on("GET /api/chat/messages?around=48&limit=200", "down", code: 503)
+        reached = await vm.reach(49)
+        XCTAssertEqual(reached, .gone)
+        reached = await vm.reach(48)
+        XCTAssertEqual(reached, .missed)
+        XCTAssertEqual(vm.shownMessages.map(\.id), [7000, 8000, 9000])
+
+        // Reading on in both directions, over a failure, until it meets the newest messages.
+        reached = await vm.reach(50)
+        XCTAssertEqual(reached, .found)
+        TopicWire.on("GET /api/chat/messages?before=40&limit=\(size)", page(message(30, "user", "더 앞")))
+        var read = await vm.topics.readPast(after: false)
+        XCTAssertTrue(read)
+        let next = "GET /api/chat/messages?after=60&limit=\(size)"
+        TopicWire.on(next, "down", code: 503)
+        read = await vm.topics.readPast(after: true)
+        XCTAssertFalse(read)
+        XCTAssertNotNil(vm.topics.past?.newerError)
+        TopicWire.on(next, page(message(6999, "user", "사이"), message(7000, "user", "나")))
+        read = await vm.topics.readPast(after: true)
+        XCTAssertTrue(read)
+        XCTAssertNil(vm.topics.past)
+        XCTAssertEqual(vm.shownMessages.map(\.id), [30, 40, 50, 60, 6999, 7000, 8000, 9000])
+        XCTAssertFalse(vm.canLoadOlder)
+
+        // Another place on screen starts at its own newest messages.
+        TopicWire.on(pageOf(1), page(message(80, "user", "하나", 1)))
+        await vm.topics.open(1)
+        XCTAssertEqual(vm.shownMessages.map(\.id), [80])
+    }
+
     func testSendingInATopicNamesItAndAOneOffGoesToTheGeneralConversation() async {
         serveTopics()
         TopicWire.on(

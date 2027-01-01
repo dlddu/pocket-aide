@@ -38,7 +38,11 @@ internal fun FollowLatestMessage(
     count: Int,
     pendingContent: String?,
     follows: MutableState<Boolean>,
+    // False while the list ends short of the newest message: its end is then a
+    // place to read on from, not one to stay at.
+    endsAtNewest: Boolean = true,
 ) {
+    val followable by rememberUpdatedState(endsAtNewest)
     val slack = with(LocalDensity.current) { FOLLOW_SLACK.roundToPx() }
     val lastIndex by rememberUpdatedState(count - 1)
 
@@ -56,7 +60,7 @@ internal fun FollowLatestMessage(
             // and a restored reading position would be thrown away at once.
             .drop(1)
             .collect { scrolling ->
-                if (!scrolling && !follows.value) follows.value = listState.isAtListEnd(slack)
+                if (!scrolling && !follows.value && followable) follows.value = listState.isAtListEnd(slack)
             }
     }
     LaunchedEffect(listState, count, pendingContent, follows.value) {
@@ -100,7 +104,7 @@ internal class ChatScrollMemory {
 internal enum class ChatReach {
     FOUND,
 
-    /** The message is not there any more, or is further back than is worth reading. */
+    /** The message is not there any more. */
     GONE,
 
     /** It could not be read this time. */

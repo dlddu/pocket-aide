@@ -292,6 +292,7 @@ erDiagram
 | `state` | TEXT | NO |  |
 | `position` | INTEGER | NO |  |
 | `needs_context` | INTEGER | NO |  |
+| `told_session` | TEXT | NO |  |
 | `summary_agreed` | TEXT | NO |  |
 | `summary_result` | TEXT | NO |  |
 | `summary_open` | TEXT | NO |  |

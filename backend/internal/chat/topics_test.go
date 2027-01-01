@@ -533,3 +533,112 @@ func TestTopics_NoteFilesWaitWithTheNote(t *testing.T) {
 		t.Fatalf("notes = %+v", got.Notes)
 	}
 }
+
+// A topic that never got a summary still goes on in another session: the last
+// of its own talk goes along once, and nobody else's does.
+func TestTopics_NewSessionIsToldTheTalkWithoutASummary(t *testing.T) {
+	for name, held := range map[string]bool{"still active": false, "resumed after being held": true} {
+		t.Run(name, func(t *testing.T) {
+			store, engine, platform := newEngine(t)
+			platform.receipts = true
+			ctx := context.Background()
+			topic := addTopic(t, store, 1, chat.NewTopic{Title: "주제"})
+			other := addTopic(t, store, 1, chat.NewTopic{Title: "다른 주제", Note: "안 보낸 메모"})
+			theirs := addTopic(t, store, 2, chat.NewTopic{Title: "남의 주제"})
+			platform.answer = func(prompt string) string {
+				i := strings.LastIndex(prompt, "\n")
+				return "답:" + prompt[i+1:]
+			}
+			say := func(user, topicID int64, text string) {
+				t.Helper()
+				if _, _, err := engine.QueueInTopic(ctx, user, topicID, text); err != nil {
+					t.Fatal(err)
+				}
+				engine.Wait()
+			}
+			activate(t, store, other.ID, 0, "")
+			say(1, other.ID, "다른쟁점")
+			activate(t, store, topic.ID, other.ID, chat.TopicHeld)
+			say(1, topic.ID, "첫쟁점")
+			say(1, 0, "일반이야기")
+			say(1, topic.ID, "둘째쟁점")
+			if _, err := store.ActivateTopic(ctx, 2, theirs.ID, 0, ""); err != nil {
+				t.Fatal(err)
+			}
+			say(2, theirs.ID, "남의쟁점")
+			conv, err := store.Conversation(ctx, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if held {
+				if _, err := store.SetTopicState(ctx, 1, topic.ID, chat.TopicHeld); err != nil {
+					t.Fatal(err)
+				}
+				activate(t, store, topic.ID, 0, "")
+				say(1, topic.ID, "돌아와서")
+				prompts := platform.session(conv.PlatformSessionID).prompts
+				if got := prompts[len(prompts)-1]; strings.Contains(got, "첫쟁점") {
+					t.Fatalf("the session that was there was told again: %q", got)
+				}
+				if _, err := store.SetTopicState(ctx, 1, topic.ID, chat.TopicHeld); err != nil {
+					t.Fatal(err)
+				}
+			}
+			platform.mu.Lock()
+			delete(platform.sessions, conv.PlatformSessionID)
+			platform.mu.Unlock()
+			say(1, 0, "새 세션")
+			if held {
+				activate(t, store, topic.ID, 0, "")
+			}
+			say(1, topic.ID, "셋째")
+			say(1, topic.ID, "넷째")
+			if conv, err = store.Conversation(ctx, 1); err != nil {
+				t.Fatal(err)
+			}
+			prompts := platform.session(conv.PlatformSessionID).prompts
+			if len(prompts) != 3 || prompts[0] != "새 세션" {
+				t.Fatalf("prompts = %q", prompts)
+			}
+			for _, want := range []string{"사용자: 첫쟁점", "AI: 답:첫쟁점", "사용자: 둘째쟁점"} {
+				if strings.Count(prompts[1], want) != 1 {
+					t.Errorf("%q is not told once: %q", want, prompts[1])
+				}
+			}
+			for _, never := range []string{"다른쟁점", "일반이야기", "남의쟁점", "안 보낸 메모", "새 세션"} {
+				if strings.Contains(prompts[1], never) {
+					t.Errorf("%q went along: %q", never, prompts[1])
+				}
+			}
+			if strings.Contains(prompts[2], "첫쟁점") {
+				t.Errorf("the talk went twice: %q", prompts[2])
+			}
+		})
+	}
+}
+
+func TestTopics_TalkToldToANewSessionIsBounded(t *testing.T) {
+	store, engine, platform := newEngine(t)
+	platform.receipts = true
+	ctx := context.Background()
+	topic := addTopic(t, store, 1, chat.NewTopic{Title: "주제"})
+	platform.answer = func(string) string { return strings.Repeat("긴답", 3000) }
+	activate(t, store, topic.ID, 0, "")
+	for i := range 8 {
+		if _, _, err := engine.QueueInTopic(ctx, 1, topic.ID, fmt.Sprintf("질문%d.", i)); err != nil {
+			t.Fatal(err)
+		}
+		engine.Wait()
+	}
+	platform.mu.Lock()
+	delete(platform.sessions, "cx1")
+	platform.mu.Unlock()
+	if _, _, err := engine.QueueInTopic(ctx, 1, topic.ID, "이어서"); err != nil {
+		t.Fatal(err)
+	}
+	engine.Wait()
+	got := platform.session("cx2").prompts[0]
+	if len(got) > 28<<10 || !strings.Contains(got, "질문7.") || strings.Contains(got, "질문0.") || !strings.Contains(got, "(앞부분 줄임)") || !strings.HasSuffix(got, "이어서") {
+		t.Fatalf("%d bytes: %.300q", len(got), got)
+	}
+}

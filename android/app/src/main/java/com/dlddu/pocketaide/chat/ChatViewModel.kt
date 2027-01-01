@@ -56,6 +56,10 @@ data class ChatUiState(
     val olderCursor: Long = 0,
     val isLoadingOlder: Boolean = false,
     val olderError: ChatError? = null,
+    /** The messages end short of the newest one: they are around a reading that was left far back. */
+    val hasNewer: Boolean = false,
+    val isLoadingNewer: Boolean = false,
+    val newerError: ChatError? = null,
     val isArchiving: Boolean = false,
     val notice: String? = null,
     val error: ChatError? = null,
@@ -1499,6 +1503,7 @@ class ChatViewModel(
 
     private fun applyView(view: ChatView, merging: Boolean) {
         // Before the messages are merged, which is what says which of them are new.
+        if (!merging) topics.leavePast()
         topics.onView(view, merging, scrollMemory)
         _state.update {
             it.copy(
@@ -1528,7 +1533,7 @@ class ChatViewModel(
 
     /** Reads the page before the oldest message held and puts it in front of them. */
     fun loadOlder() {
-        viewModelScope.launch { performLoadOlder() }
+        viewModelScope.launch { if (topics.state.value.past != null) topics.readPast(after = false) else performLoadOlder() }
     }
 
     /**
@@ -1581,8 +1586,8 @@ class ChatViewModel(
     }
 
     /**
-     * Reads back until the list on screen reaches [messageId], where a reading
-     * was left, in pages larger than a tap asks for and only so many of them.
+     * Brings [messageId], where a reading was left, on screen: by reading back
+     * to it when it is near, and from around it when it is not.
      */
     internal suspend fun reach(messageId: Long): ChatReach {
         val topicId = topics.place
@@ -1590,8 +1595,11 @@ class ChatViewModel(
             val shown = combine(state, topics.state) { chat, t -> if (t.topicId == topicId) t.view(chat) else null }
                 .first { it == null || !it.isLoadingOlder } ?: return ChatReach.MISSED
             if (shown.messages.any { it.id == messageId }) return ChatReach.FOUND
+            if (shown.hasNewer) return topics.performOpenPast(messageId)
             val passed = shown.messages.firstOrNull().let { it == null || it.id < messageId }
-            if (passed || !shown.hasOlder || turn == REACH_PAGES) return ChatReach.GONE
+            if (passed || !shown.hasOlder) return ChatReach.GONE
+            // Further back than this it is the messages around it that are shown.
+            if (turn == REACH_PAGES) return topics.performOpenPast(messageId)
             val read = if (topicId == 0L) performLoadOlder(REACH_PAGE) else topics.performLoadOlder(REACH_PAGE)
             if (!read) return ChatReach.MISSED
         }
@@ -1690,6 +1698,8 @@ class ChatViewModel(
         val from = topics.place
         val ids = attached.map { it.id }
         val key = topics.sendKey(from, topicId, text, ids)
+        // What was just said is at the end.
+        topics.leavePast()
         _state.update { it.copy(isSending = true, error = null, notice = null, attachmentError = null) }
         try {
             when (val outcome = api.sendChatMessage(text, ids, topicId, key)) {
@@ -1999,7 +2009,7 @@ class ChatViewModel(
 
         /** The most one read of messages may ask for, and how many of them a restored reading may take. */
         internal const val REACH_PAGE = 200
-        internal const val REACH_PAGES = 10
+        internal const val REACH_PAGES = 2
 
         const val REPLY_POLL_MILLIS = 1_500L
         const val IDLE_POLL_MILLIS = 15_000L

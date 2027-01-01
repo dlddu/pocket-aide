@@ -1,10 +1,21 @@
 import Foundation
 import PocketAideAPI
 
+/// A stretch of the conversation around a reading that was left far back, shown
+/// instead of its newest messages until the two meet.
+struct ChatPast {
+    var messages: [ChatMessage]
+    var hasOlder: Bool
+    var isLoadingOlder = false
+    var olderError: ChatError?
+    var isLoadingNewer = false
+    var newerError: ChatError?
+}
+
 /// What came of reading back to where a reading was left.
 enum ChatReach {
     case found
-    /// The message is not there any more, or is further back than is worth reading.
+    /// The message is not there any more.
     case gone
     /// It could not be read this time.
     case missed
@@ -97,9 +108,12 @@ final class ChatViewModel: ObservableObject {
     var isReplying: Bool { pending != nil }
 
     // What is on screen: the whole conversation, or one topic's part of it.
-    var shownMessages: [ChatMessage] { topics.topicID == 0 ? messages : topics.page.messages }
-    var shownPending: ChatPending? { topics.topicID == 0 || pending?.topicID == topics.topicID ? pending : nil }
-    var shownQueued: ChatQueued? { topics.topicID == 0 || queued?.topicID == topics.topicID ? queued : nil }
+    var shownMessages: [ChatMessage] { topics.past?.messages ?? newestMessages }
+
+    /// What is held of the newest messages here, also while a stretch further back is on screen.
+    var newestMessages: [ChatMessage] { topics.topicID == 0 ? messages : topics.page.messages }
+    var shownPending: ChatPending? { topics.past == nil && (topics.topicID == 0 || pending?.topicID == topics.topicID) ? pending : nil }
+    var shownQueued: ChatQueued? { topics.past == nil && (topics.topicID == 0 || queued?.topicID == topics.topicID) ? queued : nil }
 
     func holdAttachments(_ held: [ChatAttachment]) { attachments = held }
     // Sending while a reply is in progress queues instead of failing (server
@@ -219,6 +233,17 @@ final class ChatViewModel: ObservableObject {
         isLoadingOlder = false
         olderError = nil
         prependAnchor = nil
+        topics.leavePast()
+    }
+
+    /// Takes the stretch that was on screen in front of the newest messages it has met.
+    func join(_ past: ChatPast) {
+        olderReadSeq += 1
+        messages = past.messages.merging(messages)
+        hasOlder = past.hasOlder
+        olderCursor = past.hasOlder ? past.messages.first?.id ?? 0 : 0
+        isLoadingOlder = false
+        olderError = nil
     }
 
     /// Reads back until the list on screen reaches `messageID`, where a reading
@@ -231,8 +256,11 @@ final class ChatViewModel: ObservableObject {
             }
             guard place == topics.topicID else { return .missed }
             if shownMessages.contains(where: { $0.id == messageID }) { return .found }
+            if topics.past != nil { return await topics.openPast(messageID) }
             let more = place == 0 ? hasOlder : topics.page.hasOlder
-            guard let first = shownMessages.first, first.id > messageID, more, turn < Self.reachPages else { return .gone }
+            guard let first = shownMessages.first, first.id > messageID, more else { return .gone }
+            // Further back than this it is the messages around it that are shown.
+            guard turn < Self.reachPages else { return await topics.openPast(messageID) }
             let read = place == 0 ? await loadOlder(limit: Self.reachPage) : await topics.loadOlder(limit: Self.reachPage)
             if !read { return .missed }
         }
@@ -241,7 +269,7 @@ final class ChatViewModel: ObservableObject {
 
     /// The most one read of messages may ask for, and how many of them a restored reading may take.
     static let reachPage = 200
-    static let reachPages = 10
+    static let reachPages = 2
 
     /// Reads the page before the oldest message held and puts it in front of
     /// them. True when a page was read.
@@ -345,6 +373,8 @@ final class ChatViewModel: ObservableObject {
         let target = topicID ?? from
         let ids = attached.map(\.id)
         let key = topics.sendKey(from: from, topicID: target, text: text, attachmentIds: ids)
+        // What was just said is at the end.
+        topics.leavePast()
         isSending = true
         error = nil
         notice = nil

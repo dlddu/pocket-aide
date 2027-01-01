@@ -96,7 +96,7 @@
 | Q-94 | `insert chat_messages \| - \| - \| -` | — | `backend/internal/chat/store.go::Store::appendMessageWith` |
 | Q-95 | `select chat_messages \| eq(id) \| - \| -` | PK(chat_messages) | `backend/internal/chat/store.go::Store::appendMessageWith` |
 | Q-114 | `select chat_messages \| eq(session_id) \| - \| order(id desc)` | idx_chat_messages_session | `backend/internal/chat/store.go::Store::LatestMessages` |
-| Q-105 | `select chat_messages \| eq(session_id) \| range(id) \| order(id asc)` | idx_chat_messages_session | `backend/internal/chat/store.go::Store::MessagesAfter` |
+| Q-105 | `select chat_messages \| eq(session_id) \| range(id) \| order(id asc)` | idx_chat_messages_session | `backend/internal/chat/store.go::Store::MessagesAfter`, `backend/internal/chat/store.go::Store::MessagesFollowing` |
 | Q-115 | `select chat_messages \| eq(session_id) \| range(id) \| order(id desc)` | idx_chat_messages_session | `backend/internal/chat/store.go::Store::MessagesBefore` |
 | Q-107 | `select chat_messages \| eq(id, session_id) \| - \| -` | PK(chat_messages) | `backend/internal/chat/store.go::Store::Request` |
 | Q-108 | `select chat_messages \| eq(role, session_id) \| - \| order(id desc)` | idx_chat_messages_session | `backend/internal/chat/store.go::Store::RequestsWithReceipt` |
@@ -149,7 +149,7 @@
 | Q-152 | `update chat_topics \| eq(id) \| - \| -` | PK(chat_topics) | `backend/internal/chat/topics.go::Store::ReorderTopics`, `backend/internal/chat/topics.go::touchTopic` |
 | Q-153 | `select chat_messages,chat_topic_notes,chat_topics \| eq(chat_messages.topic_id=chat_topics.id, chat_topic_notes.delivered, chat_topic_notes.topic_id=chat_topics.id, chat_topics.id, chat_topics.user_id) \| - \| -` | chat_messages: idx_chat_messages_topic; chat_topic_notes: idx_chat_topic_notes_topic; chat_topics: PK(chat_topics) | `backend/internal/chat/topics.go::Store::Topic` |
 | Q-154 | `select chat_topic_tasks \| eq(topic_id) \| - \| order(created_at asc, task_id asc)` | PK(chat_topic_tasks) | `backend/internal/chat/topics.go::Store::Topic` |
-| Q-155 | `select chat_topics \| eq(id, user_id) \| - \| -` | PK(chat_topics) | `backend/internal/chat/topics.go::Store::TopicMessages`, `backend/internal/chat/topics.go::topicState` |
+| Q-155 | `select chat_topics \| eq(id, user_id) \| - \| -` | PK(chat_topics) | `backend/internal/chat/topics.go::Store::TopicConversation`, `backend/internal/chat/topics.go::topicState` |
 | Q-156 | `select chat_topics \| eq(user_id) \| - \| -` | idx_chat_topics_user_state | `backend/internal/chat/topics.go::Store::TopicStatus` |
 | Q-157 | `select chat_messages,chat_topic_notes,chat_topics \| eq(chat_messages.topic_id=chat_topics.id, chat_topic_notes.delivered, chat_topic_notes.topic_id=chat_topics.id, chat_topics.user_id) \| range(chat_topic_notes.content) \| order(case t.state when 'active' then 0 when 'waiting' then 1 when 'held' then 2 else 3 end asc, case when t.state='waiting' then t.position else-t.updated_at end asc, chat_topics.id asc)` | chat_messages: idx_chat_messages_topic; chat_topic_notes: idx_chat_topic_notes_topic; chat_topics: idx_chat_topics_user_state | `backend/internal/chat/topics.go::Store::Topics` |
 | Q-158 | `select chat_topic_tasks,chat_topics \| eq(chat_topic_tasks.topic_id=chat_topics.id, chat_topics.user_id) \| - \| order(chat_topic_tasks.created_at asc, chat_topic_tasks.task_id asc)` | chat_topic_tasks: PK(chat_topic_tasks); chat_topics: idx_chat_topics_user_state | `backend/internal/chat/topics.go::Store::Topics` |
@@ -175,6 +175,8 @@
 | Q-178 | `select chat_messages \| eq(topic_id) \| - \| order(id desc)` | idx_chat_messages_topic | `backend/internal/chat/topics.go::Store::TopicMessages` |
 | Q-179 | `select chat_topics \| eq(client_key, user_id) \| - \| -` | idx_chat_topics_user_state | `backend/internal/chat/topics.go::keyed` |
 | Q-180 | `select chat_topic_notes \| eq(client_key, topic_id) \| - \| -` | idx_chat_topic_notes_topic | `backend/internal/chat/topics.go::keyed` |
+| Q-181 | `select chat_messages \| eq(session_id, topic_id) \| range(id) \| order(id asc)` | idx_chat_messages_topic | `backend/internal/chat/store.go::Store::MessagesFollowing` |
+| Q-182 | `select chat_messages \| eq(session_id, topic_id) \| - \| order(id desc)` | idx_chat_messages_topic | `backend/internal/chat/store.go::Store::topicTalk` |
 
 ## 수동 형태
 
