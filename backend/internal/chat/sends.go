@@ -56,6 +56,9 @@ type sendRequest struct {
 	Run     int64    `json:"run,omitempty"`
 	// Queued is the waiting message this is, if it is one.
 	Queued *QueuedMessage `json:"queued,omitempty"`
+	// Steer is a message offered to the turn in progress instead of written as
+	// its own. The platform keeps no key for it, so it is never asked about.
+	Steer bool `json:"steer,omitempty"`
 }
 
 func (r sendRequest) origin() turnOrigin {
@@ -85,6 +88,7 @@ type openSend struct {
 	attempts  int
 	createdAt int64
 	req       sendRequest
+	keyed     bool // the app named it with a key of its own
 }
 
 func queuedKey(id string) string { return "chat-" + id }
@@ -176,7 +180,7 @@ func (e *Engine) post(ctx context.Context, userID, convID int64, s openSend, fre
 		}
 	}
 	open := func() (err error) {
-		if s.sessionID, s.offset, err = e.openSession(ctx, userID, convID); err != nil || s.req.Queued == nil {
+		if s.sessionID, s.offset, err = e.openSession(ctx, userID, convID); err != nil || (s.req.Queued == nil && !s.keyed) {
 			return err
 		}
 		if answer, err := e.askSend(ctx, s); err == nil {
@@ -267,7 +271,7 @@ func (e *Engine) settleSends(ctx context.Context, userID, convID int64) (sure bo
 	}
 	sure = true
 	for _, s := range open {
-		if s.refused {
+		if s.refused || s.req.Steer {
 			if s.req.Queued != nil {
 				if err := e.store.requeueSend(ctx, userID, convID, *s.req.Queued); err != nil {
 					return false, err
@@ -298,7 +302,7 @@ func (e *Engine) settleSends(ctx context.Context, userID, convID int64) (sure bo
 			}
 		case old && !unreachable:
 			e.logger.Warn("chat: gave up on an unanswered write", "user", userID, "session", s.sessionID, "err", askErr)
-			if err := e.store.dropSend(ctx, s.key); err != nil {
+			if err := e.store.giveUpSend(ctx, s.key); err != nil {
 				return false, err
 			}
 		}
@@ -320,7 +324,7 @@ func (e *Engine) applyHeld(ctx context.Context, userID, convID int64) {
 		if err != nil {
 			return err
 		}
-		claimed := slices.ContainsFunc(open, func(s openSend) bool { return !s.refused })
+		claimed := slices.ContainsFunc(open, func(s openSend) bool { return !s.refused && !s.req.Steer })
 		conv, err := e.store.GetSession(ctx, userID, convID)
 		if err != nil {
 			return err
@@ -448,7 +452,10 @@ func (s *Store) openSends(ctx context.Context, userID, convID int64) ([]openSend
 // many paths learn of the receipt the message is stored once.
 func (s *Store) recordSend(ctx context.Context, userID, convID int64, o openSend, receipt writeReceipt) (Message, error) {
 	return s.appendMessageWith(ctx, userID, convID, RoleUser, o.req.Content, false, receipt.Ticket, receipt.Seq, o.req.Attachments, o.req.origin(),
-		func(tx *sql.Tx) error {
+		func(tx *sql.Tx, messageID int64) error {
+			if err := answerKey(ctx, tx, o.key, messageID); err != nil {
+				return err
+			}
 			res, err := tx.ExecContext(ctx, `DELETE FROM chat_sends WHERE turn_key = ? AND user_id = ? AND session_id = ?`, o.key, userID, convID)
 			if err != nil {
 				return fmt.Errorf("close chat send: %w", err)

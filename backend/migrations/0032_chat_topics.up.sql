@@ -101,3 +101,19 @@ CREATE TABLE IF NOT EXISTS chat_sends (
 );
 
 CREATE INDEX IF NOT EXISTS idx_chat_sends_session ON chat_sends(session_id, created_at);
+
+-- What an app's own key for a send stands for, so a repeat of it is answered
+-- instead of sent. The words are not kept here, only a digest to compare.
+CREATE TABLE IF NOT EXISTS chat_send_keys (
+    session_id INTEGER NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+    client_key TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    -- Names the send everywhere else: 'chat-' || send_id is its turn_key and
+    -- send_id its queued_id.
+    send_id TEXT NOT NULL UNIQUE,
+    message_id INTEGER NOT NULL DEFAULT 0,
+    -- 'unconfirmed' is a send given up on without learning what became of it.
+    outcome TEXT NOT NULL DEFAULT '' CHECK (outcome IN ('', 'canceled', 'unconfirmed')),
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (session_id, client_key)
+);

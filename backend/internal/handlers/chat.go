@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -247,7 +248,14 @@ type chatMessagePayload struct {
 	// TopicID is the active topic this message belongs to. Absent, as from an
 	// app that predates topics, is a general message.
 	TopicID int64 `json:"topic_id"`
+	// ClientKey is the app's own name for this send, the same on every try of
+	// it. Absent, as from an app that predates it, every request is a new send.
+	ClientKey string `json:"client_key"`
 }
+
+// sendKeyPattern keeps a key to what an app generates, so nothing a person
+// wrote ends up in one.
+var sendKeyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 // SendChatMessage handles POST /api/chat/messages. It stores the message and
 // hands it to the user's codex session at once, or — if a reply is already
@@ -255,6 +263,10 @@ type chatMessagePayload struct {
 // answering 202 either way; the reply arrives through GET /api/chat. The
 // first message of a codex session asks for a ChatGPT sign-in, and that
 // request is the reply.
+//
+// With a client_key the answer also has "send": the key, the state the send is
+// in and whether an earlier request made it. Repeating the request then never
+// sends twice; the same key with other content is a 409 client_key_reused.
 func SendChatMessage(store *chat.Store, engine *chat.Engine) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		u, ok := auth.FromContext(r.Context())
@@ -285,21 +297,36 @@ func SendChatMessage(store *chat.Store, engine *chat.Engine) http.HandlerFunc {
 			http.Error(w, "content too long", http.StatusRequestEntityTooLarge)
 			return
 		}
-		attachments, aErr := resolveSendAttachments(r.Context(), store, engine, u.ID, ids)
-		if aErr != nil {
-			writeAttachmentError(w, aErr)
+		if body.ClientKey != "" && !sendKeyPattern.MatchString(body.ClientKey) {
+			http.Error(w, "client_key must be 1 to 128 letters, digits, _ or -", http.StatusBadRequest)
 			return
 		}
-		msg, queued, err := engine.QueueInTopic(r.Context(), u.ID, body.TopicID, content, attachments...)
+		var filesErr error
+		out, err := engine.SendOnce(r.Context(), u.ID,
+			chat.SendInput{Key: body.ClientKey, TopicID: body.TopicID, Content: content, AttachmentIDs: ids},
+			func() (files []chat.Attachment, err error) {
+				files, filesErr = resolveSendAttachments(r.Context(), store, engine, u.ID, ids)
+				return files, filesErr
+			})
+		if filesErr != nil {
+			writeAttachmentError(w, filesErr)
+			return
+		}
 		if err != nil {
 			writeChatError(w, err)
 			return
 		}
-		if queued != nil {
-			writeJSON(w, http.StatusAccepted, map[string]any{"queued": queued})
-			return
+		view := map[string]any{}
+		if out.Message != nil {
+			view["message"] = out.Message
 		}
-		writeJSON(w, http.StatusAccepted, map[string]any{"message": msg})
+		if out.Queued != nil {
+			view["queued"] = out.Queued
+		}
+		if body.ClientKey != "" {
+			view["send"] = map[string]any{"client_key": body.ClientKey, "state": out.State, "replayed": out.Replayed}
+		}
+		writeJSON(w, http.StatusAccepted, view)
 	}
 }
 
@@ -429,7 +456,9 @@ func writeChatError(w http.ResponseWriter, err error) {
 	switch {
 	case writeTopicError(w, err):
 	case errors.Is(err, chat.ErrQueueFull):
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "a message is already queued"})
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "a message is already queued", "code": "queue_full"})
+	case errors.Is(err, chat.ErrSendKeyReused):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "client_key_reused"})
 	case errors.Is(err, chat.ErrNoQueuedMessage):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no message queued"})
 	case errors.Is(err, chat.ErrBusy):

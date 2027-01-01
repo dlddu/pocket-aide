@@ -498,7 +498,7 @@ func (s *Store) appendMessage(
 // appendMessageWith also runs also, when set, in the message's transaction.
 func (s *Store) appendMessageWith(
 	ctx context.Context, userID, sessionID int64, role Role, content string, interrupted bool,
-	ticket string, seq int, attachments []Attachment, origin turnOrigin, also func(*sql.Tx) error,
+	ticket string, seq int, attachments []Attachment, origin turnOrigin, also func(tx *sql.Tx, messageID int64) error,
 ) (Message, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -515,11 +515,6 @@ func (s *Store) appendMessageWith(
 	if err != nil {
 		return Message{}, fmt.Errorf("lookup chat session: %w", err)
 	}
-	if also != nil {
-		if err := also(tx); err != nil {
-			return Message{}, err
-		}
-	}
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO chat_messages (session_id, role, content, interrupted, platform_ticket, platform_seq, topic_id, topic_kind, topic_run, topic_held)
 		 VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, 0), ?, ?, ?)`,
@@ -530,6 +525,11 @@ func (s *Store) appendMessageWith(
 	id, err := res.LastInsertId()
 	if err != nil {
 		return Message{}, fmt.Errorf("last insert id: %w", err)
+	}
+	if also != nil {
+		if err := also(tx, id); err != nil {
+			return Message{}, err
+		}
 	}
 	for i, att := range attachments {
 		if _, err := tx.ExecContext(ctx,
@@ -649,16 +649,28 @@ func (s *Store) setQueued(ctx context.Context, userID, sessionID int64, q Queued
 // message was the one still waiting. A different id (or none) leaves the
 // row alone, so a cancel never drops a message the user has not seen. A send of
 // it that got no answer is then never written again; if the platform took that
-// one, it still shows.
+// one, it still shows. A mid-turn delivery without an answer cannot be asked
+// about, so nothing of it is kept.
 func (s *Store) ClearQueued(ctx context.Context, userID, sessionID int64, id string) (bool, error) {
 	var cleared bool
 	err := s.inTx(ctx, func(tx *sql.Tx) (err error) {
-		if cleared, err = clearWaiting(ctx, tx, userID, sessionID, id); err != nil || !cleared {
+		if cleared, err = clearWaiting(ctx, tx, userID, sessionID, id); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx,
-			`DELETE FROM chat_sends WHERE turn_key = ? AND user_id = ? AND state = 'refused'`, queuedKey(id), userID); err != nil {
-			return fmt.Errorf("drop refused chat send: %w", err)
+		res, err := tx.ExecContext(ctx,
+			`DELETE FROM chat_sends WHERE turn_key = ? AND user_id = ? AND (state = 'refused' AND ? OR json_extract(request, '$.steer'))`,
+			queuedKey(id), userID, cleared)
+		if err != nil {
+			return fmt.Errorf("drop chat send: %w", err)
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			cleared = true
+		}
+		if !cleared {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE chat_send_keys SET outcome = 'canceled' WHERE send_id = ?`, id); err != nil {
+			return fmt.Errorf("cancel chat send key: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE chat_sends SET request = json_remove(request, '$.queued') WHERE turn_key = ? AND user_id = ?`, queuedKey(id), userID); err != nil {

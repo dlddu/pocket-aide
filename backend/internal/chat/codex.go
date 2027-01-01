@@ -181,7 +181,10 @@ type Engine struct {
 	// intent for the same receipt.
 	stops     map[stopKey]stopRecord
 	stopOrder []stopKey
-	running   sync.WaitGroup
+	// sending holds the sends being made, so one key is sent by one request at
+	// a time and mid-turn messages keep their order (send_keys.go).
+	sending map[string]chan struct{}
+	running sync.WaitGroup
 }
 
 func NewEngine(store *Store, platform Platform, logger *slog.Logger) *Engine {
@@ -309,10 +312,12 @@ func (e *Engine) resetPending(userID int64) {
 // the reply in the background; the reply lands in chat_messages when the
 // turn ends. One turn per user at a time.
 func (e *Engine) Send(ctx context.Context, userID int64, content string, attachments ...Attachment) (Message, error) {
-	return e.send(ctx, userID, 0, content, attachments)
+	return e.send(ctx, userID, 0, content, attachments, "")
 }
 
-func (e *Engine) send(ctx context.Context, userID, topicID int64, content string, attachments []Attachment) (Message, error) {
+// send writes content as its own turn. sendID names a send the app has a key
+// for; one already made is errSendKnown.
+func (e *Engine) send(ctx context.Context, userID, topicID int64, content string, attachments []Attachment, sendID string) (Message, error) {
 	if !e.claim(userID) {
 		return Message{}, ErrBusy
 	}
@@ -343,21 +348,37 @@ func (e *Engine) send(ctx context.Context, userID, topicID int64, content string
 		}
 	}
 	e.setOrigin(userID, turnOrigin{topicID: topicID, ok: true}, false)
-	out, err := e.compose(ctx, userID, turnOrigin{topicID: topicID}, content, attachments)
-	if err != nil {
-		return Message{}, err
-	}
-	req := newSendRequest(out, content, attachments)
-	o, again, err := e.resend(ctx, userID, conv.ID, sessionID, req)
-	if err != nil {
-		return Message{}, err
-	}
-	if !again {
-		id, err := randomID()
+	var o openSend
+	again := false
+	if sendID != "" {
+		o, again, err = e.keyedSend(ctx, userID, conv.ID, sendID)
 		if err != nil {
 			return Message{}, err
 		}
-		o = openSend{key: queuedKey(id), sessionID: sessionID, req: req}
+	}
+	if !again {
+		out, err := e.compose(ctx, userID, turnOrigin{topicID: topicID}, content, attachments)
+		if err != nil {
+			return Message{}, err
+		}
+		req := newSendRequest(out, content, attachments)
+		if sendID != "" {
+			o = openSend{key: queuedKey(sendID), sessionID: sessionID, req: req, keyed: true}
+			if sessionID != "" {
+				// What an absent turn is judged against if the answer is lost.
+				if answer, err := e.askSend(ctx, o); err == nil {
+					o.epoch = answer.epoch
+				}
+			}
+		} else if o, again, err = e.resend(ctx, userID, conv.ID, sessionID, req); err != nil {
+			return Message{}, err
+		} else if !again {
+			id, err := randomID()
+			if err != nil {
+				return Message{}, err
+			}
+			o = openSend{key: queuedKey(id), sessionID: sessionID, req: req}
+		}
 	}
 	o.offset = offset
 	o, msg, err := e.post(ctx, userID, conv.ID, o, !again)
@@ -434,24 +455,33 @@ func (e *Engine) finishTurn(ctx context.Context, userID, convID int64, sessionID
 
 // steer offers content to the turn in progress so it can change where that
 // turn is going (session-platform AC-J9). applied is true only when the
-// platform says the running turn took it; anything else — a turn that ended
-// first, a platform that does not take mid-turn messages — leaves the
-// message for the caller to queue instead, so it is never lost.
-func (e *Engine) steer(ctx context.Context, sessionID, content string) (bool, error) {
-	answer, status, err := e.steerPlatform(ctx, sessionID, content, "", 0, "")
+// platform says the running turn took it, and false when it says it did not.
+// An error is not knowing: the turn may have it.
+func (e *Engine) steer(ctx context.Context, sessionID, content string) (applied bool, err error) {
+	// A caller that goes away must not cut the answer off: the platform then
+	// forgets a delivery its turn may have taken.
+	answer, status, err := e.steerPlatform(context.WithoutCancel(ctx), sessionID, content, "", 0, "")
 	if err != nil {
 		return false, err
 	}
-	switch status {
-	case http.StatusOK:
-		return answer.Status == steerApplied, nil
-	case http.StatusConflict, http.StatusUnprocessableEntity, http.StatusNotFound, http.StatusMethodNotAllowed:
-		// 409 the turn would not take it; 422/404/405 the platform has no
-		// mid-turn path for this session at all. Both mean: queue it.
+	switch {
+	case status == http.StatusOK && answer.Status == steerApplied:
+		return true, nil
+	case status == http.StatusConflict && steerAnswerLost(answer.Reason):
+		return false, fmt.Errorf("session platform steer: %s", answer.Reason)
+	case status >= 400 && status < 500 && status != http.StatusRequestTimeout:
 		return false, nil
 	default:
 		return false, platformError("steer", status, answer.raw)
 	}
+}
+
+// steerAnswerLost reports whether a rejection only says that nobody was left to
+// answer. The platform reports a runner that ended after it was handed the
+// message (data-plane/cmd/agent/codex_steer.go errSteerRunnerGone), and a codex
+// that did (codex-runner/runner.mjs), the same way as a refusal.
+func steerAnswerLost(reason string) bool {
+	return strings.Contains(reason, "the runner stopped before it answered") || strings.Contains(reason, "codex app-server exited")
 }
 
 // steerAnswer is the platform's answer to one mid-turn message (AC-J9), and it
@@ -533,6 +563,9 @@ func (e *Engine) steerPlatform(
 //     shows up as a sent message;
 //  3. hold it for right after, as the queued message the user can cancel.
 //
+// A message the reply in progress may have taken without saying so is held
+// too, as QueuedUnconfirmed, and never sent by itself.
+//
 // At most one message waits at a time; a second arrival while one is already
 // queued is ErrQueueFull.
 func (e *Engine) Queue(ctx context.Context, userID int64, content string, attachments ...Attachment) (Message, *QueuedMessage, error) {
@@ -542,6 +575,14 @@ func (e *Engine) Queue(ctx context.Context, userID int64, content string, attach
 // QueueInTopic is Queue for a message sent in a topic, which has to be the
 // active one. Zero is a general message.
 func (e *Engine) QueueInTopic(ctx context.Context, userID, topicID int64, content string, attachments ...Attachment) (Message, *QueuedMessage, error) {
+	return e.queueInTopic(ctx, userID, topicID, content, attachments, "")
+}
+
+// queueInTopic is QueueInTopic for the send named sendID, when the app has a
+// key for it.
+func (e *Engine) queueInTopic(
+	ctx context.Context, userID, topicID int64, content string, attachments []Attachment, sendID string,
+) (Message, *QueuedMessage, error) {
 	if topicID != 0 {
 		topic, err := e.store.Topic(ctx, userID, topicID)
 		if err != nil {
@@ -551,7 +592,7 @@ func (e *Engine) QueueInTopic(ctx context.Context, userID, topicID int64, conten
 			return Message{}, nil, ErrTopicNotActive
 		}
 	}
-	msg, err := e.send(ctx, userID, topicID, content, attachments)
+	msg, err := e.send(ctx, userID, topicID, content, attachments, sendID)
 	if err == nil {
 		return msg, nil, nil
 	}
@@ -562,6 +603,18 @@ func (e *Engine) QueueInTopic(ctx context.Context, userID, topicID int64, conten
 	if cErr != nil {
 		return Message{}, nil, cErr
 	}
+	id := sendID
+	if id == "" {
+		if id, err = randomID(); err != nil {
+			return Message{}, nil, err
+		}
+	} else if known, err := e.store.sendMade(ctx, sendID); err != nil {
+		return Message{}, nil, err
+	} else if known {
+		// The reply in progress may be this send's own.
+		return Message{}, nil, errSendKnown
+	}
+	q := QueuedMessage{ID: id, Content: content, QueuedAt: e.now().Unix(), AttachmentIDs: attachmentIDs(attachments), TopicID: topicID}
 	// The reply in progress may take the message and change course with it —
 	// but mid-turn delivery carries text only, so a message with photos is not
 	// offered to it at all. The platform refuses such a steer itself (422,
@@ -574,26 +627,15 @@ func (e *Engine) QueueInTopic(ctx context.Context, userID, topicID int64, conten
 	sameTopic := running == nil && topicID == 0 || running != nil && running.TopicID == topicID &&
 		running.origin.kind == "" && (running.origin.ok || topicID == 0)
 	if conv.PlatformSessionID != "" && len(attachments) == 0 && sameTopic {
-		applied, sErr := e.steer(ctx, conv.PlatformSessionID, content)
-		if sErr != nil {
-			e.logger.Warn("chat: mid-turn delivery failed; queueing instead", "user", userID, "err", sErr)
+		unlock, err := e.lockSending(ctx, "steer/"+strconv.FormatInt(userID, 10))
+		if err != nil {
+			return Message{}, nil, err
 		}
-		if applied {
-			// It belongs to the running turn now, so it reads as a message
-			// that went out — not as one still waiting.
-			sent, aErr := e.store.appendMessage(context.WithoutCancel(ctx), userID, conv.ID, RoleUser, content, false, "", 0, nil,
-				turnOrigin{topicID: topicID})
-			if aErr != nil {
-				return Message{}, nil, aErr
-			}
-			return sent, nil, nil
+		defer unlock()
+		if sent, held, err := e.steerOnce(ctx, userID, conv, q); err != nil || held != nil || sent.ID != 0 {
+			return sent, held, err
 		}
 	}
-	id, idErr := randomID()
-	if idErr != nil {
-		return Message{}, nil, idErr
-	}
-	q := QueuedMessage{ID: id, Content: content, QueuedAt: e.now().Unix(), AttachmentIDs: attachmentIDs(attachments), TopicID: topicID}
 	taken, sErr := e.store.queueMessage(ctx, userID, conv.ID, q)
 	if sErr != nil {
 		return Message{}, nil, sErr
@@ -713,6 +755,12 @@ func (e *Engine) drainQueued(ctx context.Context, userID, convID int64) {
 		return
 	}
 	if again && o.refused && o.attempts >= maxSendAttempts {
+		return
+	}
+	if o.req.Steer {
+		// The turn it was offered to may have it. It is the person's to cancel.
+		e.holdRetry(userID)
+		e.startInvestigation(ctx, userID, convID)
 		return
 	}
 	// The session is asked first, always: what it says now is what an absent
