@@ -172,6 +172,17 @@ public final class APIClient: @unchecked Sendable {
         return try decodeResponse(Output.self, from: data)
     }
 
+    /// PUT states what the caller wants, so repeating it is safe.
+    public func put<Input: Encodable, Output: Decodable>(
+        _ path: String,
+        body: Input,
+        authenticated: Bool = true,
+        decodeAs: Output.Type = Output.self
+    ) async throws -> Output {
+        let data = try await send(method: "PUT", path: path, body: body, authenticated: authenticated)
+        return try decodeResponse(Output.self, from: data)
+    }
+
     /// POSTs raw bytes — one chat photo — and decodes the answer.
     ///
     /// Separate from `post` because that one encodes a body as JSON. The bytes

@@ -42,7 +42,12 @@ final class ChatViewModel: ObservableObject {
     // live here, not in the tab's view, because this view model outlives the
     // view (PRD-AI채팅.AC14). Only `text` is writable — which conversation the
     // words belong to is settled by a read, in `applyView`.
-    @Published var draft = ChatDraft()
+    @Published var draft = ChatDraft() {
+        didSet { if draft != oldValue { topics.keepComposer() } }
+    }
+
+    /// The topics over this conversation, writing in the same composer (PRD-AI채팅 AC17~AC20).
+    let topics: ChatTopicsModel
 
     static let replyPollNanos: UInt64 = 1_500_000_000
     static let idlePollNanos: UInt64 = 15_000_000_000
@@ -52,7 +57,7 @@ final class ChatViewModel: ObservableObject {
     /// (PRD-AI채팅.AC1, 2026-11-28 개정). The backend caps it at 200.
     static let pageSize = 30
 
-    private var api: APIClient?
+    private(set) var api: APIClient?
     // The newest message id a read has delivered — not one appended by send(),
     // which could be newer than a reply the polls have not fetched yet.
     private var cursor: Int64?
@@ -70,8 +75,10 @@ final class ChatViewModel: ObservableObject {
     // is not prepended to the new one.
     private var olderReadSeq: Int64 = 0
 
-    init(api: APIClient?) {
+    init(api: APIClient?, defaults: UserDefaults = .standard) {
         self.api = api
+        topics = ChatTopicsModel(defaults: defaults)
+        topics.chat = self
     }
 
     func replaceAPI(_ api: APIClient?) {
@@ -79,6 +86,13 @@ final class ChatViewModel: ObservableObject {
     }
 
     var isReplying: Bool { pending != nil }
+
+    // What is on screen: the whole conversation, or one topic's part of it.
+    var shownMessages: [ChatMessage] { topics.topicID == 0 ? messages : topics.page.messages }
+    var shownPending: ChatPending? { topics.topicID == 0 || pending?.topicID == topics.topicID ? pending : nil }
+    var shownQueued: ChatQueued? { topics.topicID == 0 || queued?.topicID == topics.topicID ? queued : nil }
+
+    func holdAttachments(_ held: [ChatAttachment]) { attachments = held }
     // Sending while a reply is in progress queues instead of failing (server
     // decides), so only an already-queued message blocks the composer.
     var canSend: Bool { hasLoaded && !isSending && queued == nil && !isRefreshing && !isAttaching }
@@ -140,6 +154,7 @@ final class ChatViewModel: ObservableObject {
             guard mine == readSeq else { return }
             hasLoaded = true
             if error == .unreachable { error = nil }
+            await topics.catchUp()
         } catch is CancellationError {
         } catch {
             // A superseded read's failure is not the screen's: a newer read has
@@ -171,6 +186,8 @@ final class ChatViewModel: ObservableObject {
     }
 
     private func applyView(_ view: ChatThread, merging: Bool) {
+        // Before the messages are merged, which is what says which of them are new.
+        topics.received(view, known: messages, merging: merging)
         conversation = view.conversation
         messages = merging ? messages.merging(view.messages) : view.messages
         pending = view.pending
@@ -266,14 +283,16 @@ final class ChatViewModel: ObservableObject {
     /// a send is in flight, and clearing outright would swallow whatever was
     /// typed in the meantime.
     @discardableResult
-    func sendDraft() async -> Bool {
+    func sendDraft(topicID: Int64? = nil) async -> Bool {
         let sent = draft.text
-        guard await send(sent) else { return false }
-        if draft.text == sent { draft.text = "" }
+        // The person may be writing somewhere else by the time this is answered.
+        let from = topics.topicID
+        guard await send(sent, topicID: topicID) else { return false }
+        topics.editComposer(from) { if $0.text == sent { $0.text = "" } }
         return true
     }
 
-    func send(_ content: String) async -> Bool {
+    func send(_ content: String, topicID: Int64? = nil) async -> Bool {
         let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
         // Words, photos, or both — but not nothing.
         guard let api, !text.isEmpty || !attachments.isEmpty, canSend else { return false }
@@ -289,25 +308,27 @@ final class ChatViewModel: ObservableObject {
         let sentTo = conversation?.id
         let readTo = cursor ?? 0
         let attached = attachments
+        let from = topics.topicID
+        let target = topicID ?? from
+        let ids = attached.map(\.id)
+        let key = topics.sendKey(from: from, topicID: target, text: text, attachmentIds: ids)
         isSending = true
         error = nil
         notice = nil
         attachmentError = nil
         defer { isSending = false }
         do {
-            switch try await api.sendChatMessage(text, attachmentIds: attached.map(\.id)) {
+            switch try await api.sendChatMessage(text, attachmentIds: ids, topicID: target, clientKey: key) {
             case .sent(let sent):
-                // The photos went out with the message, so the composer lets
-                // go of them — whether or not the answer is still this
-                // conversation's to apply.
-                attachments = []
                 guard stillOurs(sentTo) else { return true }
+                letGo(ids, from: from)
                 // Merged by id, not appended: a poll that overtakes the answer
                 // brings the same message back — and with it, often, the reply
                 // to it, which has a larger id. Appending then showed the
                 // message twice and out of order, the reply sitting above the
                 // question it answered.
                 messages = messages.merging([sent])
+                topics.merge(sent)
                 // The 「입력 중」 bubble this puts up is a guess that an answer
                 // is coming, and it is only the app's to make while the server
                 // has said nothing newer than the message just sent. Once a
@@ -315,28 +336,84 @@ final class ChatViewModel: ObservableObject {
                 // including that it is finished, so there is no reply in
                 // progress — is the word that holds.
                 if pending == nil, (cursor ?? 0) <= sent.id {
-                    pending = ChatPending()
+                    pending = ChatPending(topicID: sent.topicID)
                 }
             case .queued(let held):
-                attachments = []
                 guard stillOurs(sentTo) else { return true }
+                letGo(ids, from: from)
                 // A waiting message lives on the server, so only the server
                 // says whether it is still waiting. If a read has delivered
                 // newer messages since this send, that read already carries the
                 // answer: by then the message may have been sent, which is a
                 // bubble in the list and nothing waiting. Putting this answer's
                 // queued back would show it waiting under its own sent bubble.
+                if let key {
+                    topics.hold(ChatHeldSend(queuedID: held.id, key: key, content: text, attachmentIds: ids, topicID: target))
+                }
                 if (cursor ?? 0) <= readTo {
                     queued = held
                 }
+            // Nothing on the server to point at, so the words stay here and
+            // sending them again asks about the same message.
+            case .unconfirmed:
+                self.error = .unconfirmed
+                return false
+            case .canceled:
+                topics.sendSettled(from: from)
+                self.error = .canceled
+                return false
             }
             return true
         } catch {
             // The photos stay on the composer, so a retry sends the same
             // message: the server holds the same ids and naming them again
             // costs no second upload.
-            self.error = ChatError(error)
+            let why = ChatError(error)
+            if why == .keyReused { topics.sendSettled(from: from) }
+            if why == .topicNotActive || why == .topicGone { topics.topicsMoved() }
+            self.error = why
             return false
+        }
+    }
+
+    /// The message went out, so the composer it was written in lets go of its photos and its key.
+    private func letGo(_ ids: [String], from place: Int64) {
+        topics.sendSettled(from: place)
+        topics.editComposer(place) { now in now.attachments.removeAll { ids.contains($0.id) } }
+    }
+
+    /// Asks about the waiting message again, as the very message it was: the
+    /// same key with the same words, so an answer that was lost is found and
+    /// nothing is sent twice. Without the key this only reads the conversation.
+    func recheckQueued() async {
+        guard let api, let waiting = queued else { return }
+        guard let held = topics.held, held.queuedID == waiting.id, !isSending else {
+            await sync()
+            return
+        }
+        let sentTo = conversation?.id
+        isSending = true
+        error = nil
+        defer { isSending = false }
+        do {
+            let outcome = try await api.sendChatMessage(
+                held.content, attachmentIds: held.attachmentIds, topicID: held.topicID, clientKey: held.key
+            )
+            guard stillOurs(sentTo), queued?.id == waiting.id else { return }
+            switch outcome {
+            case .sent(let message):
+                messages = messages.merging([message])
+                topics.merge(message)
+                queued = nil
+                topics.hold(nil)
+            case .queued(let now): queued = now
+            case .unconfirmed: break
+            case .canceled:
+                queued = nil
+                topics.hold(nil)
+            }
+        } catch {
+            self.error = ChatError(error)
         }
     }
 
@@ -364,24 +441,19 @@ final class ChatViewModel: ObservableObject {
             attachmentError = .unreadable
             return false
         }
-        if attachments.count >= ChatAttachmentError.maxAttachmentsPerMessage {
-            attachmentError = .tooMany
+        if let refusal = ChatAttachmentError.refusal(held: attachments, adding: bytes.count) {
+            attachmentError = refusal
             return false
         }
-        if bytes.count > ChatAttachmentError.maxAttachmentBytes {
-            attachmentError = .tooLarge
-            return false
-        }
-        let total = attachments.reduce(0) { $0 + Int($1.bytes) }
-        if total + bytes.count > ChatAttachmentError.maxMessageAttachmentBytes {
-            attachmentError = .tooLargeTogether
-            return false
-        }
+        // The photo joins the message it was picked for, even if the person has
+        // moved to another topic while it was uploading.
+        let from = topics.topicID
         isAttaching = true
         attachmentError = nil
         defer { isAttaching = false }
         do {
-            attachments.append(try await api.uploadChatAttachment(filename: filename, bytes: bytes))
+            let saved = try await api.uploadChatAttachment(filename: filename, bytes: bytes)
+            topics.editComposer(from) { $0.attachments.append(saved) }
             return true
         } catch {
             attachmentError = ChatAttachmentError(error)
@@ -396,6 +468,7 @@ final class ChatViewModel: ObservableObject {
         // server call is slow, and a delete that fails leaves nothing the next
         // send would name — the copy ages out on its own within a day.
         attachments.removeAll { $0.id == id }
+        topics.keepComposer()
         attachmentError = nil
         guard let api else { return false }
         do {
@@ -452,6 +525,8 @@ final class ChatViewModel: ObservableObject {
             }
         }
         queued = nil
+        topics.hold(nil)
+        if waiting.isUnconfirmed { notice = "취소했어요. 이미 접수된 메시지였다면 답이 올 수 있어요." }
     }
 
     func refreshPlugins() async {

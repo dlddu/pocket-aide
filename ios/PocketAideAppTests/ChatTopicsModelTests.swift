@@ -1,0 +1,382 @@
+// PocketAideAppTests — topics over one conversation (PRD-AI채팅 AC17~AC20),
+// driven through the real ChatViewModel against the backend's own answers.
+
+import Foundation
+import PocketAideAPI
+import PocketAideStorage
+import XCTest
+
+@testable import PocketAide
+
+/// Answers by "METHOD path", the last answer of a line repeating, and keeps what was asked.
+private final class TopicWire: URLProtocol {
+    static let lock = NSLock()
+    nonisolated(unsafe) static var answers: [String: [(Int, String)]] = [:]
+    nonisolated(unsafe) static var asked: [(line: String, body: String)] = []
+
+    static func on(_ line: String, _ bodies: String..., code: Int = 200) {
+        lock.lock()
+        defer { lock.unlock() }
+        answers[line] = bodies.map { (code, $0) }
+    }
+
+    static func reset() {
+        lock.lock()
+        defer { lock.unlock() }
+        answers = [:]
+        asked = []
+    }
+
+    static func bodies(_ line: String) -> [[String: Any]] {
+        lock.lock()
+        defer { lock.unlock() }
+        return asked.filter { $0.line == line }.compactMap {
+            try? JSONSerialization.jsonObject(with: Data($0.body.utf8)) as? [String: Any]
+        }
+    }
+
+    static func count(_ line: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return asked.filter { $0.line == line }.count
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let line = "\(request.httpMethod ?? "GET") \(url.path)" + (url.query.map { "?\($0)" } ?? "")
+        Self.lock.lock()
+        Self.asked.append((line, Self.body(of: request)))
+        var queue = Self.answers[line] ?? []
+        let (code, body) = queue.first ?? (599, "unexpected \(line)")
+        if queue.count > 1 {
+            queue.removeFirst()
+            Self.answers[line] = queue
+        }
+        Self.lock.unlock()
+        let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: "HTTP/1.1", headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    /// URLSession hands a protocol its body as a stream.
+    private static func body(of request: URLRequest) -> String {
+        if let body = request.httpBody { return String(decoding: body, as: UTF8.self) }
+        guard let stream = request.httpBodyStream else { return "" }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let read = stream.read(&buffer, maxLength: buffer.count)
+            guard read > 0 else { break }
+            data.append(buffer, count: read)
+        }
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
+private struct TopicTokenStore: TokenStoring {
+    func load() throws -> TokenBundle? {
+        TokenBundle(accessToken: "access", refreshToken: nil, expiresAt: Date(timeIntervalSinceNow: 3600))
+    }
+
+    func save(_ bundle: TokenBundle) throws {}
+    func clear() throws {}
+}
+
+@MainActor
+final class ChatTopicsModelTests: XCTestCase {
+    private let suite = "chat.topics.tests"
+    private let latest = "GET /api/chat?limit=30"
+    private let list = "GET /api/chat/topics"
+    private let create = "POST /api/chat/topics"
+    private let send = "POST /api/chat/messages"
+
+    /// Each test starts from a device that remembers nothing; the same test's second view model is a restart.
+    private func begin() {
+        TopicWire.reset()
+        UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+    }
+
+    private func viewModel() -> ChatViewModel {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [TopicWire.self]
+        let api = APIClient(
+            baseURL: URL(string: "https://pocket-aide.test")!,
+            tokenStore: TopicTokenStore(),
+            session: URLSession(configuration: config)
+        )
+        return ChatViewModel(api: api, defaults: UserDefaults(suiteName: suite)!)
+    }
+
+    private func message(_ id: Int64, _ role: String, _ content: String, _ topic: Int64 = 0) -> String {
+        #"{"id":\#(id),"role":"\#(role)","content":"\#(content)","created_at":1"# + (topic > 0 ? #","topic_id":\#(topic)}"# : "}")
+    }
+
+    private func chat(
+        _ messages: [String] = [], active: Int64 = 0, rev: Int64 = 1, conversation: Int64 = 7, pending: String = "null"
+    ) -> String {
+        #"{"conversation":{"id":\#(conversation),"title":"대화","session_id":"cx1"},"messages":[\#(messages.joined(separator: ","))],"# +
+            #""pending":\#(pending),"queued":null,"#
+            + #""topics":{"active_id":\#(active),"active_title":"진행","waiting":1,"held":0,"rev":\#(rev)}}"#
+    }
+
+    private func topic(_ id: Int64, _ state: String, last: Int64 = 0) -> String {
+        #"{"id":\#(id),"title":"주제\#(id)","title_source":"auto","state":"\#(state)","position":\#(id),"tasks":[],"# +
+            #""note_count":0,"pending_notes":0,"last_message_id":\#(last),"created_at":1,"updated_at":1}"#
+    }
+
+    private func topics(_ rows: String...) -> String { #"{"topics":[\#(rows.joined(separator: ","))]}"# }
+    private func page(_ rows: String..., more: String = "") -> String { #"{"messages":[\#(rows.joined(separator: ","))]\#(more)}"# }
+    private func pageOf(_ id: Int64) -> String { "GET /api/chat/topics/\(id)/messages?limit=30" }
+
+    /// Topic 1 active, 2 and 3 waiting; one message in each of the general conversation, 1 and 2.
+    private func serveTopics() {
+        begin()
+        TopicWire.on(latest, chat([message(1, "user", "일반"), message(2, "user", "하나", 1), message(3, "user", "둘", 2)], active: 1))
+        TopicWire.on(list, topics(topic(1, "active", last: 2), topic(2, "waiting", last: 3), topic(3, "waiting")))
+        TopicWire.on("GET /api/chat/topics/1", topic(1, "active", last: 2))
+        TopicWire.on("GET /api/chat/topics/2", topic(2, "waiting", last: 3))
+        TopicWire.on(pageOf(1), page(message(2, "user", "하나", 1)))
+        TopicWire.on(pageOf(2), page(message(3, "user", "둘", 2)))
+    }
+
+    private func keys(_ line: String) -> [String] {
+        TopicWire.bodies(line).compactMap { $0["client_key"] as? String }
+    }
+
+    func testAServerWithoutTopicsIsAskedNothingAboutThem() async {
+        begin()
+        TopicWire.on(latest, #"{"conversation":{"id":7,"title":"","session_id":"cx1"},"messages":[]}"#)
+        TopicWire.on(send, #"{"message":\#(message(1, "user", "안녕"))}"#)
+        let vm = viewModel()
+        await vm.load()
+        _ = await vm.send("안녕")
+
+        XCTAssertFalse(vm.topics.isOffered)
+        XCTAssertEqual(TopicWire.count(list), 0)
+        XCTAssertEqual(TopicWire.bodies(send).first?.keys.sorted(), ["content"])
+    }
+
+    func testATopicShowsOnlyItsOwnAndLookingDoesNotSwitch() async {
+        serveTopics()
+        let vm = viewModel()
+        await vm.load()
+        XCTAssertEqual(vm.shownMessages.map(\.id), [1, 2, 3])
+        await vm.topics.open(2)
+        XCTAssertEqual(vm.shownMessages.map(\.id), [3])
+        XCTAssertEqual(vm.topics.status?.activeID, 1)
+        XCTAssertEqual(vm.topics.composes, .note)
+        XCTAssertEqual(TopicWire.count("POST /api/chat/topics/2/activate"), 0)
+    }
+
+    func testAnAnswerForSomewhereElseIsCountedNotShown() async {
+        serveTopics()
+        let vm = viewModel()
+        await vm.load()
+        await vm.topics.open(1)
+        TopicWire.on("GET /api/chat?after=3", chat(
+            [message(4, "assistant", "일반 답"), message(5, "assistant", "하나 답", 1)],
+            active: 1, pending: #"{"content":"쓰는 중","started_at":1,"topic_id":2}"#
+        ))
+        await vm.load()
+        XCTAssertEqual(vm.shownMessages.map(\.id), [2, 5])
+        XCTAssertNil(vm.shownPending)
+        XCTAssertEqual(vm.topics.elsewhere, 1)
+        await vm.topics.open(0)
+        XCTAssertEqual(vm.shownMessages.map(\.id), [1, 2, 3, 4, 5])
+    }
+
+    func testAPageOfATopicNeverHidesAGap() async {
+        serveTopics()
+        TopicWire.on(pageOf(1), page(message(9, "user", "새것", 1), more: #","has_more":true,"prev_cursor":9"#))
+        TopicWire.on(pageOf(1) + "&before=9", page(message(2, "user", "하나", 1), message(5, "user", "중간", 1)))
+        let vm = viewModel()
+        await vm.load()
+        await vm.topics.open(1)
+        XCTAssertEqual(vm.shownMessages.map(\.id), [9])
+        let read = await vm.topics.loadOlder()
+        XCTAssertTrue(read)
+        XCTAssertEqual(vm.shownMessages.map(\.id), [2, 5, 9])
+    }
+
+    func testSendingInATopicNamesItAndAOneOffGoesToTheGeneralConversation() async {
+        serveTopics()
+        TopicWire.on(
+            send, #"{"message":\#(message(10, "user", "가", 1)),"send":{"state":"sent"}}"#,
+            #"{"message":\#(message(11, "user", "나")),"send":{"state":"sent"}}"#
+        )
+        let vm = viewModel()
+        await vm.load()
+        await vm.topics.open(1)
+        vm.draft.text = "가"
+        await vm.sendDraft()
+        vm.draft.text = "나"
+        await vm.sendDraft(topicID: 0)
+        let bodies = TopicWire.bodies(send)
+        XCTAssertEqual(bodies.first?["topic_id"] as? Int, 1)
+        XCTAssertNil(bodies.last?["topic_id"])
+        XCTAssertEqual(Set(keys(send)).count, 2)
+        XCTAssertEqual(vm.shownMessages.map(\.id), [2, 10])
+        XCTAssertEqual(vm.draft.text, "")
+    }
+
+    func testALostAnswerIsRetriedWithTheSameKeyAcrossARestart() async {
+        serveTopics()
+        TopicWire.on(send, "upstream", code: 502)
+        let first = viewModel()
+        await first.load()
+        first.draft.text = "중요한 말"
+        await first.sendDraft()
+
+        let again = viewModel()
+        await again.load()
+        XCTAssertEqual(again.draft.text, "중요한 말")
+        await again.sendDraft()
+        again.draft.text = "중요한 말!"
+        await again.sendDraft()
+        again.draft.text = ""
+        again.draft.text = "중요한 말!"
+        await again.sendDraft()
+
+        let sent = keys(send)
+        XCTAssertEqual(sent.count, 4)
+        XCTAssertEqual(sent[0], sent[1])
+        XCTAssertEqual(Set(sent).count, 3)
+    }
+
+    func testAnUnconfirmedMessageIsAskedAboutWithItsOwnKey() async {
+        serveTopics()
+        TopicWire.on(
+            send,
+            #"{"queued":{"id":"q1","content":"둘까","queued_at":1,"state":"unconfirmed"},"send":{"state":"unconfirmed"}}"#,
+            #"{"message":\#(message(10, "user", "둘까")),"send":{"state":"sent","replayed":true}}"#
+        )
+        let vm = viewModel()
+        await vm.load()
+        vm.draft.text = "둘까"
+        await vm.sendDraft()
+        XCTAssertEqual(vm.queued?.isUnconfirmed, true)
+        XCTAssertFalse(vm.canSend)
+        await vm.recheckQueued()
+        XCTAssertEqual(Set(keys(send)).count, 1)
+        XCTAssertNil(vm.queued)
+        XCTAssertEqual(vm.messages.last?.id, 10)
+    }
+
+    func testAnUnconfirmedAnswerWithNothingToShowKeepsTheWords() async {
+        serveTopics()
+        TopicWire.on(send, #"{"send":{"state":"unconfirmed"}}"#, #"{"send":{"state":"canceled"}}"#)
+        let vm = viewModel()
+        await vm.load()
+        vm.draft.text = "말"
+        await vm.sendDraft()
+        XCTAssertEqual(vm.error, .unconfirmed)
+        await vm.sendDraft()
+        XCTAssertEqual(vm.error, .canceled)
+        await vm.sendDraft()
+        XCTAssertEqual(vm.draft.text, "말")
+        let sent = keys(send)
+        XCTAssertEqual(sent[0], sent[1])
+        XCTAssertNotEqual(sent[1], sent[2])
+    }
+
+    func testDraftsArePerTopicAndPerConversation() async {
+        serveTopics()
+        let vm = viewModel()
+        await vm.load()
+        vm.draft.text = "일반 초안"
+        await vm.topics.open(2)
+        XCTAssertEqual(vm.draft.text, "")
+        vm.draft.text = "둘 메모"
+        await vm.topics.open(0)
+        XCTAssertEqual(vm.draft.text, "일반 초안")
+        await vm.topics.open(2)
+
+        let back = viewModel()
+        await back.load()
+        XCTAssertEqual(back.topics.topicID, 2)
+        XCTAssertEqual(back.draft.text, "둘 메모")
+        TopicWire.on("GET /api/chat?after=3", chat(conversation: 8))
+        TopicWire.on(latest, chat(conversation: 8))
+        await back.load()
+        XCTAssertEqual(back.topics.topicID, 0)
+        XCTAssertEqual(back.draft.text, "")
+    }
+
+    func testRegisteringFromTheComposerEmptiesItOnlyOnceSaved() async {
+        serveTopics()
+        TopicWire.on(create, "upstream", code: 502)
+        let vm = viewModel()
+        await vm.load()
+        vm.draft.text = "나중에 볼 것"
+        vm.topics.openRegister(lifts: true)
+        vm.topics.cancelRegister()
+        XCTAssertEqual(vm.draft.text, "나중에 볼 것")
+
+        vm.topics.openRegister(lifts: true, front: true)
+        await vm.topics.saveRegister()
+        XCTAssertEqual(vm.draft.text, "나중에 볼 것")
+        XCTAssertEqual(vm.topics.register?.note, "나중에 볼 것")
+        TopicWire.on(create, topic(4, "waiting"), code: 201)
+        await vm.topics.saveRegister()
+        XCTAssertEqual(Set(keys(create)).count, 1)
+        XCTAssertEqual(TopicWire.bodies(create).last?["front"] as? Bool, true)
+        XCTAssertEqual(vm.draft.text, "")
+        XCTAssertNil(vm.topics.register)
+    }
+
+    func testANoteStaysWithTheTopicAndOutOfTheConversation() async {
+        serveTopics()
+        TopicWire.on("POST /api/chat/topics/2/notes", topic(2, "waiting", last: 3), code: 201)
+        let vm = viewModel()
+        await vm.load()
+        await vm.topics.open(2)
+        vm.draft.text = "참고"
+        let added = await vm.topics.addNote()
+        XCTAssertTrue(added)
+        XCTAssertEqual(vm.draft.text, "")
+        XCTAssertEqual(TopicWire.count(send), 0)
+    }
+
+    func testStartingATopicAsksAboutTheActiveOneAndAFailureChangesNothing() async {
+        serveTopics()
+        let activate = "POST /api/chat/topics/2/activate"
+        TopicWire.on(activate, #"{"error":"no","code":"topic_active_changed"}"#, code: 409)
+        let vm = viewModel()
+        await vm.load()
+        await vm.topics.requestActivate(2)
+        XCTAssertEqual(vm.topics.switching?.activeID, 1)
+        XCTAssertEqual(TopicWire.count(activate), 0)
+        await vm.topics.activate(2, expectedActiveID: 1, resolution: .held)
+        XCTAssertEqual(vm.topics.error, .activeChanged)
+        XCTAssertEqual(vm.topics.status?.activeID, 1)
+        XCTAssertEqual(vm.topics.topicID, 0)
+
+        TopicWire.on(activate, topic(2, "active", last: 3))
+        TopicWire.on("GET /api/chat/topics/2", topic(2, "active", last: 3))
+        TopicWire.on(list, topics(topic(2, "active", last: 3), topic(1, "held", last: 2)))
+        await vm.topics.activate(2, expectedActiveID: 1, resolution: .held)
+        XCTAssertEqual(TopicWire.bodies(activate).last?["resolution"] as? String, "held")
+        XCTAssertEqual(vm.topics.topicID, 2)
+        XCTAssertEqual(vm.topics.composes, .message)
+    }
+
+    func testAStaleOrderIsPutBackAndReadAgain() async {
+        serveTopics()
+        let order = "PUT /api/chat/topics/order"
+        TopicWire.on(order, #"{"error":"no","code":"topic_order_changed"}"#, code: 409)
+        let vm = viewModel()
+        await vm.load()
+        await vm.topics.move(3, by: -1)
+        XCTAssertEqual(TopicWire.bodies(order).last?["ids"] as? [Int], [3, 2])
+        XCTAssertEqual(vm.topics.waiting.map(\.id), [2, 3])
+        XCTAssertEqual(vm.topics.error, .orderChanged)
+        XCTAssertEqual(TopicWire.count(list), 2)
+    }
+}

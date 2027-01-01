@@ -61,18 +61,26 @@ public struct ChatMessage: Codable, Hashable, Identifiable, Sendable {
     /// — which is every message an older backend returns, since the field is
     /// absent there rather than empty.
     public let attachments: [SentAttachment]
+    /// The topic this message belonged to when it was sent; 0 is the general conversation.
+    public let topicID: Int64
+    /// "investigation" for a background look-up, empty for the conversation itself.
+    public let topicKind: String
 
     enum CodingKeys: String, CodingKey {
         case id, role, content, attachments
         case createdAt = "created_at"
+        case topicID = "topic_id"
+        case topicKind = "topic_kind"
     }
 
-    public init(id: Int64, role: String, content: String, createdAt: Int64, attachments: [SentAttachment] = []) {
+    public init(id: Int64, role: String, content: String, createdAt: Int64, attachments: [SentAttachment] = [], topicID: Int64 = 0, topicKind: String = "") {
         self.id = id
         self.role = role
         self.content = content
         self.createdAt = createdAt
         self.attachments = attachments
+        self.topicID = topicID
+        self.topicKind = topicKind
     }
 
     // Hand-written only because `attachments` is absent, not empty, in what an
@@ -86,9 +94,13 @@ public struct ChatMessage: Codable, Hashable, Identifiable, Sendable {
         content = try c.decode(String.self, forKey: .content)
         createdAt = try c.decode(Int64.self, forKey: .createdAt)
         attachments = try c.decodeIfPresent([SentAttachment].self, forKey: .attachments) ?? []
+        topicID = try c.decodeIfPresent(Int64.self, forKey: .topicID) ?? 0
+        topicKind = try c.decodeIfPresent(String.self, forKey: .topicKind) ?? ""
     }
 
     public var isMine: Bool { role == "user" }
+
+    public var isInvestigation: Bool { topicKind == "investigation" }
 }
 
 public extension Array where Element == ChatMessage {
@@ -111,15 +123,18 @@ public extension Array where Element == ChatMessage {
 public struct ChatPending: Codable, Hashable, Sendable {
     public let content: String
     public let startedAt: Int64
+    public let topicID: Int64?
 
     enum CodingKeys: String, CodingKey {
         case content
         case startedAt = "started_at"
+        case topicID = "topic_id"
     }
 
-    public init(content: String = "", startedAt: Int64 = 0) {
+    public init(content: String = "", startedAt: Int64 = 0, topicID: Int64? = nil) {
         self.content = content
         self.startedAt = startedAt
+        self.topicID = topicID
     }
 }
 
@@ -127,17 +142,30 @@ public struct ChatQueued: Codable, Hashable, Sendable {
     public let id: String
     public let content: String
     public let queuedAt: Int64
+    public let topicID: Int64?
+    /// Absent while it simply waits; otherwise "unconfirmed" or "refused".
+    public let state: String?
+
+    /// It was handed over and nobody can say yet whether it was taken.
+    public var isUnconfirmed: Bool { state == "unconfirmed" }
+
+    /// It was turned down too often to be tried again on its own.
+    public var isRefused: Bool { state == "refused" }
 
     enum CodingKeys: String, CodingKey {
         case id
         case content
         case queuedAt = "queued_at"
+        case topicID = "topic_id"
+        case state
     }
 
-    public init(id: String = "", content: String = "", queuedAt: Int64 = 0) {
+    public init(id: String = "", content: String = "", queuedAt: Int64 = 0, topicID: Int64? = nil, state: String? = nil) {
         self.id = id
         self.content = content
         self.queuedAt = queuedAt
+        self.topicID = topicID
+        self.state = state
     }
 }
 
@@ -155,9 +183,11 @@ public struct ChatThread: Codable, Sendable {
     public let queued: ChatQueued?
     public let hasMore: Bool?
     public let prevCursor: Int64?
+    /// Nil from a server that has no topics, which is what hides them.
+    public let topics: ChatTopicStatus?
 
     enum CodingKeys: String, CodingKey {
-        case conversation, messages, pending, queued
+        case conversation, messages, pending, queued, topics
         case hasMore = "has_more"
         case prevCursor = "prev_cursor"
     }
@@ -210,6 +240,10 @@ public struct ChatDraft: Hashable, Sendable {
 public enum ChatSendOutcome: Sendable {
     case sent(ChatMessage)
     case queued(ChatQueued)
+    /// Handed over, but whether it was taken is not known. Only the same key may ask again.
+    case unconfirmed
+    /// This key's message was cancelled before it went out.
+    case canceled
 }
 
 public struct ChatPluginRefresh: Codable, Hashable, Sendable {
@@ -235,11 +269,19 @@ public enum ChatError: Hashable, Sendable {
     case unreachable
     case slotsBusy
     case failed
+    case topicNotActive
+    case topicGone
+    case queueFull
+    case keyReused
+    case unconfirmed
+    case canceled
 
     public static let maxMessageBytes = 16 * 1024
 
     public init(_ error: Error, refreshing: Bool = false) {
         switch error as? APIError {
+        case let .badStatus(_, body)? where Self.code(in: body) != nil:
+            self = Self.code(in: body) ?? .failed
         case let .badStatus(status, body)?:
             switch status {
             case 409: self = refreshing && body.contains("send a message first") ? .noConversation : .busy
@@ -263,7 +305,21 @@ public enum ChatError: Hashable, Sendable {
         case .unreachable: return "세션 플랫폼에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요."
         case .slotsBusy: return "로그인 슬롯이 모두 사용 중이에요. 다른 세션이 끝난 뒤 다시 시도해 주세요."
         case .failed: return "요청을 처리하지 못했어요."
+        case .topicNotActive: return "이 주제는 지금 진행 중이 아니에요. 쓴 내용은 그대로 두었어요."
+        case .topicGone: return "이 주제를 찾지 못했어요. 쓴 내용은 그대로 두었어요."
+        case .queueFull: return "이미 기다리는 메시지가 있어요. 그 메시지가 나간 뒤에 다시 보내 주세요."
+        case .keyReused: return "보낸 내용이 바뀌어 보내지 않았어요. 다시 보내 주세요."
+        case .unconfirmed: return "메시지가 접수됐는지 확인하지 못했어요. 그대로 다시 보내면 같은 메시지로 확인하고 두 번 보내지 않아요."
+        case .canceled: return "취소한 메시지라 보내지 않았어요. 보내려면 다시 눌러 주세요."
         }
+    }
+
+    private static func code(in body: String) -> ChatError? {
+        let codes: [(String, ChatError)] = [
+            ("topic_not_active", .topicNotActive), ("topic_not_found", .topicGone),
+            ("queue_full", .queueFull), ("client_key_reused", .keyReused),
+        ]
+        return codes.first { body.contains("\"\($0.0)\"") }?.1
     }
 }
 
@@ -312,21 +368,30 @@ struct ChatSendPayload: Encodable {
     /// are none, so a send with no attachments is byte-identical to what the
     /// app sent before attachments existed.
     let attachmentIds: [String]?
+    let topicID: Int64?
+    let clientKey: String?
 
     enum CodingKeys: String, CodingKey {
         case content
         case attachmentIds = "attachment_ids"
+        case topicID = "topic_id"
+        case clientKey = "client_key"
     }
 
-    init(content: String, attachmentIds: [String]? = nil) {
+    init(content: String, attachmentIds: [String]? = nil, topicID: Int64? = nil, clientKey: String? = nil) {
         self.content = content
         self.attachmentIds = attachmentIds
+        self.topicID = topicID
+        self.clientKey = clientKey
     }
 }
 
 struct ChatSendResponse: Decodable {
+    struct Receipt: Decodable { let state: String? }
+
     let message: ChatMessage?
     let queued: ChatQueued?
+    let send: Receipt?
 }
 
 struct ChatEmptyPayload: Encodable {}
@@ -358,13 +423,23 @@ public extension APIClient {
     /// Always safe to call whether or not a reply is in progress: the
     /// server sends at once when it can, and otherwise holds the message
     /// to send right after (PRD-1 AC1, 2026-11-09 개정).
-    func sendChatMessage(_ content: String, attachmentIds: [String] = []) async throws -> ChatSendOutcome {
-        let payload = ChatSendPayload(content: content, attachmentIds: attachmentIds.isEmpty ? nil : attachmentIds)
+    func sendChatMessage(_ content: String, attachmentIds: [String] = [], topicID: Int64 = 0, clientKey: String? = nil) async throws -> ChatSendOutcome {
+        let payload = ChatSendPayload(
+            content: content,
+            attachmentIds: attachmentIds.isEmpty ? nil : attachmentIds,
+            topicID: topicID == 0 ? nil : topicID,
+            clientKey: clientKey
+        )
         let response: ChatSendResponse = try await post("/api/chat/messages", body: payload, authenticated: true)
         if let message = response.message {
             return .sent(message)
         }
         guard let queued = response.queued else {
+            switch response.send?.state {
+            case "canceled": return .canceled
+            case "unconfirmed", "refused": return .unconfirmed
+            default: break
+            }
             throw APIError.badStatus(200, "chat send answered with neither a message nor a queued one")
         }
         return .queued(queued)
@@ -455,6 +530,14 @@ public enum ChatAttachmentError: Hashable, Sendable {
     public static let maxAttachmentBytes = 10 * 1024 * 1024
     public static let maxMessageAttachmentBytes = 20 * 1024 * 1024
     public static let maxAttachmentsPerMessage = 20
+
+    /// Why a file of `bytes` cannot join `held`, before uploading it; nil when it can.
+    public static func refusal(held: [ChatAttachment], adding bytes: Int) -> ChatAttachmentError? {
+        if held.count >= maxAttachmentsPerMessage { return .tooMany }
+        if bytes > maxAttachmentBytes { return .tooLarge }
+        let total = held.reduce(0) { $0 + Int($1.bytes) }
+        return total + bytes > maxMessageAttachmentBytes ? .tooLargeTogether : nil
+    }
 }
 
 extension APIClient {
