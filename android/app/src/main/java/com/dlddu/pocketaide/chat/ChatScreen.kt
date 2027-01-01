@@ -127,6 +127,7 @@ private val TITLE_LEAST = 80.sp
 
 // At ordinary type. Under this the header and the topic bar share one scrolling part.
 private val SHORT_ROOM = 200.dp
+private val SHORT_WINDOW = 400.dp
 private const val TOP_SHARE = 0.4f
 private val AVATAR_SIZE = 28.dp
 private val BUBBLE_TAIL = 6.dp
@@ -729,8 +730,13 @@ internal fun ChatPanes(
         // the tab. It is the passive one.
         LaunchedEffect(Unit) { pollMonitor() }
 
+        // Over the panes, except where a narrow window is too short to keep it
+        // there: then it scrolls with the chat's header.
+        val summaryInChat = !wide && railShown && stage == ChatRailStage.Chat && topics.shelf == ChatShelf.NONE &&
+            maxHeight < SHORT_WINDOW * LocalDensity.current.fontScale
+        val summaryLine = @Composable { ChatMonitorSummaryLine(state = monitor, onOpen = onToggleMonitor) }
         Column(Modifier.fillMaxSize()) {
-        ChatMonitorSummaryLine(state = monitor, onOpen = onToggleMonitor)
+        if (!summaryInChat) summaryLine()
         Box(Modifier.fillMaxWidth().weight(1f)) {
         if (railShown) {
             // 뒤로 가기는 레일을 한 칸 되돌린다. 첫 칸에서는 넘겨, 탭을 떠나는
@@ -750,6 +756,7 @@ internal fun ChatPanes(
                 reduceMotion = reduceMotion,
                 chat = {
                     Conversation(
+                        above = { if (summaryInChat) summaryLine() },
                         state = state,
                         draft = draft,
                         onDraftChange = onDraftChange,
@@ -1019,6 +1026,7 @@ private fun Conversation(
     onRecheckQueued: () -> Unit = {},
     onTopicDetail: () -> Unit = {},
     reviews: Set<String> = emptySet(),
+    above: @Composable () -> Unit = {},
     modifier: Modifier,
 ) {
     // The list of topics stands beside the conversation where this pane has the
@@ -1051,6 +1059,7 @@ private fun Conversation(
                     },
                 ) {
                     Column(Modifier.onSizeChanged { headerHeight = it.height }) {
+                        above()
                         Header(
                             state,
                             onSync = onSync,
