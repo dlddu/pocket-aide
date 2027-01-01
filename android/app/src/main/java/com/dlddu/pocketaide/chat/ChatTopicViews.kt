@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -114,7 +115,7 @@ internal fun ChatTopicBar(state: ChatTopicsUiState, model: ChatTopicsModel, revi
         Modifier
             .fillMaxWidth()
             .testTag("chat.topic.bar")
-            .heightIn(max = (LocalConfiguration.current.screenHeightDp * BAR_SHARE).dp)
+            .heightIn(max = (LocalConfiguration.current.screenHeightDp * BAR_SHARE / LocalDensity.current.fontScale.coerceAtLeast(1f)).dp)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = DesignTokens.Spacing.xl, vertical = DesignTokens.Spacing.sm),
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
