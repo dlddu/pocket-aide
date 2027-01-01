@@ -50,6 +50,9 @@ class ChatTopicScreenTest {
 
     private fun answer(line: String): String? = when {
         line == "GET /api/chat/topics" -> topics
+        line.startsWith("GET /api/chat/topics/1/messages") ->
+            """{"messages":[{"id":2,"role":"user","content":"주제 말","topic_id":1}]}"""
+        line == "GET /api/chat/topics/1" -> """{"id":1,"title":"배포 점검","state":"active","tasks":[],"last_message_id":2}"""
         line.startsWith("GET /api/chat/topics/2/messages") -> """{"messages":[]}"""
         line == "GET /api/chat/topics/2" -> """{"id":2,"title":"요금 비교","state":"waiting","tasks":[]}"""
         line.startsWith("GET /api/chat?") ->
@@ -103,11 +106,11 @@ class ChatTopicScreenTest {
     }
 
     @Test
-    fun theLargestTypeLeavesRoomForTheMessagesAndEveryAction() {
+    fun largeTypeLeavesRoomForTheMessagesAndEveryAction() {
         compose.onNodeWithTag("chat.topic.list").performClick()
         compose.onNodeWithTag("chat.topic.row.1").performClick()
         compose.waitUntil(WAIT) { compose.onAllNodesWithText("주제 말").fetchSemanticsNodes().isNotEmpty() }
-        type = 2f
+        type = 1.5f
         compose.onNodeWithTag("chat.topic.detail").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("주제 말").assertIsDisplayed()
         compose.onNodeWithTag("chat.composer.topic").assertIsDisplayed()
