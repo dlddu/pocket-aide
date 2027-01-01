@@ -14,14 +14,15 @@ struct ChatTab: View {
     // Held by the root rather than by this view, because the unsent draft it
     // carries has to outlive leaving the tab (PRD-AI채팅.AC14).
     @ObservedObject var viewModel: ChatViewModel
+    @ObservedObject private var topics: ChatTopicsModel
+    @State private var showsTopicDetail = false
+    /// The message at the top of what is on screen, which is where a reading is taken up again.
+    @State private var topMessage: Int64?
+    @State private var olderAnchor: Int64?
     // The three pick paths' presentation, and the photo-library selection the
     // picker writes back. These stay here, unlike the draft: they are the
     // sheet's state, and a half-open picker is not something to carry across
     // tabs. The photos themselves are on the view model, so they do outlive it.
-    @State private var showCamera = false
-    @State private var showPhotos = false
-    @State private var showFiles = false
-    @State private var pickedPhoto: PhotosPickerItem?
     @State private var followsLatest = true
     // The session the confirmation was drawn for. Held rather than read again
     // when the person confirms: drawing the confirmation and tapping it are two
@@ -40,8 +41,15 @@ struct ChatTab: View {
     // Bubbles stop short of the trailing edge (patterns.md §2: 78–82% wide).
     private static let bubbleInset: CGFloat = 56
     private static let followSlack: CGFloat = 48
+    /// tokens.md §6.1: from here the list of topics stands beside the conversation.
+    private static let wideWidth: CGFloat = 600
 
-    var body: some View {
+    init(viewModel: ChatViewModel) {
+        self.viewModel = viewModel
+        topics = viewModel.topics
+    }
+
+    private var conversation: some View {
         VStack(spacing: 0) {
             ScreenHeader(
                 area: area,
@@ -55,6 +63,7 @@ struct ChatTab: View {
                 }
             }
             Rectangle().fill(DesignTokens.Color.rule(area)).frame(height: 1)
+            ChatTopicBar(model: topics) { showsTopicDetail = true }
             if let notice = viewModel.notice {
                 banner(notice, color: DesignTokens.Color.ink(area), identifier: "chat.notice")
                     .onTapGesture { viewModel.notice = nil }
@@ -74,8 +83,22 @@ struct ChatTab: View {
                 )
                 .onTapGesture { viewModel.archiveError = nil }
             }
-            messageList
+            messageList.id(topics.topicID)
             composer
+        }
+    }
+
+    var body: some View {
+        GeometryReader { window in
+            let beside = window.size.width >= Self.wideWidth
+            let showsShelf = topics.isOffered && topics.shelf != .none
+            HStack(spacing: 0) {
+                if showsShelf {
+                    ChatTopicShelf(model: topics, beside: beside)
+                    if beside { Rectangle().fill(DesignTokens.Color.rule(area)).frame(width: 1) }
+                }
+                if !showsShelf || beside { conversation }
+            }
         }
         .background(DesignTokens.Color.surface(area).ignoresSafeArea())
         // Asks before handing the environment back (PRD-1 AC15). It says what
@@ -99,11 +122,37 @@ struct ChatTab: View {
         } message: {
             Text("환경을 반납하고 작업 내용은 보관해요. 대화 기록은 그대로이고, 다음 메시지를 보내면 이 세션이 복원되어 이어져요.")
         }
+        .sheet(isPresented: $showsTopicDetail) { ChatTopicDetailSheet(model: topics) }
+        .sheet(isPresented: Binding(
+            get: { topics.register != nil },
+            set: { if !$0 { topics.cancelRegister() } }
+        )) {
+            ChatTopicRegisterSheet(model: topics) {
+                ChatAttachMenu(isBusy: topics.isSaving, identifier: "chat.register.attach", onRefused: topics.refuseRegisterAttachment) { name, data in
+                    await topics.attachToRegister(filename: name, bytes: data)
+                }
+            }
+        }
+        .confirmationDialog(
+            "「\(topics.switching?.activeTitle ?? "")」을 어떻게 하고 「\(topics.switching?.title ?? "")」을 시작할까요?",
+            isPresented: Binding(get: { topics.switching != nil }, set: { if !$0 { topics.cancelSwitch() } }),
+            titleVisibility: .visible,
+            presenting: topics.switching
+        ) { asked in
+            Button("마무리하고 시작") { start(asked, .done) }
+            Button("보류하고 시작") { start(asked, .held) }
+            Button("대기로 돌리고 시작") { start(asked, .waiting) }
+            Button("취소", role: .cancel) { topics.cancelSwitch() }
+        }
         .task(id: scenePhase) {
             viewModel.replaceAPI(auth.api)
             guard scenePhase == .active else { return }
             await viewModel.pollWhileVisible()
         }
+    }
+
+    private func start(_ asked: ChatTopicSwitch, _ resolution: ChatTopic.State) {
+        Task { await topics.activate(asked.topicID, expectedActiveID: asked.activeID, resolution: resolution) }
     }
 
     private var syncButton: some View {
@@ -189,8 +238,10 @@ struct ChatTab: View {
 
     @ViewBuilder
     private var messageList: some View {
-        if viewModel.hasLoaded && viewModel.messages.isEmpty && !viewModel.isReplying {
-            Text("무엇이든 물어보세요. 첫 메시지를 보내면 ChatGPT 로그인 안내가 이 대화에 나와요.")
+        if viewModel.hasLoaded && shownCount == 0 && !showsOlder {
+            Text(topics.topicID == 0
+                ? "무엇이든 물어보세요. 첫 메시지를 보내면 ChatGPT 로그인 안내가 이 대화에 나와요."
+                : "아직 이 주제로 나눈 대화가 없어요.")
                 .font(DesignTokens.Typography.font(size: DesignTokens.Typography.body))
                 .foregroundStyle(DesignTokens.Color.ink(area).opacity(Self.mutedOpacity))
                 .padding(DesignTokens.Spacing.xl)
@@ -204,15 +255,15 @@ struct ChatTab: View {
                         // hasOlder alone, so there is no handle for a page
                         // nobody can ask for; a read in flight and a read that
                         // failed keep it there, as the spinner and the retry.
-                        if viewModel.canLoadOlder || viewModel.isLoadingOlder || viewModel.olderError != nil {
+                        if showsOlder {
                             olderPage
                         }
-                        ForEach(viewModel.messages) { message in
+                        ForEach(viewModel.shownMessages) { message in
                             Group {
                                 if message.isMine {
                                     myMessage(message)
                                 } else {
-                                    aiBubble(message.content, pending: false)
+                                    aiBubble(message.isInvestigation ? "사전 조사 결과\n" + message.content : message.content, pending: false)
                                 }
                             }
                             // Each bubble is addressable by its message, so a
@@ -221,24 +272,30 @@ struct ChatTab: View {
                             // 메시지도 제자리에 있다」).
                             .id(message.id)
                         }
-                        if let pending = viewModel.pending {
+                        if let pending = viewModel.shownPending {
                             aiBubble(pending.content, pending: true)
                         }
-                        if let queued = viewModel.queued {
-                            queuedBubble(queued.content)
+                        if let queued = viewModel.shownQueued {
+                            queuedBubble(queued)
                         }
                         Color.clear.frame(height: 1).id(Self.bottomAnchor)
                     }
+                    .scrollTargetLayout()
                     .padding(.horizontal, DesignTokens.Spacing.xl)
                     .padding(.vertical, DesignTokens.Spacing.lg)
                 }
+                .onScrollTargetVisibilityChange(idType: Int64.self, threshold: 0.1) { topMessage = $0.min() }
                 .onScrollPhaseChange { _, phase, context in
                     if phase == .idle {
-                        guard !followsLatest else { return }
+                        guard !followsLatest else {
+                            topics.keepReading(at: nil)
+                            return
+                        }
                         followsLatest = Self.isAtEnd(
                             visibleMaxY: context.geometry.visibleRect.maxY,
                             contentHeight: context.geometry.contentSize.height
                         )
+                        topics.keepReading(at: followsLatest ? nil : topMessage)
                     } else if phase != .animating {
                         followsLatest = false
                     }
@@ -259,18 +316,22 @@ struct ChatTab: View {
                 // their place, since the content above it is new and taller.
                 // With no page prepended this is exactly follow(proxy), which
                 // is what 「맨 아래로」 and the streaming reply rely on.
-                .onChange(of: viewModel.messages.count) { _, _ in
-                    if let anchor = viewModel.consumePrependAnchor() {
+                .onChange(of: viewModel.shownMessages.count) { before, _ in
+                    if before == 0, takeUpReading(proxy) { return }
+                    if let anchor = viewModel.consumePrependAnchor() ?? takeOlderAnchor() {
                         proxy.scrollTo(anchor, anchor: .top)
                     } else {
                         follow(proxy)
                     }
                 }
-                .onChange(of: viewModel.pending) { _, _ in follow(proxy) }
+                .onChange(of: viewModel.shownPending) { _, _ in follow(proxy) }
                 // A message held for after the reply is the newest thing on
                 // screen, so following the end (AC9) covers it too.
-                .onChange(of: viewModel.queued) { _, _ in follow(proxy) }
-                .onAppear { follow(proxy) }
+                .onChange(of: viewModel.shownQueued) { _, _ in follow(proxy) }
+                .onAppear {
+                    followsLatest = true
+                    if !takeUpReading(proxy) { follow(proxy) }
+                }
                 .overlay(alignment: .bottomTrailing) {
                     if showsListEnd {
                         listEndButton(proxy).padding(DesignTokens.Spacing.lg)
@@ -285,15 +346,38 @@ struct ChatTab: View {
     /// Fetching, failed (tap to try again) and "there is more" are three
     /// different things, and none of them takes the conversation off the screen
     /// — a read of the past that fails leaves exactly what was being read.
+    private var isLoadingOlder: Bool { topics.topicID == 0 ? viewModel.isLoadingOlder : topics.page.isLoading }
+    private var olderError: ChatError? { topics.topicID == 0 ? viewModel.olderError : topics.page.error }
+    private var showsOlder: Bool {
+        isLoadingOlder || olderError != nil || (topics.topicID == 0 ? viewModel.canLoadOlder : topics.page.hasOlder)
+    }
+
+    private var shownCount: Int {
+        viewModel.shownMessages.count + (viewModel.shownPending == nil ? 0 : 1) + (viewModel.shownQueued == nil ? 0 : 1)
+    }
+
+    private func takeOlderAnchor() -> Int64? {
+        defer { olderAnchor = nil }
+        return olderAnchor
+    }
+
+    /// Stands where this topic's reading was left, if that message is on screen again.
+    private func takeUpReading(_ proxy: ScrollViewProxy) -> Bool {
+        guard let anchor = topics.anchor, viewModel.shownMessages.contains(where: { $0.id == anchor }) else { return false }
+        followsLatest = false
+        proxy.scrollTo(anchor, anchor: .top)
+        return true
+    }
+
     @ViewBuilder
     private var olderPage: some View {
         HStack {
             Spacer()
-            if viewModel.isLoadingOlder {
+            if isLoadingOlder {
                 ProgressView()
                     .tint(DesignTokens.Color.ink(area).opacity(Self.mutedOpacity))
                     .accessibilityIdentifier("chat.older.loading")
-            } else if let failure = viewModel.olderError {
+            } else if let failure = olderError {
                 VStack(spacing: DesignTokens.Spacing.xs) {
                     Text(failure.message)
                         .font(DesignTokens.Typography.font(size: DesignTokens.Typography.captionSm))
@@ -311,7 +395,14 @@ struct ChatTab: View {
 
     private func olderPageButton(_ label: String, identifier: String) -> some View {
         Button {
-            Task { await viewModel.loadOlder() }
+            Task {
+                if topics.topicID == 0 {
+                    await viewModel.loadOlder()
+                } else {
+                    let first = topics.page.messages.first?.id
+                    if await topics.loadOlder() { olderAnchor = first }
+                }
+            }
         } label: {
             Text(label)
                 .font(DesignTokens.Typography.font(size: DesignTokens.Typography.captionSm))
@@ -449,9 +540,9 @@ struct ChatTab: View {
 
     /// A message held for after the reply in progress (PRD-1 AC1, 2026-11-09
     /// 개정) — dimmer than a sent bubble, with a cancel button while it waits.
-    private func queuedBubble(_ text: String) -> some View {
+    private func queuedBubble(_ queued: ChatQueued) -> some View {
         VStack(alignment: .trailing, spacing: DesignTokens.Spacing.xs) {
-            Text(text)
+            Text(queued.content)
                 .font(DesignTokens.Typography.font(size: DesignTokens.Typography.bodyLg))
                 .foregroundStyle(DesignTokens.Color.card(area))
                 .textSelection(.enabled)
@@ -469,9 +560,12 @@ struct ChatTab: View {
                 )
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: DesignTokens.Spacing.xs) {
-                Text("대기 중")
+                Text(queued.isUnconfirmed ? "접수 확인 안 됨" : queued.isRefused ? "보내지 못함" : "대기 중")
                     .font(DesignTokens.Typography.font(size: DesignTokens.Typography.captionSm))
                     .foregroundStyle(DesignTokens.Color.ink(area).opacity(Self.mutedOpacity))
+                if queued.isUnconfirmed || queued.isRefused {
+                    ChatTopicChip("다시 확인", "chat.queued.recheck") { Task { await viewModel.recheckQueued() } }
+                }
                 Button {
                     Task { await viewModel.cancelQueued() }
                 } label: {
@@ -562,65 +656,13 @@ struct ChatTab: View {
     /// without the app asking for access to everything. Only the camera needs
     /// one, and it is asked for at the moment it is used.
     private var attachMenu: some View {
-        Menu {
-            Button("카메라") { showCamera = true }
-            Button("갤러리") { showPhotos = true }
-            Button("파일") { showFiles = true }
-        } label: {
-            Text("＋")
-                .font(DesignTokens.Typography.font(size: DesignTokens.Typography.bodyLg))
-                .foregroundStyle(DesignTokens.Color.ink(area))
-                .frame(width: Self.sendSize, height: Self.sendSize)
-                .background(Circle().fill(DesignTokens.Color.card(area)))
+        ChatAttachMenu(
+            isBusy: viewModel.isAttaching,
+            identifier: "chat.composer.attach",
+            onRefused: viewModel.reportAttachmentRefusal
+        ) { name, data in
+            await viewModel.attach(filename: name, bytes: data)
         }
-        .disabled(viewModel.isAttaching)
-        .accessibilityIdentifier("chat.composer.attach")
-        .photosPicker(isPresented: $showPhotos, selection: $pickedPhoto, matching: .images)
-        .onChange(of: pickedPhoto) { _, item in
-            guard let item else { return }
-            Task {
-                // A cancelled pick never sets this, so reaching here means
-                // something was chosen; nil bytes mean it could not be read.
-                let data = try? await item.loadTransferable(type: Data.self)
-                await viewModel.attach(filename: item.itemIdentifier ?? "photo.jpg", bytes: data)
-                pickedPhoto = nil
-            }
-        }
-        .fileImporter(
-            isPresented: $showFiles,
-            // The photos and documents a chat message can carry. `.plainText`
-            // and `.text` cover .txt, .md, .csv, .json and source, because what
-            // makes a file sendable is that its bytes are text — the server
-            // reads the bytes, not the name, and refuses anything these filters
-            // let through that is not actually readable.
-            allowedContentTypes: [.jpeg, .png, .pdf, .plainText, .text, .commaSeparatedText, .json],
-            allowsMultipleSelection: false
-        ) { result in
-            // .failure here includes the person tapping Cancel, which says
-            // nothing — only a real read problem is reported.
-            guard case .success(let urls) = result, let url = urls.first else { return }
-            Task { await attachFromFile(url) }
-        }
-        .fullScreenCover(isPresented: $showCamera) {
-            ChatCameraPicker { data in
-                Task {
-                    if let data {
-                        await viewModel.attach(filename: "photo.jpg", bytes: data)
-                    }
-                    // data nil is a cancelled capture, which says nothing.
-                }
-            } onDenied: {
-                viewModel.reportAttachmentRefusal(.cameraDenied)
-            }
-        }
-    }
-
-    /// Reads a file the importer handed back, inside its security scope.
-    private func attachFromFile(_ url: URL) async {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let data = try? Data(contentsOf: url, options: .mappedIfSafe)
-        await viewModel.attach(filename: url.lastPathComponent, bytes: data)
     }
 
     /// One attached photo as the composer shows it before sending: the name,
@@ -652,6 +694,11 @@ struct ChatTab: View {
     }
 
     private var composerHint: String {
+        if topics.composes == .note { return "메모로 남겨요 — 시작하기 전까지 AI에게 전달하지 않아요" }
+        if topics.composes == .nothing { return "마무리한 주제예요 — 이어서 말하려면 다시 시작해 주세요" }
+        if let queued = viewModel.queued, queued.isUnconfirmed || queued.isRefused {
+            return "보냈는지 확인이 필요한 메시지가 있어요 — 다시 확인하거나 취소해 주세요"
+        }
         if viewModel.queued != nil {
             return "대기 중인 메시지가 있어요 — 답이 끝나면 보낼게요"
         }
@@ -661,9 +708,67 @@ struct ChatTab: View {
         return "ChatGPT 계정의 Codex가 답해요"
     }
 
+    private var canCompose: Bool {
+        switch topics.composes {
+        case .message: return viewModel.canSend
+        case .note: return !viewModel.isAttaching && !topics.isActing
+        case .nothing: return false
+        }
+    }
+
+    private func sendHere() {
+        guard canCompose else { return }
+        Task {
+            if topics.composes == .note { await topics.addNote() } else { await viewModel.sendDraft() }
+        }
+    }
+
+    /// Tapping sends where the person is. Holding offers the other ways, each for this one time.
+    @ViewBuilder
+    private func sendButton(canSend: Bool, hasWords: Bool) -> some View {
+        if topics.isOffered {
+            Menu {
+                Button("일반 대화로 한 번 보내기") { Task { await viewModel.sendDraft(topicID: 0) } }
+                    .disabled(!viewModel.canSend || !hasWords)
+                Button("새 주제로 등록") { topics.openRegister(lifts: true) }
+                Button("다음 순서로 등록") { topics.openRegister(lifts: true, front: true) }
+            } label: {
+                sendLabel
+            } primaryAction: {
+                if canSend { sendHere() }
+            }
+            .opacity(canSend ? 1 : 0.4)
+            .accessibilityLabel(topics.composes == .note ? "메모 남기기" : "보내기")
+            .accessibilityHint("길게 누르면 다른 방법으로 보낼 수 있어요")
+            .accessibilityIdentifier("chat.composer.send")
+        } else {
+            Button(action: sendHere) { sendLabel }
+                .buttonStyle(.plain)
+                .disabled(!canSend)
+                .opacity(canSend ? 1 : 0.4)
+                .accessibilityLabel("보내기")
+                .accessibilityIdentifier("chat.composer.send")
+        }
+    }
+
+    private var sendLabel: some View {
+        Group {
+            if viewModel.isSending {
+                ProgressView().tint(DesignTokens.Color.card(area))
+            } else {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 16, weight: .bold))
+            }
+        }
+        .frame(width: Self.sendSize, height: Self.sendSize)
+        .background(Circle().fill(DesignTokens.Color.accent(area)))
+        .foregroundStyle(DesignTokens.Color.card(area))
+    }
+
     private var composer: some View {
         // Words, photos, or both — a photo on its own is a message too.
-        let canSend = viewModel.canSend && viewModel.hasSomethingToSend(viewModel.draft.text)
+        let hasWords = viewModel.hasSomethingToSend(viewModel.draft.text)
+        let canSend = hasWords && canCompose
         return VStack(spacing: DesignTokens.Spacing.xs) {
             // What is attached, before it is sent: each chip says the name, the
             // format and the size, and removes that one photo on tap.
@@ -690,9 +795,15 @@ struct ChatTab: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("chat.composer.attachment.error")
             }
+            if topics.isOffered {
+                HStack {
+                    ChatTopicChip("주제＋", "chat.composer.topic") { topics.openRegister() }
+                    Spacer(minLength: 0)
+                }
+            }
             HStack(alignment: .bottom, spacing: DesignTokens.Spacing.sm) {
                 attachMenu
-                TextField("메시지를 입력하세요", text: $viewModel.draft.text, axis: .vertical)
+                TextField(topics.composes == .note ? "메모를 입력하세요" : "메시지를 입력하세요", text: $viewModel.draft.text, axis: .vertical)
                     .textInputAutocapitalization(.sentences)
                     .font(DesignTokens.Typography.font(size: DesignTokens.Typography.bodyLg))
                     .lineLimit(1...6)
@@ -707,26 +818,7 @@ struct ChatTab: View {
                             .stroke(DesignTokens.Color.rule(area), lineWidth: 1)
                     )
                     .accessibilityIdentifier("chat.composer.field")
-                Button {
-                    Task { await viewModel.sendDraft() }
-                } label: {
-                    Group {
-                        if viewModel.isSending {
-                            ProgressView().tint(DesignTokens.Color.card(area))
-                        } else {
-                            Image(systemName: "arrow.up")
-                                .font(.system(size: 16, weight: .bold))
-                        }
-                    }
-                    .frame(width: Self.sendSize, height: Self.sendSize)
-                    .background(Circle().fill(DesignTokens.Color.accent(area)))
-                    .foregroundStyle(DesignTokens.Color.card(area))
-                }
-                .buttonStyle(.plain)
-                .disabled(!canSend)
-                .opacity(canSend ? 1 : 0.4)
-                .accessibilityLabel("보내기")
-                .accessibilityIdentifier("chat.composer.send")
+                sendButton(canSend: canSend, hasWords: hasWords)
             }
             Text(composerHint)
                 .font(DesignTokens.Typography.font(size: DesignTokens.Typography.caption2xs))
@@ -736,5 +828,82 @@ struct ChatTab: View {
         .padding(.horizontal, DesignTokens.Spacing.lg)
         .padding(.vertical, DesignTokens.Spacing.sm)
         .background(DesignTokens.Color.surface(area))
+    }
+}
+
+/// The three ways to pick a file, for the composer and for a topic being registered.
+private struct ChatAttachMenu: View {
+    let isBusy: Bool
+    let identifier: String
+    let onRefused: (ChatAttachmentError) -> Void
+    let onAttach: (String, Data?) async -> Void
+    @State private var showCamera = false
+    @State private var showPhotos = false
+    @State private var showFiles = false
+    @State private var pickedPhoto: PhotosPickerItem?
+
+    private let area: DesignTokens.Area = .aiChat
+    private static let size: CGFloat = 44
+
+    var body: some View {
+        Menu {
+            Button("카메라") { showCamera = true }
+            Button("갤러리") { showPhotos = true }
+            Button("파일") { showFiles = true }
+        } label: {
+            Text("＋")
+                .font(DesignTokens.Typography.font(size: DesignTokens.Typography.bodyLg))
+                .foregroundStyle(DesignTokens.Color.ink(area))
+                .frame(width: Self.size, height: Self.size)
+                .background(Circle().fill(DesignTokens.Color.card(area)))
+        }
+        .disabled(isBusy)
+        .accessibilityIdentifier(identifier)
+        .photosPicker(isPresented: $showPhotos, selection: $pickedPhoto, matching: .images)
+        .onChange(of: pickedPhoto) { _, item in
+            guard let item else { return }
+            Task {
+                // A cancelled pick never sets this, so reaching here means
+                // something was chosen; nil bytes mean it could not be read.
+                let data = try? await item.loadTransferable(type: Data.self)
+                await onAttach(item.itemIdentifier ?? "photo.jpg", data)
+                pickedPhoto = nil
+            }
+        }
+        .fileImporter(
+            isPresented: $showFiles,
+            // The photos and documents a chat message can carry. `.plainText`
+            // and `.text` cover .txt, .md, .csv, .json and source, because what
+            // makes a file sendable is that its bytes are text — the server
+            // reads the bytes, not the name, and refuses anything these filters
+            // let through that is not actually readable.
+            allowedContentTypes: [.jpeg, .png, .pdf, .plainText, .text, .commaSeparatedText, .json],
+            allowsMultipleSelection: false
+        ) { result in
+            // .failure here includes the person tapping Cancel, which says
+            // nothing — only a real read problem is reported.
+            guard case .success(let urls) = result, let url = urls.first else { return }
+            Task { await attachFromFile(url) }
+        }
+        .fullScreenCover(isPresented: $showCamera) {
+            ChatCameraPicker { data in
+                Task {
+                    if let data {
+                        await onAttach("photo.jpg", data)
+                    }
+                    // data nil is a cancelled capture, which says nothing.
+                }
+            } onDenied: {
+                onRefused(.cameraDenied)
+            }
+        }
+    }
+
+    /// Reads a file the importer handed back, inside its security scope.
+    private func attachFromFile(_ url: URL) async {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let data = try? Data(contentsOf: url, options: .mappedIfSafe)
+        await onAttach(url.lastPathComponent, data)
     }
 }
