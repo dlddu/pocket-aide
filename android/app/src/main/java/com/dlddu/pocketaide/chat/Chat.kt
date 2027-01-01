@@ -387,6 +387,9 @@ enum class ChatAttachmentError(val message: String) {
     TOO_LARGE_TOGETHER("첨부 용량 합계가 너무 커요. 20 MiB 이하로 줄여 주세요."),
     UNREADABLE("파일을 읽지 못했어요."),
     CAMERA_DENIED("카메라 권한이 없어 촬영할 수 없어요. 설정에서 허용하면 촬영할 수 있어요."),
+    PASTE_UNREADABLE("복사한 사진을 읽지 못했어요. 사진을 다시 복사해서 붙여 넣어 주세요."),
+    PASTE_NOT_A_PHOTO("사진만 붙여 넣을 수 있어요. 문서는 「파일」에서 골라 주세요."),
+    PASTE_WHILE_ATTACHING("첨부를 올리는 중이에요. 끝나면 다시 붙여 넣어 주세요."),
     NETWORK("첨부를 보내지 못했어요. 잠시 뒤 다시 시도해 주세요."),
     ;
 

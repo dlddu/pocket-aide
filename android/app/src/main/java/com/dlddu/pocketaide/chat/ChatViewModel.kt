@@ -1639,8 +1639,9 @@ class ChatViewModel(
             }
             // The photos went out with the message, so the composer lets go of
             // them — on either outcome, and whether or not the answer was still
-            // this conversation's to apply.
-            _state.update { it.copy(attachments = emptyList()) }
+            // this conversation's to apply. Only those: one attached while the
+            // send was in flight is for the next message.
+            _state.update { it.copy(attachments = it.attachments - attached.toSet()) }
             return true
         } catch (e: CancellationException) {
             throw e
@@ -1726,9 +1727,48 @@ class ChatViewModel(
         viewModelScope.launch { performAttach(filename, bytes) }
     }
 
-    internal suspend fun performAttach(filename: String, bytes: ByteArray?): Boolean {
+    internal suspend fun performAttach(filename: String, bytes: ByteArray?): Boolean = attaching {
+        attachOne(filename, bytes, ChatAttachmentError.UNREADABLE)
+    }
+
+    /**
+     * Attaches the photos of one paste, in order, stopping at the first that
+     * cannot be.
+     *
+     * Refused outright while something is already going up: the pickers are
+     * disabled then, but a paste is not a button, and two running together
+     * would each pass the count and size ceilings the other is about to use.
+     */
+    fun attachPasted(photos: List<PastedPhotoReader>) {
+        viewModelScope.launch { performAttachPasted(photos) }
+    }
+
+    internal suspend fun performAttachPasted(photos: List<PastedPhotoReader>): Boolean {
+        if (_state.value.isAttaching) {
+            _state.update { it.copy(attachmentError = ChatAttachmentError.PASTE_WHILE_ATTACHING) }
+            return false
+        }
+        return attaching {
+            photos.all { read ->
+                val photo = read()
+                attachOne(photo.filename, photo.bytes, ChatAttachmentError.PASTE_UNREADABLE)
+            }
+        }
+    }
+
+    /** Holds the send button for as long as [work] is adding to the message. */
+    private suspend fun attaching(work: suspend () -> Boolean): Boolean {
+        _state.update { it.copy(isAttaching = true, attachmentError = null) }
+        try {
+            return work()
+        } finally {
+            _state.update { it.copy(isAttaching = false) }
+        }
+    }
+
+    private suspend fun attachOne(filename: String, bytes: ByteArray?, unreadable: ChatAttachmentError): Boolean {
         if (bytes == null) {
-            _state.update { it.copy(attachmentError = ChatAttachmentError.UNREADABLE) }
+            _state.update { it.copy(attachmentError = unreadable) }
             return false
         }
         val current = _state.value.attachments
@@ -1744,7 +1784,6 @@ class ChatViewModel(
             _state.update { it.copy(attachmentError = ChatAttachmentError.TOO_LARGE_TOGETHER) }
             return false
         }
-        _state.update { it.copy(isAttaching = true, attachmentError = null) }
         try {
             val saved = api.uploadChatAttachment(filename, bytes)
             _state.update { it.copy(attachments = it.attachments + saved) }
@@ -1754,8 +1793,6 @@ class ChatViewModel(
         } catch (e: Exception) {
             _state.update { it.copy(attachmentError = ChatAttachmentError.from(e)) }
             return false
-        } finally {
-            _state.update { it.copy(isAttaching = false) }
         }
     }
 
