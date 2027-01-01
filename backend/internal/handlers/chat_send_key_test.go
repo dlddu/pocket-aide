@@ -197,6 +197,7 @@ func newSendServer(t *testing.T, path string, p *sendPlatform) sendServer {
 	r.Post("/api/chat/attachments", handlers.PostChatAttachment(store, engine))
 	r.Post("/api/chat/topics", handlers.PostChatTopic(store, engine))
 	r.Post("/api/chat/topics/{topicID}/activate", handlers.ActivateChatTopic(store))
+	r.Post("/api/chat/topics/{topicID}/investigate", handlers.InvestigateChatTopic(engine))
 	return sendServer{Handler: r, conn: conn, engine: engine}
 }
 
@@ -502,6 +503,26 @@ func TestChatSteer_LostAnswerIsHeld(t *testing.T) {
 				p.wantRan(t, 2, 1)
 			})
 		}
+	}
+}
+
+// A held message waits for the person, and the topics' own work goes on.
+func TestChatSteer_HeldMessageLetsAnInvestigationRun(t *testing.T) {
+	s, p, _ := newSendTest(t)
+	p.held, p.steer = true, "lose"
+	s.send(t, 1, 202, say("k0", "first"))
+	s.send(t, 1, 202, say("k1", "second"))
+	chatDo(t, s, http.MethodPost, "/api/chat/topics", map[string]any{"title": "t", "client_key": "t1"}, 1)
+	if rec := chatDo(t, s, http.MethodPost, "/api/chat/topics/1/investigate", map[string]any{"question": "why"}, 1); rec.Code/100 != 2 {
+		t.Fatalf("investigate = %d %s", rec.Code, rec.Body)
+	}
+	p.finish()
+	s.engine.Wait()
+	if prompts, _ := p.ran(); len(prompts) != 2 || !strings.Contains(prompts[1], "why") {
+		t.Fatalf("turns = %q, want the investigation", prompts)
+	}
+	if q := getChat(t, s, 1).Queued; q == nil || q.Content != "second" {
+		t.Fatalf("queued = %+v", q)
 	}
 }
 
