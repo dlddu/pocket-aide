@@ -4,6 +4,31 @@ import PocketAideAPI
 // The conversation as the topics over it narrow it down: what is on screen,
 // and what the composer can do there.
 extension ChatViewModel {
+    static let replyPollNanos: UInt64 = 1_500_000_000
+    static let idlePollNanos: UInt64 = 15_000_000_000
+    /// One page of the conversation. Enough that opening the screen shows more
+    /// than fits on it — so the first thing somebody does is read, not fetch —
+    /// and small enough that it is a page rather than the history
+    /// (PRD-AI채팅.AC1, 2026-11-28 개정). The backend caps it at 200.
+    static let pageSize = 30
+
+    var isReplying: Bool { pending != nil }
+    // Sending while a reply is in progress queues instead of failing (server
+    // decides), so only an already-queued message blocks the composer.
+    var canSend: Bool { hasLoaded && !isSending && queued == nil && !isRefreshing && !isAttaching && !hasGoneAttachments }
+    var canRefresh: Bool { hasLoaded && !isSending && !isReplying && !isRefreshing && !messages.isEmpty }
+    // A plain re-read of the conversation, so it stays available even while a
+    // reply is in progress, queued or sending — only guarded against itself
+    // (rapid taps).
+    var canSync: Bool { hasLoaded && !isSyncing }
+
+    func pollWhileVisible() async {
+        while !Task.isCancelled {
+            await load()
+            try? await Task.sleep(nanoseconds: isReplying ? Self.replyPollNanos : Self.idlePollNanos)
+        }
+    }
+
     // What is on screen: the whole conversation, or one topic's part of it.
     var shownMessages: [ChatMessage] { topics.past?.messages ?? newestMessages }
 
@@ -80,4 +105,44 @@ extension ChatViewModel {
     /// The most one read of messages may ask for, and how many of them a restored reading may take.
     static let reachPage = 200
     static let reachPages = 2
+
+    /// Sends what is in the composer and clears it only once the backend has
+    /// taken it, so a failure leaves the words to retry.
+    ///
+    /// Only the words that went out are cleared: the field stays editable while
+    /// a send is in flight, and clearing outright would swallow whatever was
+    /// typed in the meantime.
+    @discardableResult
+    func sendDraft(topicID: Int64? = nil) async -> Bool {
+        let sent = draft.text
+        // The person may be writing somewhere else by the time this is answered.
+        let from = topics.topicID
+        guard await send(sent, topicID: topicID) else { return false }
+        topics.editComposer(from) { if $0.text == sent { $0.text = "" } }
+        return true
+    }
+
+    /// The session answering this conversation, which is what an archive names
+    /// (PRD-1 AC15). Empty until the first message opens one.
+    var sessionID: String { conversation?.sessionID ?? "" }
+
+    /// Whether there is a session to hand back. Off before the first message
+    /// opens one, and off for the states the server refuses anyway — a reply in
+    /// progress or a message waiting, either of which would restore the session
+    /// right after it was archived (PRD-1 AC15).
+    var canArchive: Bool {
+        hasLoaded && !sessionID.isEmpty && !isArchiving && !isSending && !isReplying && queued == nil
+    }
+
+    /// A message is sendable with words, with photos, or with both.
+    func hasSomethingToSend(_ draft: String) -> Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
+    }
+}
+
+extension ChatMessagePage {
+    /// Keep nothing to retry once the start of the conversation is reached: an
+    /// empty page before a cursor that still promised more would otherwise be
+    /// offered again.
+    var cursorForMore: Int64 { (hasMore ?? false) ? (prevCursor ?? 0) : 0 }
 }

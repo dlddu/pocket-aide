@@ -21,8 +21,42 @@ enum ChatReach {
     case missed
 }
 
-// Reading a topic, and what is further back than its newest messages.
-extension ChatTopicsModel {
+/// The place on screen: which topic it is, its messages, and what is further
+/// back than its newest ones.
+@MainActor
+final class ChatTopicReading {
+    private(set) var topicID: Int64 = 0 { willSet { onChange() } }
+    private(set) var detail: ChatTopic? { willSet { onChange() } }
+    private(set) var page = ChatTopicPage() { willSet { onChange() } }
+    private(set) var past: ChatPast? { willSet { onChange() } }
+
+    weak var chat: ChatViewModel?
+    /// Something here is about to change, which is the model's to announce.
+    var onChange: () -> Void = {}
+    /// Messages were read, and a read that failed has to be tried again.
+    var onRead: () -> Void = {}
+    var onStale: () -> Void = {}
+    private var api: APIClient? { chat?.api }
+    private var openSeq = 0
+    private var detailSeq = 0
+
+    /// Goes to another place. Reads in flight for the one before are not for it.
+    func move(to id: Int64) {
+        openSeq += 1
+        topicID = id
+        detail = nil
+        page = ChatTopicPage()
+        past = nil
+    }
+
+    func put(_ topic: ChatTopic) {
+        if topicID == topic.id { detail = topic }
+    }
+
+    func merge(_ messages: [ChatMessage]) {
+        if topicID != 0 { page.merge(messages, topicID: topicID) }
+    }
+
     /// Reads the topic again, and its newest messages too when `whole`. Only a
     /// whole read takes the place of a read of its messages in flight: a poll
     /// that only wants the topic must not leave one unanswered.
@@ -39,10 +73,10 @@ extension ChatTopicsModel {
             let read = try await api.chatTopicMessages(id, before: 0, limit: ChatViewModel.pageSize)
             guard mine == openSeq else { return }
             takeNewest(read, of: id)
-            markSeen()
+            onRead()
         } catch {
             guard mine == openSeq else { return }
-            topicsMoved()
+            onStale()
             page.isLoading = false
             if !(error is CancellationError) { page.error = ChatError(error) }
         }
@@ -52,9 +86,9 @@ extension ChatTopicsModel {
         let asked = nextDetail()
         do {
             try await takeDetail(id, api, asked: asked)
-            markSeen()
+            onRead()
         } catch {
-            if asked == detailSeq { topicsMoved() }
+            if asked == detailSeq { onStale() }
         }
     }
 

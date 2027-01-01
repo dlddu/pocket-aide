@@ -1,6 +1,7 @@
 // PocketAideAppTests — topics over one conversation (PRD-AI채팅 AC17~AC20),
 // driven through the real ChatViewModel against the backend's own answers.
 
+import Combine
 import Foundation
 import PocketAideAPI
 import PocketAideStorage
@@ -579,6 +580,27 @@ final class ChatTopicsModelTests: XCTestCase {
         XCTAssertEqual(TopicWire.bodies(activate).last?["resolution"] as? String, "held")
         XCTAssertEqual(vm.topics.topicID, 2)
         XCTAssertEqual(vm.topics.composes, .message)
+    }
+
+    /// The screen watches one model, so what its parts hold has to reach it as well.
+    func testAChangeInsideTheTopicsModelIsAnnouncedByIt() async {
+        serveTopics()
+        let vm = viewModel()
+        await vm.load()
+        var told = 0
+        let hearing = vm.topics.objectWillChange.sink { _ in told += 1 }
+        func tells(_ change: () async -> Void) async -> Bool {
+            let before = told
+            await change()
+            return told > before
+        }
+        let registering = await tells { vm.topics.openRegister() }
+        let writing = await tells { vm.topics.editRegister { $0.note = "환불" } }
+        let closing = await tells { vm.topics.cancelRegister() }
+        let looking = await tells { await vm.topics.open(7) }
+        let tasks = await tells { await vm.topics.loadTasks() }
+        XCTAssertEqual([registering, writing, closing, looking, tasks], [true, true, true, true, true])
+        withExtendedLifetime(hearing) {}
     }
 
     func testAStaleOrderIsPutBackAndReadAgain() async {

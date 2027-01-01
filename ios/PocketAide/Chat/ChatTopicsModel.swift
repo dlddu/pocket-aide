@@ -1,39 +1,20 @@
 import Foundation
 import PocketAideAPI
 
-/// Another topic is active, so the person decides what becomes of it first.
-struct ChatTopicSwitch: Hashable {
-    let topicID: Int64
-    let title: String
-    let activeID: Int64
-    let activeTitle: String
-}
-
-/// What the composer's button does where the person is standing.
-enum ChatComposes { case message, note, nothing }
-
 /// The topics over one conversation. It shares the composer with
 /// `ChatViewModel`: the view model holds what is being written *here*, and the
 /// book holds it for every other topic.
 @MainActor
 final class ChatTopicsModel: ObservableObject {
     /// Nil until a server that has topics answers; nothing about topics is drawn before that.
-    @Published var status: ChatTopicStatus?
-    @Published var topics: [ChatTopic] = []
+    @Published private(set) var status: ChatTopicStatus?
+    @Published private(set) var topics: [ChatTopic] = []
     @Published private(set) var hasLoaded = false
     @Published private(set) var shelf = ChatShelf.none
-    /// The topic on screen, 0 for the whole conversation. Looking at one never makes it the active one.
-    @Published private(set) var topicID: Int64 = 0
-    @Published var detail: ChatTopic?
-    @Published var page = ChatTopicPage()
-    @Published var past: ChatPast?
-    @Published var register: ChatTopicRegister?
-    @Published var isSaving = false
-    @Published var registerError: String?
-    @Published var switching: ChatTopicSwitch?
+    @Published private(set) var switching: ChatTopicSwitch?
     @Published private(set) var isActing = false
     @Published private(set) var error: ChatTopicError?
-    @Published var notice: String?
+    @Published private(set) var notice: String?
     /// Answers that came in for somewhere else while a topic was on screen.
     @Published private(set) var elsewhere = 0
     @Published private(set) var unread: Set<Int64> = []
@@ -41,57 +22,46 @@ final class ChatTopicsModel: ObservableObject {
     /// What the search found, nil while nothing is being searched for.
     @Published private(set) var found: [ChatTopic]?
 
+    /// The topic on screen, 0 for the whole conversation. Looking at one never makes it the active one.
+    var topicID: Int64 { reading.topicID }
+    var detail: ChatTopic? { reading.detail }
+    var page: ChatTopicPage { reading.page }
+    var past: ChatPast? { reading.past }
+    var register: ChatTopicRegister? { form.register }
+    var isSaving: Bool { form.isSaving }
+    var registerError: String? { form.error }
     /// The session's tasks, nil until they are read. Kept apart from the links: a list that cannot be read unlinks nothing.
-    @Published var tasks: [ChatTask]?
-    @Published var tasksFailed = false
+    var tasks: [ChatTask]? { work.tasks }
+    var tasksFailed: Bool { work.failed }
 
-    weak var chat: ChatViewModel?
-    var api: APIClient? { chat?.api }
-    private let defaults: UserDefaults
-    private var store: ChatTopicStore?
-    private var owner: Int64?
-    private(set) var book = ChatTopicBook()
+    weak var chat: ChatViewModel? { didSet { reading.chat = chat } }
+    private var api: APIClient? { chat?.api }
+    private let memory: ChatTopicMemory
+    private let reading = ChatTopicReading()
+    private let form: ChatTopicForm
+    private let work = ChatTopicTasks()
+    private var book: ChatTopicBook { memory.book }
     private var isStale = true
     private var isSwapping = false
     private var listSeq = 0
-    var openSeq = 0
-    var detailSeq = 0
     private var searchSeq = 0
-    var tasksSeq = 0
 
     init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-    }
-
-    var isOffered: Bool { status != nil }
-    var topic: ChatTopic? {
-        if let detail, detail.id == topicID { return detail }
-        return topics.first { $0.id == topicID }
-    }
-    var waiting: [ChatTopic] { topics.filter { $0.state == .waiting } }
-    var rows: [ChatTopic] {
-        shelf == .archive ? (found ?? topics).filter { $0.state == .done } : topics.filter { $0.state != .done }
-    }
-
-    /// What to offer next once nothing is active. Held topics are never offered.
-    var next: ChatTopic? { status?.activeID == 0 ? waiting.first : nil }
-
-    var composes: ChatComposes {
-        if topicID == 0 { return .message }
-        switch topic?.state {
-        case .active?: return .message
-        case .waiting?, .held?: return .note
-        case .done?, nil: return .nothing
-        }
+        memory = ChatTopicMemory(defaults: defaults)
+        form = ChatTopicForm(memory: memory)
+        // What these three hold is part of what this model shows.
+        let changes: () -> Void = { [weak self] in self?.objectWillChange.send() }
+        reading.onChange = changes
+        form.onChange = changes
+        work.onChange = changes
+        reading.onRead = { [weak self] in self?.markSeen() }
+        reading.onStale = { [weak self] in self?.topicsMoved() }
     }
 
     var held: ChatHeldSend? { book.held }
     var anchor: Int64? { book.anchors[topicID] }
 
-    func write(_ change: (inout ChatTopicBook) -> Void) {
-        change(&book)
-        if let owner { store?.save(owner, book) }
-    }
+    private func write(_ change: (inout ChatTopicBook) -> Void) { memory.write(change) }
 
     /// Where the reading here stands; nil is the end.
     func keepReading(at messageID: Int64?) {
@@ -102,7 +72,7 @@ final class ChatTopicsModel: ObservableObject {
     // MARK: what a conversation read brings
 
     func received(_ view: ChatThread, known: [ChatMessage], merging: Bool) {
-        if owner != view.conversation.id { adopt(view.conversation.id) }
+        if memory.owner != view.conversation.id { adopt(view.conversation.id) }
         guard let status = view.topics else { return }
         if status.rev != self.status?.rev { isStale = true }
         if view.queued == nil, chat?.isSending != true, book.held != nil { write { $0.held = nil } }
@@ -112,7 +82,7 @@ final class ChatTopicsModel: ObservableObject {
             if merging {
                 elsewhere += view.messages.filter { !ids.contains($0.id) && !$0.isMine && $0.topicID != topicID }.count
             }
-            page.merge(view.messages, topicID: topicID)
+            reading.merge(view.messages)
         }
         markSeen()
     }
@@ -120,32 +90,25 @@ final class ChatTopicsModel: ObservableObject {
     /// Takes up that conversation's own book, leaving nothing of the one before on screen.
     private func adopt(_ conversationID: Int64) {
         guard let chat else { return }
-        let moved = owner != nil
+        let moved = memory.owner != nil
         let typed = ChatComposerSave(text: chat.draft.text, attachments: chat.attachments)
-        owner = conversationID
-        store = ChatTopicStore(defaults: defaults, server: chat.api?.baseURL.absoluteString ?? "")
-        book = store?.load(conversationID) ?? ChatTopicBook()
-        openSeq += 1
+        memory.adopt(conversationID, server: chat.api?.baseURL.absoluteString ?? "")
         listSeq += 1
         isStale = true
         status = nil
         topics = []
         hasLoaded = false
-        detail = nil
-        page = ChatTopicPage()
         switching = nil
         error = nil
         notice = nil
         elsewhere = 0
         unread = []
         found = nil
-        tasksSeq += 1
-        tasks = nil
-        tasksFailed = false
+        work.clear()
         query = ""
         shelf = book.shelf
-        topicID = book.topicID
-        register = book.register
+        reading.move(to: book.topicID)
+        form.takeUp()
         var saved = book.composers[topicID] ?? ChatComposerSave()
         // Words typed before the first read arrived are newer than the saved ones.
         if !moved, !typed.text.isEmpty { saved.text = typed.text }
@@ -177,22 +140,22 @@ final class ChatTopicsModel: ObservableObject {
         markSeen()
         guard topicID != 0 else { return }
         if read.contains(where: { $0.id == topicID }) {
-            await readTopic(topicID, whole: detail == nil)
+            await reading.readTopic(topicID, whole: detail == nil)
         } else {
             show(0)
         }
     }
 
-    func markSeen() {
+    private func markSeen() {
         let newest = max(page.messages.last?.id ?? 0, topic?.lastMessageID ?? 0)
         if topicID != 0, newest > book.seen[topicID] ?? 0 { write { $0.seen[topicID] = newest } }
         unread = Set(topics.filter { $0.id != topicID && $0.lastMessageID > book.seen[$0.id] ?? $0.lastMessageID }.map(\.id))
     }
 
-    func put(_ topic: ChatTopic) {
+    private func put(_ topic: ChatTopic) {
         isStale = true
         if let at = topics.firstIndex(where: { $0.id == topic.id }) { topics[at] = topic } else { topics.append(topic) }
-        if topicID == topic.id { detail = topic }
+        reading.put(topic)
     }
 
     // MARK: moving around
@@ -207,19 +170,15 @@ final class ChatTopicsModel: ObservableObject {
     func open(_ id: Int64, closesShelf: Bool = true) async {
         if closesShelf { openShelf(.none) }
         show(id)
-        if id != 0 { await readTopic(id, whole: true) }
+        if id != 0 { await reading.readTopic(id, whole: true) }
     }
 
     /// Puts a topic on screen with its own unsent words. This is looking, not switching.
     private func show(_ id: Int64) {
         guard id != topicID else { return }
-        openSeq += 1
         keepComposer()
         write { $0.topicID = id }
-        topicID = id
-        detail = nil
-        page = ChatTopicPage()
-        past = nil
+        reading.move(to: id)
         elsewhere = 0
         error = nil
         swapComposer(book.composers[id] ?? ChatComposerSave())
@@ -246,17 +205,9 @@ final class ChatTopicsModel: ObservableObject {
 
     /// Writes down what is being written here.
     func keepComposer() {
-        guard owner != nil, !isSwapping, let chat else { return }
+        guard memory.owner != nil, !isSwapping, let chat else { return }
         let here = ChatComposerSave(text: chat.draft.text, attachments: chat.attachments)
-        let place = topicID
-        write { book in
-            book.composers[place] = here.isEmpty ? nil : here
-            // Emptying the composer ends that message: the same words later are a new one.
-            if here.isEmpty {
-                book.keys["send:\(place)"] = nil
-                book.keys["note:\(place)"] = nil
-            }
-        }
+        write { $0.keep(here, at: topicID) }
     }
 
     /// Changes what is being written in `place`, on screen or not.
@@ -274,12 +225,6 @@ final class ChatTopicsModel: ObservableObject {
         }
     }
 
-    func key(_ slot: String, _ said: [String]) -> String {
-        var key = ""
-        write { key = $0.key(slot, said: said.joined(separator: "\u{0}")) }
-        return key
-    }
-
     func topicsMoved() { isStale = true }
 
     func dismissNotice() {
@@ -294,7 +239,7 @@ final class ChatTopicsModel: ObservableObject {
 
     /// One topic action at a time. Any refusal reads the topics again, since it may mean they moved.
     @discardableResult
-    func act(holding place: Int64? = nil, _ call: @escaping (APIClient) async throws -> Void) async -> Bool {
+    private func act(holding place: Int64? = nil, _ call: @escaping (APIClient) async throws -> Void) async -> Bool {
         guard let api else { return false }
         isActing = true
         error = nil
@@ -309,5 +254,142 @@ final class ChatTopicsModel: ObservableObject {
             if !(error is CancellationError) { self.error = ChatTopicError(error) }
             return false
         }
+    }
+
+    // MARK: what its parts do
+
+    @discardableResult
+    func loadOlder(limit: Int = ChatViewModel.pageSize) async -> Bool { await reading.loadOlder(limit: limit) }
+    func openPast(_ messageID: Int64) async -> ChatReach { await reading.openPast(messageID) }
+    @discardableResult
+    func readPast(after: Bool) async -> Bool { await reading.readPast(after: after) }
+    func leavePast() { reading.leavePast() }
+
+    func openRegister(lifts: Bool = false, front: Bool = false) { form.open(lifting: lifts ? chat : nil, from: topicID, front: front) }
+    func editRegister(_ change: (inout ChatTopicRegister) -> Void) { form.edit(change) }
+    func cancelRegister() { form.cancel() }
+    func refuseRegisterAttachment(_ reason: ChatAttachmentError) { form.refuse(reason) }
+    func attachToRegister(filename: String, bytes: Data?) async {
+        if let api { await form.attach(filename: filename, bytes: bytes, api: api) }
+    }
+
+    @discardableResult
+    func saveRegister() async -> Bool {
+        guard let api else { return false }
+        return await form.save(api: api, saved: { topic, form in
+            if let from = form.from { editComposer(from) { $0.letGo(form.fromText, form.attachments.map(\.id)) } }
+            put(topic)
+            notice = form.front ? "다음 순서로 등록했어요." : "주제를 등록했어요."
+        }, gone: { markGone($0, $1) })
+    }
+
+    func loadTasks() async {
+        if let api { await work.load(api) }
+    }
+}
+
+// What a topic can be told.
+extension ChatTopicsModel {
+    /// The key this send goes out under, written down before it does. Nil from a server without topics.
+    func sendKey(from place: Int64, topicID: Int64, text: String, attachmentIds: [String]) -> String? {
+        guard status != nil else { return nil }
+        return memory.key("send:\(place)", [String(topicID), text, attachmentIds.joined(separator: ",")])
+    }
+
+    func sendSettled(from place: Int64) { write { $0.keys["send:\(place)"] = nil } }
+
+    func hold(_ held: ChatHeldSend?) { write { $0.held = held } }
+
+    func merge(_ message: ChatMessage) { reading.merge([message]) }
+
+    /// Leaves what the composer holds on a topic that has not started. It is not sent to the conversation.
+    @discardableResult
+    func addNote() async -> Bool {
+        guard let chat, composes == .note, !isActing, !chat.isAttaching, !chat.hasGoneAttachments, chat.hasSomethingToSend(chat.draft.text) else { return false }
+        let place = topicID
+        let text = chat.draft.text
+        let ids = chat.attachments.map(\.id)
+        let slot = "note:\(place)"
+        let key = memory.key(slot, [text, ids.joined(separator: ",")])
+        let done = await act(holding: place) { api in
+            let topic = try await api.addChatTopicNote(
+                place, content: text.trimmingCharacters(in: .whitespacesAndNewlines), attachmentIds: ids, clientKey: key
+            )
+            self.write { $0.keys[slot] = nil }
+            self.editComposer(place) { $0.letGo(text, ids) }
+            self.put(topic)
+        }
+        if error == .keyReused { write { $0.keys[slot] = nil } }
+        return done
+    }
+
+    /// Starts a topic, asking first what becomes of the one that is active now.
+    func requestActivate(_ id: Int64) async {
+        let active = status?.activeID ?? 0
+        if active == id { return await open(id) }
+        if active == 0 {
+            await activate(id, expectedActiveID: 0, resolution: nil)
+            return
+        }
+        switching = ChatTopicSwitch(
+            topicID: id, title: topics.first { $0.id == id }?.name ?? "", activeID: active, activeTitle: status?.activeTitle ?? ""
+        )
+    }
+
+    func cancelSwitch() { switching = nil }
+
+    @discardableResult
+    func activate(_ id: Int64, expectedActiveID: Int64, resolution: ChatTopic.State?) async -> Bool {
+        switching = nil
+        let done = await act { api in
+            let topic = try await api.activateChatTopic(id, expectedActiveID: expectedActiveID, resolution: resolution)
+            self.put(topic)
+            self.status?.activeID = topic.id
+            self.status?.activeTitle = topic.title
+        }
+        if done { await open(id) }
+        await catchUp()
+        return done
+    }
+
+    func setState(_ id: Int64, _ state: ChatTopic.State) async { await changing { try await $0.setChatTopicState(id, state) } }
+    func rename(_ id: Int64, _ title: String) async { await changing { try await $0.renameChatTopic(id, title: title) } }
+    func dismissProposal(_ id: Int64) async { await changing { try await $0.dismissChatTopicProposal(id) } }
+    func investigate(_ id: Int64, _ question: String) async {
+        await changing { try await $0.investigateChatTopic(id, question: question) }
+    }
+    func unlinkTask(_ id: Int64, _ taskID: String) async {
+        await changing {
+            try await $0.unlinkChatTopicTask(id, taskID: taskID)
+            return try await $0.chatTopic(id)
+        }
+    }
+
+    func linkTask(_ id: Int64, _ taskID: String) async { await changing { try await $0.linkChatTopicTask(id, taskID: taskID) } }
+
+    /// One request, so the link is in one topic or the other whatever fails.
+    @discardableResult
+    func moveTask(_ taskID: String, from: Int64, to: Int64) async -> Bool {
+        let done = await act { self.put(try await $0.linkChatTopicTask(to, taskID: taskID, from: from)) }
+        await catchUp()
+        return done
+    }
+
+    private func changing(_ call: @escaping (APIClient) async throws -> ChatTopic) async {
+        await act { self.put(try await call($0)) }
+        await catchUp()
+    }
+
+    /// Moves a waiting topic `by` places. The server takes the whole order, so a stale one is refused.
+    @discardableResult
+    func move(_ id: Int64, by: Int) async -> Bool {
+        guard let moved = reordered(id, by: by) else { return false }
+        let before = topics
+        topics = moved
+        let done = await act { try await $0.orderChatTopics(moved.filter { $0.state == .waiting }.map(\.id)) }
+        if !done { topics = before }
+        topicsMoved()
+        await catchUp()
+        return done
     }
 }
