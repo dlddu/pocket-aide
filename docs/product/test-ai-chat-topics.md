@@ -81,12 +81,14 @@
   1. 마무리하고 보관함에서 요약의 낱말로 찾는다.
   2. 다시 시작한다.
   3. 세션을 새로 만들게 한 뒤 첫 메시지를 보낸다.
+  4. 한 번도 마무리하지 않은 주제에서도 3을 되풀이한다.
 - **기대 결과**:
   - 합의·결과·미결·관련 작업이 있고 앞선 대화가 그대로다.
-  - 새 세션은 진행 중인 주제의 요약을 한 번만 받고, 보류 주제와 그 메모는 받지 않는다.
+  - 새 세션은 진행 중인 주제의 요약과 최근 대화를 한 번만 받고, 다른 주제·일반 대화·보류 주제의 메모는 받지 않는다.
+  - 요약이 없어도 최근 대화를 받고, 긴 대화는 정한 길이까지만 받는다.
 - **검증 AC**: AC19
 - **구현 상태**: 구현됨
-- **관련 코드 테스트**: `backend/internal/chat/topics_test.go` — `TestTopics_NewSessionIsToldTheActiveTopic`, `TestTopics_NewSessionIsToldOnceWhenTheWriteIsLost`
+- **관련 코드 테스트**: `backend/internal/chat/topics_test.go` — `TestTopics_NewSessionIsToldTheActiveTopic`, `TestTopics_NewSessionIsToldOnceWhenTheWriteIsLost`, `TestTopics_NewSessionIsToldTheTalkWithoutASummary`, `TestTopics_TalkToldToANewSessionIsBounded`
 
 ### 시나리오 6: 작업의 연결을 옮겨도 나머지는 남는다
 - **사전 조건**: 시험용 작업 하나가 주제 A·B 에 이어져 있다.
@@ -108,12 +110,14 @@
   1. 앱을 완전히 종료하고 다시 연다.
   2. 전체 대화로 갔다가 돌아온다.
   3. 읽던 메시지가 지워진 뒤 다시 연다.
+  4. 2,000개보다 앞의 메시지를 읽다가 1을 되풀이하고, 이후 대화를 끝까지 이어 읽는다.
 - **기대 결과**:
   - 같은 주제의 같은 메시지이고, 두 초안이 각각 그대로이며 보내지지 않았다.
   - 메시지가 지워졌으면 끝에 놓인다. 읽기에 실패했으면 다음에 다시 찾는다.
+  - 아주 앞의 메시지로도 바로 오고, 이어 읽는 동안 빠지거나 겹치는 메시지가 없다.
 - **검증 AC**: AC13, AC14
-- **구현 상태**: 구현됨(2,000개보다 앞은 끝으로 간다)
-- **관련 코드 테스트**: Android `ChatTopicsTest.kt`, iOS `ChatTopicsModelTests.swift`
+- **구현 상태**: 구현됨
+- **관련 코드 테스트**: `backend/internal/handlers` — `TestChatMessages_AroundAReadingFarBack`, `TestChatTopicRoutes_MessagesAroundAReading`, Android `ChatTopicsTest.kt`, iOS `ChatTopicsModelTests.swift`
 
 ### 시나리오 8: 기한이 지난 첨부만 다시 고른다
 - **사전 조건**: 글과 첨부 둘이 있는 초안. 하나는 서버의 보관 기한이 지났다.

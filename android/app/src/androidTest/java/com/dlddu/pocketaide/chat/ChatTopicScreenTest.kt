@@ -1,5 +1,10 @@
 package com.dlddu.pocketaide.chat
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -7,10 +12,12 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Density
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.dlddu.pocketaide.api.ApiClient
 import com.dlddu.pocketaide.auth.InMemoryTokenStore
@@ -32,6 +39,8 @@ import org.junit.runner.RunWith
 class ChatTopicScreenTest {
     @get:Rule
     val compose = createComposeRule()
+
+    private var type by mutableFloatStateOf(1f)
 
     private val asked = CopyOnWriteArrayList<String>()
 
@@ -66,7 +75,9 @@ class ChatTopicScreenTest {
                 .build()
         }.build()
         val api = ApiClient("http://127.0.0.1:1", InMemoryTokenStore(TokenBundle("access", null, Long.MAX_VALUE)), http)
-        compose.setContent { ChatScreen(api = api) }
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, type)) { ChatScreen(api = api) }
+        }
         compose.waitUntil(WAIT) { compose.onAllNodesWithTag("chat.topic.list").fetchSemanticsNodes().isNotEmpty() }
     }
 
@@ -89,6 +100,19 @@ class ChatTopicScreenTest {
         compose.onNodeWithTag("chat.register.cancel").performScrollTo().performClick()
         compose.onNodeWithTag("chat.composer.field").assertTextContains("나중에 볼 것")
         assertTrue(asked.none { it.startsWith("POST /api/chat/") && !it.contains("diagnostics") })
+    }
+
+    @Test
+    fun theLargestTypeLeavesRoomForTheMessagesAndEveryAction() {
+        compose.onNodeWithTag("chat.topic.list").performClick()
+        compose.onNodeWithTag("chat.topic.row.1").performClick()
+        compose.waitUntil(WAIT) { compose.onAllNodesWithText("주제 말").fetchSemanticsNodes().isNotEmpty() }
+        type = 2f
+        compose.onNodeWithTag("chat.topic.detail").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("주제 말").assertIsDisplayed()
+        compose.onNodeWithTag("chat.composer.topic").assertIsDisplayed()
+        compose.onNodeWithTag("chat.composer.field").assertIsDisplayed()
+        compose.onNodeWithTag("chat.composer.send").assertIsDisplayed()
     }
 
     private companion object {

@@ -13,12 +13,15 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
@@ -37,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -58,6 +62,9 @@ private val AREA = Area.AiChat
 private val RULE = 1.dp
 private const val MUTED = 0.6f
 private const val TASKS_OFFERED = 20
+
+// Past this share of the window the bar scrolls, so large type leaves room for the messages.
+private const val BAR_SHARE = 0.25f
 
 @Composable
 private fun Words(
@@ -106,8 +113,10 @@ internal fun ChatTopicBar(state: ChatTopicsUiState, model: ChatTopicsModel, revi
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = DesignTokens.Spacing.xl, vertical = DesignTokens.Spacing.sm)
-            .testTag("chat.topic.bar"),
+            .testTag("chat.topic.bar")
+            .heightIn(max = (LocalConfiguration.current.screenHeightDp * BAR_SHARE).dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = DesignTokens.Spacing.xl, vertical = DesignTokens.Spacing.sm),
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
     ) {
         state.topic?.let { topic ->

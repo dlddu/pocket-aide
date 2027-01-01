@@ -170,7 +170,8 @@ last_updated: 2027-01-01
   - 패턴: `채팅 화면` (patterns.md §2)
   - 컴포넌트: `IPhoneFrame`, `StatusBar`, `DynamicIsland`, `HomeIndicator`, `ChatBubble.me`, `ChatBubble.ai`, `Avatar`, `Chip`, `Composer`, `TabBar`
   - 토큰: 영역=AI 채팅 (tokens.md §1.3)
-- **남은 일**: 카피 대조(`_copy-map.md`)·구조 대조(`_structure-map.md`)와 다크 변형, 넓은 화면 분할은 아직 하지 않았다
+- **변형**: 좁은 화면 8장, 넓은 화면 분할 2장(라이트·다크), 다크 4장, 폭 320에 큰 글씨 4장. 카피는 `_copy-map.md` 에 대조했다
+- **남은 일**: 구조 대조(`_structure-map.md`)는 아직 하지 않았다
 
 ## screen-chat-voice.html
 - **시각화 대상**:

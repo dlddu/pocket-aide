@@ -4,256 +4,145 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>01-1 · AI 채팅 (주제) — PocketAide</title>
-<script src="https://cdn.tailwindcss.com"></script>
 <style>
-  :root { --ink:#1C2624; --paper:#FAFAF7; --sage:#5E8B73; --clay:#B65A3C; }
-  html,body{font-family:'Apple SD Gothic Neo','SF Pro Text','-apple-system',BlinkMacSystemFont,system-ui,sans-serif;-webkit-font-smoothing:antialiased;letter-spacing:-0.01em}
-  .frame{width:393px;height:852px;border-radius:56px;background:var(--paper);box-shadow:0 30px 80px -20px rgba(28,38,36,.25),0 0 0 12px #0a0a0a,0 0 0 13px #2a2a2a}
-  .island{width:118px;height:35px;border-radius:20px;background:#0a0a0a}
-  .home-bar{width:140px;height:5px;border-radius:3px;background:#0a0a0a}
-  .tab-active{color:var(--ink)}
-  .tab-idle{color:#9b9b97}
-  .bubble-ai{background:#fff;border:1px solid #ECEAE3}
-  .bubble-me{background:var(--ink);color:#fff}
-  .chip{border:1px solid #ECEAE3;background:#fff}
-  .chip:active{background:#F4F0E5}
-  .scroll::-webkit-scrollbar{display:none}
-  .ringy{box-shadow:0 0 0 4px rgba(94,139,115,.16)}
+  .light{--bg:#FAFAF7;--ink:#1C2624;--accent:#5E8B73;--rule:#ECEAE3;--card:#FFFFFF;--me:#1C2624;--me-ink:#FFFFFF;--mute:.6}
+  .dark{--bg:#0F1614;--ink:#ECEAE3;--accent:#7CB293;--rule:#2A3530;--card:#1A2320;--me:#ECEAE3;--me-ink:#0F1614;--mute:.65}
+  *{box-sizing:border-box;margin:0}
+  html{background:#E4E2DC;color:#1C2624}
+  body{font-family:'Apple SD Gothic Neo','SF Pro Text',-apple-system,BlinkMacSystemFont,system-ui,sans-serif;letter-spacing:-.01em;line-height:1.4;padding:32px 20px}
+  a{color:inherit;text-underline-offset:4px}
+  nav{display:flex;justify-content:center;gap:8px;font-size:14px;margin-bottom:24px}
+  .row{display:flex;flex-wrap:wrap;justify-content:center;gap:40px}
+  figure{max-width:100%}
+  figcaption{font-size:12px;color:#57534e;text-align:center;margin-top:20px;line-height:1.6;max-width:393px;margin-inline:auto}
+  .frame{--f:1;width:393px;max-width:100%;height:852px;border-radius:40px;overflow:hidden;position:relative;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);box-shadow:0 0 0 10px #0a0a0a,0 24px 60px -20px rgba(28,38,36,.35)}
+  .frame.small{width:320px;height:720px}
+  .frame.large{--f:1.8}
+  .frame.wide{width:920px;height:720px;border-radius:24px}
+  .frame.wide + figcaption{max-width:640px}
+  .xs{font-size:calc(11px*var(--f))}.s{font-size:calc(12px*var(--f))}.m{font-size:calc(14px*var(--f))}.l{font-size:calc(15px*var(--f))}
+  .frame div,.frame p,.frame span,.frame button,.frame h2,.frame h3{overflow-wrap:anywhere}
+  .mute{opacity:var(--mute)}
+  h1,h2,h3{font-weight:700}
+  .status{display:flex;justify-content:space-between;padding:14px 28px 8px;font-size:14px;font-weight:600;flex:none}
+  .head{padding:8px 20px 12px;border-bottom:1px solid var(--rule);flex:none}
+  .head h2{font-size:calc(22px*var(--f));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .title{display:flex;gap:8px;align-items:baseline}.title h2{min-width:0}.title span{flex:none}
+  .area{color:var(--accent);font-weight:600}
+  .bar{padding:8px 20px;display:flex;flex-direction:column;gap:6px;flex:none;max-height:25%;overflow-y:auto}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+  button{font:inherit;color:inherit;border:0;background:none;text-align:left;cursor:pointer}
+  .chip{font-size:calc(12px*var(--f));border:1px solid var(--rule);background:var(--card);border-radius:14px;padding:5px 12px}
+  .talk{flex:1;min-height:0;overflow-y:auto;padding:12px 20px;display:flex;flex-direction:column;gap:12px}
+  .me,.ai{max-width:82%;padding:10px 15px;border-radius:20px;font-size:calc(15px*var(--f))}
+  .me{align-self:flex-end;background:var(--me);color:var(--me-ink);border-bottom-right-radius:6px}
+  .ai{align-self:flex-start;background:var(--card);border:1px solid var(--rule);border-bottom-left-radius:6px}
+  .mid{align-self:center}
+  .end{position:absolute;right:16px;bottom:236px;width:40px;height:40px;border-radius:50%;border:1px solid var(--rule);background:var(--card);text-align:center}
+  .composer{padding:8px 16px;display:flex;flex-direction:column;gap:6px;align-items:center;flex:none;background:var(--bg)}
+  .composer .chips{align-self:stretch}
+  .line{display:flex;gap:8px;align-items:flex-end;width:100%}
+  .field{flex:1;min-width:0;border:1px solid var(--rule);background:var(--card);border-radius:20px;padding:10px 16px;font-size:calc(15px*var(--f))}
+  .send{width:44px;height:44px;border-radius:50%;background:var(--accent);color:var(--card);text-align:center;flex:none}
+  .tabs{display:flex;justify-content:space-around;border-top:1px solid var(--rule);background:var(--card);padding:10px 4px 24px;font-size:11px;flex:none}
+  .tabs b{font-weight:600}.tabs span{opacity:var(--mute)}
+  .menu{position:absolute;right:16px;bottom:150px;background:var(--card);border:1px solid var(--rule);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.2);display:flex;flex-direction:column;max-width:calc(100% - 32px)}
+  .menu button{padding:12px 16px;font-size:calc(14px*var(--f))}
+  .shelf{flex:1;min-height:0;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:8px}
+  .card{display:flex;flex-direction:column;gap:6px;border:1px solid var(--rule);background:var(--card);border-radius:14px;padding:12px}
+  .card.on{border-color:var(--accent)}
+  .veil{position:absolute;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:flex-end}
+  .veil.center{align-items:center;padding:24px}
+  .sheet{background:var(--bg);width:100%;max-height:92%;overflow-y:auto;border-radius:24px 24px 0 0;padding:20px 16px 32px;display:flex;flex-direction:column;gap:12px}
+  .sheet .field,.shelf .field{flex:none;width:100%;border-radius:14px;padding:12px}
+  .center .sheet{border-radius:24px;padding:24px}
+  .ends{display:flex;flex-direction:column;align-items:flex-end;gap:14px}
+  .accent{color:var(--accent)}
+  .check{display:flex;gap:8px;align-items:center}
+  .box{width:18px;height:18px;border:2px solid var(--accent);border-radius:3px;flex:none}
+  .box.on{background:var(--accent)}
+  .primary{background:var(--accent);color:var(--card);border-radius:14px;padding:12px;text-align:center;font-weight:600}
+  .split{flex:1;min-height:0;display:flex}
+  .pane{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
+  .pane + .pane{border-left:1px solid var(--rule)}
+  @media(max-width:960px){.frame.wide{width:100%}}
 </style>
 </head>
-<body class="bg-stone-200/70 min-h-screen flex flex-col items-center gap-5 py-8">
-
-  <nav class="text-stone-700 text-sm flex items-center gap-2">
-    <a href="index.html" class="underline underline-offset-4 decoration-stone-400 hover:text-stone-900">← 모든 목업</a>
-    <span class="text-stone-400">/</span>
-    <span>01-1 · AI 채팅 — 주제</span>
-  </nav>
-
-  <div class="flex flex-wrap justify-center gap-12">
-    <figure class="flex flex-col items-center gap-4">
-  <div class="frame relative overflow-hidden">
-
-    <!-- status bar -->
-    <div class="absolute top-0 inset-x-0 h-[54px] flex items-center justify-between px-9 z-30 text-[15px] font-semibold text-[var(--ink)]">
-      <span>9:41</span>
-      <div class="island absolute left-1/2 -translate-x-1/2 top-3"></div>
-      <div class="flex items-center gap-1.5">
-        <svg width="18" height="11" viewBox="0 0 18 11" fill="currentColor"><rect x="0" y="6" width="3" height="5" rx="0.6"/><rect x="5" y="4" width="3" height="7" rx="0.6"/><rect x="10" y="2" width="3" height="9" rx="0.6"/><rect x="15" y="0" width="3" height="11" rx="0.6"/></svg>
-        <svg width="16" height="11" viewBox="0 0 16 11" fill="currentColor"><path d="M8 2.5C9.7 2.5 11.3 3.1 12.5 4.3l1.4-1.4C12.3 1.3 10.2 0.5 8 0.5S3.7 1.3 2.1 2.9l1.4 1.4C4.7 3.1 6.3 2.5 8 2.5z"/><path d="M8 5.5c0.9 0 1.7 0.3 2.3 0.9l1.4-1.4C10.7 4.1 9.4 3.5 8 3.5s-2.7 0.6-3.7 1.5l1.4 1.4C6.3 5.8 7.1 5.5 8 5.5z"/><circle cx="8" cy="9" r="1.5"/></svg>
-        <div class="flex items-center gap-0.5">
-          <div class="w-[22px] h-[11px] rounded-[3px] border border-current relative"><div class="absolute inset-[1.5px] right-[5px] bg-current rounded-[1px]"></div></div>
-          <div class="w-[1.5px] h-[4px] bg-current rounded-r"></div>
-        </div>
-      </div>
-    </div>
-
-    <!-- header -->
-    <div class="absolute top-[54px] inset-x-0 px-5 pt-2 pb-3 border-b border-stone-200/70 bg-[var(--paper)] z-20">
-      <div class="text-[11px] uppercase tracking-[0.18em] text-stone-500 font-medium">AI 채팅</div>
-      <div class="flex items-baseline gap-2 mt-0.5">
-        <h1 class="text-[22px] font-bold text-[var(--ink)] tracking-tight">결제 오류 원인</h1>
-        <span class="text-[12px] text-stone-400">지금 주제</span>
-      </div>
-    </div>
-    <div class="absolute top-[126px] inset-x-0 px-5 py-2 flex gap-2 z-20 bg-[var(--paper)]"><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">전체 대화 · 새 답 1</button><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">주제 목록</button><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">자세히</button></div>
-    <main class="absolute top-[176px] bottom-[164px] inset-x-0 overflow-y-auto scroll px-5 py-3 space-y-3.5">
-      <div class="flex justify-end"><div class="bubble-me max-w-[80%] rounded-[20px] rounded-br-md px-4 py-2.5 text-[15px] leading-snug">어제 결제 실패가 늘었는데 어디부터 볼까?</div></div>
-      <div class="flex items-end gap-2">
-        <div class="w-7 h-7 rounded-full bg-[var(--sage)]/15 grid place-items-center text-[var(--sage)] text-[10px] font-bold mb-1">PA</div>
-        <div class="bubble-ai max-w-[82%] rounded-[20px] rounded-bl-md px-4 py-3 text-[15px] leading-snug text-[var(--ink)]">실패가 한 카드사에 몰려 있어요. 응답 시간부터 비교해 볼게요.</div>
-      </div>
-      <div class="flex justify-end"><div class="bubble-me max-w-[80%] rounded-[20px] rounded-br-md px-4 py-2.5 text-[15px] leading-snug">응답 시간 그래프도 같이 보여 줘</div></div>
-    </main>
-    <!-- 보내기 길게 누르기 메뉴 — 이번 한 번만 적용된다 (AC17) -->
-    <div class="absolute right-4 bottom-[160px] w-[230px] bg-white rounded-2xl shadow-lg border border-stone-200 z-30 text-[14px] text-[var(--ink)] divide-y divide-stone-100">
-      <button class="block w-full text-left px-4 py-3">일반 대화로 한 번 보내기</button>
-      <button class="block w-full text-left px-4 py-3">새 주제로 등록</button>
-      <button class="block w-full text-left px-4 py-3">다음 순서로 등록</button>
-    </div>
-    <!-- composer -->
-    <div class="absolute bottom-[88px] inset-x-0 px-4 pb-4 pt-3 bg-[var(--paper)] border-t border-stone-200/60 z-20">
-      <div class="flex items-end gap-2">
-        <button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">주제＋</button>
-        <div class="flex-1 bg-white border border-stone-300/80 rounded-3xl px-4 py-2.5"><span class="text-stone-400 text-[15px]">메시지를 입력하세요</span></div>
-        <button class="w-11 h-11 rounded-full bg-[var(--sage)] text-white grid place-items-center" aria-label="보내기"><svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
-      </div>
-    </div>
-    <!-- tab bar — 하단 노출 구성(tokens.md §7, 2026-12-17 개정): 채팅은 하단 첫 칸이라 「채팅」 활성 -->
-    <div class="absolute bottom-0 inset-x-0 h-[88px] bg-white/95 backdrop-blur border-t border-stone-200/60 flex items-end justify-around px-2 pb-7 z-20">
-      <button class="tab-active flex flex-col items-center gap-0.5 py-1 px-2">
-        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4V5z"/></svg>
-        <span class="text-[10px] font-semibold">채팅</span>
-      </button>
-      <button class="tab-idle flex flex-col items-center gap-0.5 py-1 px-2">
-        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
-        <span class="text-[10px] font-medium">승인</span>
-      </button>
-      <button class="tab-idle flex flex-col items-center gap-0.5 py-1 px-2">
-        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7.5 9.5l3 2.5-3 2.5M12.5 15h4"/></svg>
-        <span class="text-[10px] font-medium">세션</span>
-      </button>
-      <button class="tab-idle flex flex-col items-center gap-0.5 py-1 px-2">
-        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15L6 16z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>
-        <span class="text-[10px] font-medium">알림 기록</span>
-      </button>
-      <button class="tab-idle flex flex-col items-center gap-0.5 py-1 px-2">
-        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>
-        <span class="text-[10px] font-medium">더 보기</span>
-      </button>
-    </div>
-
-    <!-- home indicator -->
-    <div class="absolute bottom-2 left-1/2 -translate-x-1/2 z-30">
-      <div class="home-bar"></div>
-    </div>
+<body>
+  <nav><a href="index.html">← 모든 목업</a><span>/</span><span>01-1 · AI 채팅 — 주제</span></nav>
+  <div class="row">
+  <figure>
+    <div class="frame light"><div class="status"><span>9:41</span></div><div class="head"><div class="xs area">AI 채팅</div><div class="title"><h2>다음 배포 준비</h2><span class="s mute">3개의 메시지</span></div></div><div class="bar"><h3 class="m">결제 오류 원인</h3><p class="s mute">진행 중 · 작업 1 · 검토 기다림 1</p><div class="chips"><button class="chip">전체 대화 · 새 답 1</button><button class="chip">주제 목록 · 대기 2 · 보류 1</button><button class="chip">보류</button><button class="chip">대기로</button><button class="chip">마무리</button><button class="chip">자세히</button></div><div class="chips"><span class="s mute">AI가 이 주제를 마무리하자고 해요.</span><button class="chip">마무리</button><button class="chip">계속하기</button></div></div><div class="talk"><div class="me">어제 결제 실패가 늘었는데 어디부터 볼까?</div><div class="ai">실패가 한 카드사에 몰려 있어요. 응답 시간부터 비교해 볼게요.</div><div class="me">응답 시간 그래프도 같이 보여 줘</div></div><div class="composer"><div class="chips"><button class="chip">카메라</button><button class="chip">갤러리</button><button class="chip">파일</button><button class="chip">주제＋</button></div><div class="line"><div class="field"><span class="mute">메시지를 입력하세요</span></div><button class="send" aria-label="보내기">↑</button></div><p class="xs mute">ChatGPT 계정의 Codex가 답해요</p></div><div class="tabs"><b>채팅</b><span>승인</span><span>세션</span><span>알림 기록</span><span>더 보기</span></div><div class="menu"><button class="">일반 대화로 한 번 보내기</button><button class="">새 주제로 등록</button><button class="">다음 순서로 등록</button></div></div>
+    <figcaption>PRD-1 · AC17, AC19 — 주제 대화, 마무리 제안, 보내기 길게 누르기</figcaption>
+  </figure>
+  <figure>
+    <div class="frame light"><div class="status"><span>9:41</span></div><div class="head"><div class="xs area">AI 채팅</div><div class="title"><h2>다음 배포 준비</h2><span class="s mute">0개의 메시지</span></div></div><div class="bar"><h3 class="m">로그 보관 기간</h3><p class="s mute">보류 · 전달 전 메모 1</p><div class="chips"><button class="chip">전체 대화</button><button class="chip">지금 주제: 결제 오류 원인</button><button class="chip">주제 목록 · 대기 2 · 보류 1</button><button class="chip">다시 시작</button><button class="chip">대기로</button><button class="chip">마무리</button><button class="chip">자세히</button></div></div><div class="talk"><p class="s mute mid">아직 이 주제로 나눈 대화가 없어요.</p></div><div class="composer"><div class="chips"><button class="chip">카메라</button><button class="chip">갤러리</button><button class="chip">파일</button><button class="chip">주제＋</button></div><div class="line"><div class="field"><span class="mute">메모를 입력하세요</span></div><button class="send" aria-label="메모 남기기">↑</button></div><p class="xs mute">메모로 남겨요 — 시작하기 전까지 AI에게 전달하지 않아요</p></div><div class="tabs"><b>채팅</b><span>승인</span><span>세션</span><span>알림 기록</span><span>더 보기</span></div></div>
+    <figcaption>PRD-1 · AC18 — 보류 주제에는 메모만 남긴다</figcaption>
+  </figure>
+  <figure>
+    <div class="frame light"><div class="status"><span>9:41</span></div><div class="shelf"><h3 class="l">주제 목록</h3><div class="chips"><button class="chip">전체 대화</button><button class="chip">보관함</button><button class="chip">주제＋</button><button class="chip">닫기</button></div><div class="card on"><h3 class="m">결제 오류 원인</h3><p class="s mute">진행 중 · 작업 1 · 검토 기다림 1</p></div><div class="card "><h3 class="m">배포 순서 정리</h3><p class="s mute">대기 · 전달 전 메모 2 · 조사 완료</p><div class="chips"><span class="s mute">≡ 끌어서 순서 바꾸기</span><button class="chip">아래로</button></div></div><div class="card "><h3 class="m">요금제 비교</h3><p class="s mute">대기 · 조사 중</p><div class="chips"><span class="s mute">≡ 끌어서 순서 바꾸기</span><button class="chip">위로</button></div></div><div class="card "><h3 class="m">로그 보관 기간</h3><p class="s mute">보류 · 새 답</p></div></div><div class="tabs"><b>채팅</b><span>승인</span><span>세션</span><span>알림 기록</span><span>더 보기</span></div></div>
+    <figcaption>PRD-1 · AC19 — 주제 목록과 순서</figcaption>
+  </figure>
+  <figure>
+    <div class="frame light"><div class="status"><span>9:41</span></div><div class="shelf"><h3 class="l">보관함</h3><div class="chips"><button class="chip">전체 대화</button><button class="chip">주제 목록</button><button class="chip">닫기</button></div><div class="field"><span class="mute">제목·메모·요약에서 찾기</span></div><div class="card "><h3 class="m">알림 묶음 기준</h3><p class="s mute">마무리 · 작업 1</p><p class="s mute">같은 작업의 알림은 한 줄로 묶는다</p></div><div class="card "><h3 class="m">백업 주기</h3><p class="s mute">마무리</p><p class="s mute">매일 새벽에 한 번</p></div></div><div class="tabs"><b>채팅</b><span>승인</span><span>세션</span><span>알림 기록</span><span>더 보기</span></div></div>
+    <figcaption>PRD-1 · AC19 — 보관함과 찾기</figcaption>
+  </figure>
+  <figure>
+    <div class="frame light"><div class="status"><span>9:41</span></div><div class="shelf"><h3 class="l">주제 목록</h3><div class="chips"><button class="chip">전체 대화</button><button class="chip">보관함</button><button class="chip">주제＋</button><button class="chip">닫기</button></div><div class="card on"><h3 class="m">결제 오류 원인</h3><p class="s mute">진행 중 · 작업 1 · 검토 기다림 1</p></div><div class="card "><h3 class="m">배포 순서 정리</h3><p class="s mute">대기 · 전달 전 메모 2 · 조사 완료</p><div class="chips"><span class="s mute">≡ 끌어서 순서 바꾸기</span><button class="chip">아래로</button></div></div><div class="card "><h3 class="m">요금제 비교</h3><p class="s mute">대기 · 조사 중</p><div class="chips"><span class="s mute">≡ 끌어서 순서 바꾸기</span><button class="chip">위로</button></div></div><div class="card "><h3 class="m">로그 보관 기간</h3><p class="s mute">보류 · 새 답</p></div></div><div class="tabs"><b>채팅</b><span>승인</span><span>세션</span><span>알림 기록</span><span>더 보기</span></div><div class="veil center"><div class="sheet"><h3 class="l">진행 중인 주제를 어떻게 할까요?</h3><p class="m">「결제 오류 원인」을 정하면 「배포 순서 정리」을 시작해요.</p><div class="ends m"><button class="accent">마무리하고 시작</button><button class="accent">보류하고 시작</button><button class="accent">대기로 돌리고 시작</button><button class="">취소</button></div></div></div></div>
+    <figcaption>PRD-1 · AC19 — 바꿀 때의 선택</figcaption>
+  </figure>
+  <figure>
+    <div class="frame light"><div class="status"><span>9:41</span></div><div class="head"><div class="xs area">AI 채팅</div><div class="title"><h2>다음 배포 준비</h2><span class="s mute">3개의 메시지</span></div></div><div class="bar"><h3 class="m">결제 오류 원인</h3><p class="s mute">진행 중 · 작업 1 · 검토 기다림 1</p><div class="chips"><button class="chip">전체 대화 · 새 답 1</button><button class="chip">주제 목록 · 대기 2 · 보류 1</button><button class="chip">보류</button><button class="chip">대기로</button><button class="chip">마무리</button><button class="chip">자세히</button></div></div><div class="talk"><div class="me">어제 결제 실패가 늘었는데 어디부터 볼까?</div><div class="ai">실패가 한 카드사에 몰려 있어요. 응답 시간부터 비교해 볼게요.</div><div class="me">응답 시간 그래프도 같이 보여 줘</div></div><div class="composer"><div class="chips"><button class="chip">카메라</button><button class="chip">갤러리</button><button class="chip">파일</button><button class="chip">주제＋</button></div><div class="line"><div class="field"><span class="mute">메시지를 입력하세요</span></div><button class="send" aria-label="보내기">↑</button></div><p class="xs mute">ChatGPT 계정의 Codex가 답해요</p></div><div class="tabs"><b>채팅</b><span>승인</span><span>세션</span><span>알림 기록</span><span>더 보기</span></div><div class="veil"><div class="sheet"><h3 class="l">주제 등록</h3><p class="s mute">시작하기 전까지 AI에게 전달하지 않아요.</p><div class="field"><span class="mute">제목 (비우면 자동으로 지어요)</span></div><div class="field"><span class="">지난달 결제 실패 건수와 비교하기</span></div><div class="chips"><button class="chip">카메라</button><button class="chip">갤러리</button><button class="chip">파일</button></div><div class="check"><span class="box "></span><span class="m">다음 순서로 (맨 앞에 등록)</span></div><div class="check"><span class="box on"></span><span class="m">사전 조사 (읽기만 해요)</span></div><button class="primary m">등록</button><div class="chips"><button class="chip">취소</button></div></div></div></div>
+    <figcaption>PRD-1 · AC18 — 등록창</figcaption>
+  </figure>
+  <figure>
+    <div class="frame light"><div class="status"><span>9:41</span></div><div class="head"><div class="xs area">AI 채팅</div><div class="title"><h2>다음 배포 준비</h2><span class="s mute">3개의 메시지</span></div></div><div class="bar"><h3 class="m">결제 오류 원인</h3><p class="s mute">진행 중 · 작업 1 · 검토 기다림 1</p><div class="chips"><button class="chip">전체 대화 · 새 답 1</button><button class="chip">주제 목록 · 대기 2 · 보류 1</button><button class="chip">보류</button><button class="chip">대기로</button><button class="chip">마무리</button><button class="chip">자세히</button></div></div><div class="talk"><div class="me">어제 결제 실패가 늘었는데 어디부터 볼까?</div><div class="ai">실패가 한 카드사에 몰려 있어요. 응답 시간부터 비교해 볼게요.</div><div class="me">응답 시간 그래프도 같이 보여 줘</div></div><div class="composer"><div class="chips"><button class="chip">카메라</button><button class="chip">갤러리</button><button class="chip">파일</button><button class="chip">주제＋</button></div><div class="line"><div class="field"><span class="mute">메시지를 입력하세요</span></div><button class="send" aria-label="보내기">↑</button></div><p class="xs mute">ChatGPT 계정의 Codex가 답해요</p></div><div class="tabs"><b>채팅</b><span>승인</span><span>세션</span><span>알림 기록</span><span>더 보기</span></div><div class="veil"><div class="sheet"><div class="field"><span class="">배포 순서 정리</span></div><h3 class="m">요약 (그 뒤로 대화가 더 있었어요)</h3><p class="m">합의: 서버를 먼저 올린다</p><p class="m">결과: 시험 환경에서 확인했다</p><p class="m">미결: 앱 심사 일정</p><p class="m">다음: 심사 결과를 보고 날짜를 정한다</p><h3 class="m">사전 조사</h3><p class="s mute">조사 완료</p><p class="s mute">물어본 것: 지난 배포에서 걸린 시간</p><p class="m">지난 세 번은 서버부터 앱까지 하루가 걸렸어요.</p><div class="field"><span class="mute">무엇을 조사할까요? (비워도 돼요)</span></div><div class="chips"><button class="chip">다시 조사</button></div><h3 class="m">메모</h3><p class="m">서버 먼저, 앱은 다음 날</p><p class="s mute">아직 전달하지 않았어요</p><h3 class="m">관련 작업</h3><p class="m">배포 절차 문서 고치기</p><p class="s mute">검토를 기다리고 있어요</p><div class="chips"><button class="chip">열기</button><button class="chip">다른 주제로 옮기기</button><button class="chip">연결 해제</button></div><div class="chips"><button class="chip">＋ 앱 심사 일정 확인</button></div></div></div></div>
+    <figcaption>PRD-1 · AC18, AC19, AC20 — 주제 상세</figcaption>
+  </figure>
+  <figure>
+    <div class="frame light"><div class="status"><span>9:41</span></div><div class="head"><div class="xs area">AI 채팅</div><div class="title"><h2>다음 배포 준비</h2><span class="s mute">200개의 메시지</span></div></div><div class="bar"><div class="chips"><button class="chip">지금 주제: 결제 오류 원인</button><button class="chip">주제 목록 · 대기 2 · 보류 1</button></div></div><div class="talk"><button class="chip mid">이전 대화 더 보기</button><div class="me">지난봄에 정한 백업 주기가 뭐였지?</div><div class="ai">매일 새벽에 한 번이에요. 한 달 치를 남기기로 했어요.</div><div class="me">그럼 그대로 두자</div><button class="chip mid">이후 대화 더 보기</button></div><div class="composer"><div class="chips"><button class="chip">카메라</button><button class="chip">갤러리</button><button class="chip">파일</button><button class="chip">주제＋</button></div><div class="line"><div class="field"><span class="mute">메시지를 입력하세요</span></div><button class="send" aria-label="보내기">↑</button></div><p class="xs mute">ChatGPT 계정의 Codex가 답해요</p></div><div class="tabs"><b>채팅</b><span>승인</span><span>세션</span><span>알림 기록</span><span>더 보기</span></div><button class="end" aria-label="맨 아래로">↓</button></div>
+    <figcaption>PRD-1 · AC13 — 아주 앞을 읽던 자리</figcaption>
+  </figure>
+  <figure>
+    <div class="frame light wide"><div class="status"><span>9:41</span></div><div class="split"><div class="pane"><div class="shelf"><h3 class="l">주제 목록</h3><div class="chips"><button class="chip">전체 대화</button><button class="chip">보관함</button><button class="chip">주제＋</button><button class="chip">닫기</button></div><div class="card on"><h3 class="m">결제 오류 원인</h3><p class="s mute">진행 중 · 작업 1 · 검토 기다림 1</p></div><div class="card "><h3 class="m">배포 순서 정리</h3><p class="s mute">대기 · 전달 전 메모 2 · 조사 완료</p><div class="chips"><span class="s mute">≡ 끌어서 순서 바꾸기</span><button class="chip">아래로</button></div></div><div class="card "><h3 class="m">요금제 비교</h3><p class="s mute">대기 · 조사 중</p><div class="chips"><span class="s mute">≡ 끌어서 순서 바꾸기</span><button class="chip">위로</button></div></div><div class="card "><h3 class="m">로그 보관 기간</h3><p class="s mute">보류 · 새 답</p></div></div></div><div class="pane"><div class="head"><div class="xs area">AI 채팅</div><div class="title"><h2>다음 배포 준비</h2><span class="s mute">3개의 메시지</span></div></div><div class="bar"><h3 class="m">결제 오류 원인</h3><p class="s mute">진행 중 · 작업 1 · 검토 기다림 1</p><div class="chips"><button class="chip">전체 대화 · 새 답 1</button><button class="chip">주제 목록 · 대기 2 · 보류 1</button><button class="chip">보류</button><button class="chip">대기로</button><button class="chip">마무리</button><button class="chip">자세히</button></div><div class="chips"><span class="s mute">다음 주제: 배포 순서 정리</span><button class="chip">시작</button></div></div><div class="talk"><div class="me">어제 결제 실패가 늘었는데 어디부터 볼까?</div><div class="ai">실패가 한 카드사에 몰려 있어요. 응답 시간부터 비교해 볼게요.</div><div class="me">응답 시간 그래프도 같이 보여 줘</div></div><div class="composer"><div class="chips"><button class="chip">카메라</button><button class="chip">갤러리</button><button class="chip">파일</button><button class="chip">주제＋</button></div><div class="line"><div class="field"><span class="mute">메시지를 입력하세요</span></div><button class="send" aria-label="보내기">↑</button></div><p class="xs mute">ChatGPT 계정의 Codex가 답해요</p></div></div></div><div class="tabs"><b>채팅</b><span>승인</span><span>세션</span><span>알림 기록</span><span>더 보기</span></div></div>
+    <figcaption>PRD-1 · AC17, AC19 — 넓은 화면: 목록과 대화를 나란히</figcaption>
+  </figure>
+  <figure>
+    <div class="frame dark wide"><div class="status"><span>9:41</span></div><div class="split"><div class="pane"><div class="shelf"><h3 class="l">주제 목록</h3><div class="chips"><button class="chip">전체 대화</button><button class="chip">보관함</button><button class="chip">주제＋</button><button class="chip">닫기</button></div><div class="card on"><h3 class="m">결제 오류 원인</h3><p class="s mute">진행 중 · 작업 1 · 검토 기다림 1</p></div><div class="card "><h3 class="m">배포 순서 정리</h3><p class="s mute">대기 · 전달 전 메모 2 · 조사 완료</p><div class="chips"><span class="s mute">≡ 끌어서 순서 바꾸기</span><button class="chip">아래로</button></div></div><div class="card "><h3 class="m">요금제 비교</h3><p class="s mute">대기 · 조사 중</p><div class="chips"><span class="s mute">≡ 끌어서 순서 바꾸기</span><button class="chip">위로</button></div></div><div class="card "><h3 class="m">로그 보관 기간</h3><p class="s mute">보류 · 새 답</p></div></div></div><div class="pane"><div class="head"><div class="xs area">AI 채팅</div><div class="title"><h2>다음 배포 준비</h2><span class="s mute">3개의 메시지</span></div></div><div class="bar"><h3 class="m">결제 오류 원인</h3><p class="s mute">진행 중 · 작업 1 · 검토 기다림 1</p><div class="chips"><button class="chip">전체 대화 · 새 답 1</button><button class="chip">주제 목록 · 대기 2 · 보류 1</button><button class="chip">보류</button><button class="chip">대기로</button><button class="chip">마무리</button><button class="chip">자세히</button></div><div class="chips"><span class="s mute">다음 주제: 배포 순서 정리</span><button class="chip">시작</button></div></div><div class="talk"><div class="me">어제 결제 실패가 늘었는데 어디부터 볼까?</div><div class="ai">실패가 한 카드사에 몰려 있어요. 응답 시간부터 비교해 볼게요.</div><div class="me">응답 시간 그래프도 같이 보여 줘</div></div><div class="composer"><div class="chips"><button class="chip">카메라</button><button class="chip">갤러리</button><button class="chip">파일</button><button class="chip">주제＋</button></div><div class="line"><div class="field"><span class="mute">메시지를 입력하세요</span></div><button class="send" aria-label="보내기">↑</button></div><p class="xs mute">ChatGPT 계정의 Codex가 답해요</p></div></div></div><div class="tabs"><b>채팅</b><span>승인</span><span>세션</span><span>알림 기록</span><span>더 보기</span></div></div>
+    <figcaption>넓은 화면 · 다크</figcaption>
+  </figure>
+  <figure>
+    <div class="frame dark"><div class="status"><span>9:41</span></div><div class="head"><div class="xs area">AI 채팅</div><div class="title"><h2>다음 배포 준비</h2><span class="s mute">3개의 메시지</span></div></div><div class="bar"><h3 class="m">결제 오류 원인</h3><p class="s mute">진행 중 · 작업 1 · 검토 기다림 1</p><div class="chips"><button class="chip">전체 대화 · 새 답 1</button><button class="chip">주제 목록 · 대기 2 · 보류 1</button><button class="chip">보류</button><button class="chip">대기로</button><button class="chip">마무리</button><button class="chip">자세히</button></div><div class="chips"><span class="s mute">AI가 이 주제를 마무리하자고 해요.</span><button class="chip">마무리</button><button class="chip">계속하기</button></div></div><div class="talk"><div class="me">어제 결제 실패가 늘었는데 어디부터 볼까?</div><div class="ai">실패가 한 카드사에 몰려 있어요. 응답 시간부터 비교해 볼게요.</div><div class="me">응답 시간 그래프도 같이 보여 줘</div></div><div class="composer"><div class="chips"><button class="chip">카메라</button><button class="chip">갤러리</button><button class="chip">파일</button><button class="chip">주제＋</button></div><div class="line"><div class="field"><span class="mute">메시지를 입력하세요</span></div><button class="send" aria-label="보내기">↑</button></div><p class="xs mute">ChatGPT 계정의 Codex가 답해요</p></div><div class="tabs"><b>채팅</b><span>승인</span><span>세션</span><span>알림 기록</span><span>더 보기</span></div><div class="menu"><button class="">일반 대화로 한 번 보내기</button><button class="">새 주제로 등록</button><button class="">다음 순서로 등록</button></div></div>
+    <figcaption>주제 대화 · 다크</figcaption>
+  </figure>
+  <figure>
+    <div class="frame dark"><div class="status"><span>9:41</span></div><div class="shelf"><h3 class="l">주제 목록</h3><div class="chips"><button class="chip">전체 대화</button><button class="chip">보관함</button><button class="chip">주제＋</button><button class="chip">닫기</button></div><div class="card on"><h3 class="m">결제 오류 원인</h3><p class="s mute">진행 중 · 작업 1 · 검토 기다림 1</p></div><div class="card "><h3 class="m">배포 순서 정리</h3><p class="s mute">대기 · 전달 전 메모 2 · 조사 완료</p><div class="chips"><span class="s mute">≡ 끌어서 순서 바꾸기</span><button class="chip">아래로</button></div></div><div class="card "><h3 class="m">요금제 비교</h3><p class="s mute">대기 · 조사 중</p><div class="chips"><span class="s mute">≡ 끌어서 순서 바꾸기</span><button class="chip">위로</button></div></div><div class="card "><h3 class="m">로그 보관 기간</h3><p class="s mute">보류 · 새 답</p></div></div><div class="tabs"><b>채팅</b><span>승인</span><span>세션</span><span>알림 기록</span><span>더 보기</span></div></div>
+    <figcaption>주제 목록 · 다크</figcaption>
+  </figure>
+  <figure>
+    <div class="frame dark"><div class="status"><span>9:41</span></div><div class="head"><div class="xs area">AI 채팅</div><div class="title"><h2>다음 배포 준비</h2><span class="s mute">3개의 메시지</span></div></div><div class="bar"><h3 class="m">결제 오류 원인</h3><p class="s mute">진행 중 · 작업 1 · 검토 기다림 1</p><div class="chips"><button class="chip">전체 대화 · 새 답 1</button><button class="chip">주제 목록 · 대기 2 · 보류 1</button><button class="chip">보류</button><button class="chip">대기로</button><button class="chip">마무리</button><button class="chip">자세히</button></div></div><div class="talk"><div class="me">어제 결제 실패가 늘었는데 어디부터 볼까?</div><div class="ai">실패가 한 카드사에 몰려 있어요. 응답 시간부터 비교해 볼게요.</div><div class="me">응답 시간 그래프도 같이 보여 줘</div></div><div class="composer"><div class="chips"><button class="chip">카메라</button><button class="chip">갤러리</button><button class="chip">파일</button><button class="chip">주제＋</button></div><div class="line"><div class="field"><span class="mute">메시지를 입력하세요</span></div><button class="send" aria-label="보내기">↑</button></div><p class="xs mute">ChatGPT 계정의 Codex가 답해요</p></div><div class="tabs"><b>채팅</b><span>승인</span><span>세션</span><span>알림 기록</span><span>더 보기</span></div><div class="veil"><div class="sheet"><h3 class="l">주제 등록</h3><p class="s mute">시작하기 전까지 AI에게 전달하지 않아요.</p><div class="field"><span class="mute">제목 (비우면 자동으로 지어요)</span></div><div class="field"><span class="">지난달 결제 실패 건수와 비교하기</span></div><div class="chips"><button class="chip">카메라</button><button class="chip">갤러리</button><button class="chip">파일</button></div><div class="check"><span class="box "></span><span class="m">다음 순서로 (맨 앞에 등록)</span></div><div class="check"><span class="box on"></span><span class="m">사전 조사 (읽기만 해요)</span></div><button class="primary m">등록</button><div class="chips"><button class="chip">취소</button></div></div></div></div>
+    <figcaption>등록창 · 다크</figcaption>
+  </figure>
+  <figure>
+    <div class="frame dark"><div class="status"><span>9:41</span></div><div class="head"><div class="xs area">AI 채팅</div><div class="title"><h2>다음 배포 준비</h2><span class="s mute">3개의 메시지</span></div></div><div class="bar"><h3 class="m">결제 오류 원인</h3><p class="s mute">진행 중 · 작업 1 · 검토 기다림 1</p><div class="chips"><button class="chip">전체 대화 · 새 답 1</button><button class="chip">주제 목록 · 대기 2 · 보류 1</button><button class="chip">보류</button><button class="chip">대기로</button><button class="chip">마무리</button><button class="chip">자세히</button></div></div><div class="talk"><div class="me">어제 결제 실패가 늘었는데 어디부터 볼까?</div><div class="ai">실패가 한 카드사에 몰려 있어요. 응답 시간부터 비교해 볼게요.</div><div class="me">응답 시간 그래프도 같이 보여 줘</div></div><div class="composer"><div class="chips"><button class="chip">카메라</button><button class="chip">갤러리</button><button class="chip">파일</button><button class="chip">주제＋</button></div><div class="line"><div class="field"><span class="mute">메시지를 입력하세요</span></div><button class="send" aria-label="보내기">↑</button></div><p class="xs mute">ChatGPT 계정의 Codex가 답해요</p></div><div class="tabs"><b>채팅</b><span>승인</span><span>세션</span><span>알림 기록</span><span>더 보기</span></div><div class="veil"><div class="sheet"><div class="field"><span class="">배포 순서 정리</span></div><h3 class="m">요약 (그 뒤로 대화가 더 있었어요)</h3><p class="m">합의: 서버를 먼저 올린다</p><p class="m">결과: 시험 환경에서 확인했다</p><p class="m">미결: 앱 심사 일정</p><p class="m">다음: 심사 결과를 보고 날짜를 정한다</p><h3 class="m">사전 조사</h3><p class="s mute">조사 완료</p><p class="s mute">물어본 것: 지난 배포에서 걸린 시간</p><p class="m">지난 세 번은 서버부터 앱까지 하루가 걸렸어요.</p><div class="field"><span class="mute">무엇을 조사할까요? (비워도 돼요)</span></div><div class="chips"><button class="chip">다시 조사</button></div><h3 class="m">메모</h3><p class="m">서버 먼저, 앱은 다음 날</p><p class="s mute">아직 전달하지 않았어요</p><h3 class="m">관련 작업</h3><p class="m">배포 절차 문서 고치기</p><p class="s mute">검토를 기다리고 있어요</p><div class="chips"><button class="chip">열기</button><button class="chip">다른 주제로 옮기기</button><button class="chip">연결 해제</button></div><div class="chips"><button class="chip">＋ 앱 심사 일정 확인</button></div></div></div></div>
+    <figcaption>주제 상세 · 다크</figcaption>
+  </figure>
+  <figure>
+    <div class="frame light small large"><div class="status"><span>9:41</span></div><div class="head"><div class="xs area">AI 채팅</div><div class="title"><h2>다음 배포 준비</h2><span class="s mute">3개의 메시지</span></div></div><div class="bar"><h3 class="m">결제 오류 원인</h3><p class="s mute">진행 중 · 작업 1 · 검토 기다림 1</p><div class="chips"><button class="chip">전체 대화 · 새 답 1</button><button class="chip">주제 목록 · 대기 2 · 보류 1</button><button class="chip">보류</button><button class="chip">대기로</button><button class="chip">마무리</button><button class="chip">자세히</button></div><div class="chips"><span class="s mute">AI가 이 주제를 마무리하자고 해요.</span><button class="chip">마무리</button><button class="chip">계속하기</button></div></div><div class="talk"><div class="me">어제 결제 실패가 늘었는데 어디부터 볼까?</div><div class="ai">실패가 한 카드사에 몰려 있어요. 응답 시간부터 비교해 볼게요.</div><div class="me">응답 시간 그래프도 같이 보여 줘</div></div><div class="composer"><div class="chips"><button class="chip">카메라</button><button class="chip">갤러리</button><button class="chip">파일</button><button class="chip">주제＋</button></div><div class="line"><div class="field"><span class="mute">메시지를 입력하세요</span></div><button class="send" aria-label="보내기">↑</button></div><p class="xs mute">ChatGPT 계정의 Codex가 답해요</p></div><div class="tabs"><b>채팅</b><span>승인</span><span>세션</span><span>알림 기록</span><span>더 보기</span></div></div>
+    <figcaption>폭 320 · 큰 글씨: 주제 줄은 창의 25%까지만 차지하고 그 안에서 스크롤한다</figcaption>
+  </figure>
+  <figure>
+    <div class="frame light small large"><div class="status"><span>9:41</span></div><div class="shelf"><h3 class="l">주제 목록</h3><div class="chips"><button class="chip">전체 대화</button><button class="chip">보관함</button><button class="chip">주제＋</button><button class="chip">닫기</button></div><div class="card on"><h3 class="m">결제 오류 원인</h3><p class="s mute">진행 중 · 작업 1 · 검토 기다림 1</p></div><div class="card "><h3 class="m">배포 순서 정리</h3><p class="s mute">대기 · 전달 전 메모 2 · 조사 완료</p><div class="chips"><span class="s mute">≡ 끌어서 순서 바꾸기</span><button class="chip">아래로</button></div></div><div class="card "><h3 class="m">요금제 비교</h3><p class="s mute">대기 · 조사 중</p><div class="chips"><span class="s mute">≡ 끌어서 순서 바꾸기</span><button class="chip">위로</button></div></div><div class="card "><h3 class="m">로그 보관 기간</h3><p class="s mute">보류 · 새 답</p></div></div><div class="tabs"><b>채팅</b><span>승인</span><span>세션</span><span>알림 기록</span><span>더 보기</span></div></div>
+    <figcaption>폭 320 · 큰 글씨: 주제 목록</figcaption>
+  </figure>
+  <figure>
+    <div class="frame light small large"><div class="status"><span>9:41</span></div><div class="shelf"><h3 class="l">주제 목록</h3><div class="chips"><button class="chip">전체 대화</button><button class="chip">보관함</button><button class="chip">주제＋</button><button class="chip">닫기</button></div><div class="card on"><h3 class="m">결제 오류 원인</h3><p class="s mute">진행 중 · 작업 1 · 검토 기다림 1</p></div><div class="card "><h3 class="m">배포 순서 정리</h3><p class="s mute">대기 · 전달 전 메모 2 · 조사 완료</p><div class="chips"><span class="s mute">≡ 끌어서 순서 바꾸기</span><button class="chip">아래로</button></div></div><div class="card "><h3 class="m">요금제 비교</h3><p class="s mute">대기 · 조사 중</p><div class="chips"><span class="s mute">≡ 끌어서 순서 바꾸기</span><button class="chip">위로</button></div></div><div class="card "><h3 class="m">로그 보관 기간</h3><p class="s mute">보류 · 새 답</p></div></div><div class="tabs"><b>채팅</b><span>승인</span><span>세션</span><span>알림 기록</span><span>더 보기</span></div><div class="veil center"><div class="sheet"><h3 class="l">진행 중인 주제를 어떻게 할까요?</h3><p class="m">「결제 오류 원인」을 정하면 「배포 순서 정리」을 시작해요.</p><div class="ends m"><button class="accent">마무리하고 시작</button><button class="accent">보류하고 시작</button><button class="accent">대기로 돌리고 시작</button><button class="">취소</button></div></div></div></div>
+    <figcaption>폭 320 · 큰 글씨: 바꿀 때의 선택</figcaption>
+  </figure>
+  <figure>
+    <div class="frame light small large"><div class="status"><span>9:41</span></div><div class="head"><div class="xs area">AI 채팅</div><div class="title"><h2>다음 배포 준비</h2><span class="s mute">3개의 메시지</span></div></div><div class="bar"><h3 class="m">결제 오류 원인</h3><p class="s mute">진행 중 · 작업 1 · 검토 기다림 1</p><div class="chips"><button class="chip">전체 대화 · 새 답 1</button><button class="chip">주제 목록 · 대기 2 · 보류 1</button><button class="chip">보류</button><button class="chip">대기로</button><button class="chip">마무리</button><button class="chip">자세히</button></div></div><div class="talk"><div class="me">어제 결제 실패가 늘었는데 어디부터 볼까?</div><div class="ai">실패가 한 카드사에 몰려 있어요. 응답 시간부터 비교해 볼게요.</div><div class="me">응답 시간 그래프도 같이 보여 줘</div></div><div class="composer"><div class="chips"><button class="chip">카메라</button><button class="chip">갤러리</button><button class="chip">파일</button><button class="chip">주제＋</button></div><div class="line"><div class="field"><span class="mute">메시지를 입력하세요</span></div><button class="send" aria-label="보내기">↑</button></div><p class="xs mute">ChatGPT 계정의 Codex가 답해요</p></div><div class="tabs"><b>채팅</b><span>승인</span><span>세션</span><span>알림 기록</span><span>더 보기</span></div><div class="veil"><div class="sheet"><h3 class="l">주제 등록</h3><p class="s mute">시작하기 전까지 AI에게 전달하지 않아요.</p><div class="field"><span class="mute">제목 (비우면 자동으로 지어요)</span></div><div class="field"><span class="">지난달 결제 실패 건수와 비교하기</span></div><div class="chips"><button class="chip">카메라</button><button class="chip">갤러리</button><button class="chip">파일</button></div><div class="check"><span class="box "></span><span class="m">다음 순서로 (맨 앞에 등록)</span></div><div class="check"><span class="box on"></span><span class="m">사전 조사 (읽기만 해요)</span></div><button class="primary m">등록</button><div class="chips"><button class="chip">취소</button></div></div></div></div>
+    <figcaption>폭 320 · 큰 글씨: 등록창</figcaption>
+  </figure>
   </div>
-  <figcaption class="text-stone-500 text-[12px] max-w-[393px] text-center leading-relaxed">PRD-1 · AC17 — 주제만 보이는 대화와 보내기 길게 누르기</figcaption>
-    </figure>
-
-    <figure class="flex flex-col items-center gap-4">
-  <div class="frame relative overflow-hidden">
-
-    <!-- status bar -->
-    <div class="absolute top-0 inset-x-0 h-[54px] flex items-center justify-between px-9 z-30 text-[15px] font-semibold text-[var(--ink)]">
-      <span>9:41</span>
-      <div class="island absolute left-1/2 -translate-x-1/2 top-3"></div>
-      <div class="flex items-center gap-1.5">
-        <svg width="18" height="11" viewBox="0 0 18 11" fill="currentColor"><rect x="0" y="6" width="3" height="5" rx="0.6"/><rect x="5" y="4" width="3" height="7" rx="0.6"/><rect x="10" y="2" width="3" height="9" rx="0.6"/><rect x="15" y="0" width="3" height="11" rx="0.6"/></svg>
-        <svg width="16" height="11" viewBox="0 0 16 11" fill="currentColor"><path d="M8 2.5C9.7 2.5 11.3 3.1 12.5 4.3l1.4-1.4C12.3 1.3 10.2 0.5 8 0.5S3.7 1.3 2.1 2.9l1.4 1.4C4.7 3.1 6.3 2.5 8 2.5z"/><path d="M8 5.5c0.9 0 1.7 0.3 2.3 0.9l1.4-1.4C10.7 4.1 9.4 3.5 8 3.5s-2.7 0.6-3.7 1.5l1.4 1.4C6.3 5.8 7.1 5.5 8 5.5z"/><circle cx="8" cy="9" r="1.5"/></svg>
-        <div class="flex items-center gap-0.5">
-          <div class="w-[22px] h-[11px] rounded-[3px] border border-current relative"><div class="absolute inset-[1.5px] right-[5px] bg-current rounded-[1px]"></div></div>
-          <div class="w-[1.5px] h-[4px] bg-current rounded-r"></div>
-        </div>
-      </div>
-    </div>
-
-    <!-- header -->
-    <div class="absolute top-[54px] inset-x-0 px-5 pt-2 pb-3 border-b border-stone-200/70 bg-[var(--paper)] z-20">
-      <div class="text-[11px] uppercase tracking-[0.18em] text-stone-500 font-medium">AI 채팅</div>
-      <div class="flex items-baseline gap-2 mt-0.5">
-        <h1 class="text-[22px] font-bold text-[var(--ink)] tracking-tight">주제 목록</h1>
-        <span class="text-[12px] text-stone-400">대기 2 · 보류 1</span>
-      </div>
-    </div>
-    <main class="absolute top-[130px] bottom-[88px] inset-x-0 overflow-y-auto scroll px-5 py-3 space-y-3">
-      <div class="flex gap-2"><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">전체 대화</button><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">주제＋</button><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">보관함</button></div>
-      <div class="bg-white border border-stone-200 rounded-2xl px-4 py-3">
-        <div class="flex items-center justify-between"><span class="text-[15px] font-semibold text-[var(--ink)]">결제 오류 원인</span><span class="text-[12px] text-stone-500">진행 중</span></div>
-        <span class="text-[11px] text-[var(--clay)] font-semibold">검토 기다림 1</span>
-      </div>
-      <div class="bg-white border border-stone-200 rounded-2xl px-4 py-3">
-        <div class="flex items-center justify-between"><span class="text-[15px] font-semibold text-[var(--ink)]">배포 순서 정리</span><span class="text-[12px] text-stone-500">대기</span></div>
-        <div class="flex items-center justify-between mt-1"><span class="text-[11px] text-stone-500">전달 전 메모 2</span><span class="text-[11px] text-stone-400">≡ 끌어서 순서 바꾸기</span></div>
-      </div>
-      <div class="bg-white border border-stone-200 rounded-2xl px-4 py-3">
-        <div class="flex items-center justify-between"><span class="text-[15px] font-semibold text-[var(--ink)]">로그 보관 기간</span><span class="text-[12px] text-stone-500">대기</span></div>
-        <span class="text-[11px] text-[var(--sage)] font-semibold">조사 완료</span>
-      </div>
-      <div class="bg-white border border-stone-200 rounded-2xl px-4 py-3">
-        <div class="flex items-center justify-between"><span class="text-[15px] font-semibold text-[var(--ink)]">알림 문구</span><span class="text-[12px] text-stone-500">보류</span></div>
-
-      </div>
-      <div class="bg-white border border-[var(--sage)]/40 rounded-2xl px-4 py-3 space-y-2">
-        <div class="text-[14px] font-semibold text-[var(--ink)]">진행 중인 주제를 어떻게 할까요?</div>
-        <div class="flex flex-wrap gap-2"><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">마무리하고 시작</button><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">보류하고 시작</button><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">대기로 돌리고 시작</button><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-500">취소</button></div>
-      </div>
-    </main>
-    <!-- tab bar — 하단 노출 구성(tokens.md §7, 2026-12-17 개정): 채팅은 하단 첫 칸이라 「채팅」 활성 -->
-    <div class="absolute bottom-0 inset-x-0 h-[88px] bg-white/95 backdrop-blur border-t border-stone-200/60 flex items-end justify-around px-2 pb-7 z-20">
-      <button class="tab-active flex flex-col items-center gap-0.5 py-1 px-2">
-        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4V5z"/></svg>
-        <span class="text-[10px] font-semibold">채팅</span>
-      </button>
-      <button class="tab-idle flex flex-col items-center gap-0.5 py-1 px-2">
-        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
-        <span class="text-[10px] font-medium">승인</span>
-      </button>
-      <button class="tab-idle flex flex-col items-center gap-0.5 py-1 px-2">
-        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7.5 9.5l3 2.5-3 2.5M12.5 15h4"/></svg>
-        <span class="text-[10px] font-medium">세션</span>
-      </button>
-      <button class="tab-idle flex flex-col items-center gap-0.5 py-1 px-2">
-        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15L6 16z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>
-        <span class="text-[10px] font-medium">알림 기록</span>
-      </button>
-      <button class="tab-idle flex flex-col items-center gap-0.5 py-1 px-2">
-        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>
-        <span class="text-[10px] font-medium">더 보기</span>
-      </button>
-    </div>
-
-    <!-- home indicator -->
-    <div class="absolute bottom-2 left-1/2 -translate-x-1/2 z-30">
-      <div class="home-bar"></div>
-    </div>
-  </div>
-  <figcaption class="text-stone-500 text-[12px] max-w-[393px] text-center leading-relaxed">PRD-1 · AC18, AC19 — 순서, 상태 표시, 바꿀 때의 선택</figcaption>
-    </figure>
-
-    <figure class="flex flex-col items-center gap-4">
-  <div class="frame relative overflow-hidden">
-
-    <!-- status bar -->
-    <div class="absolute top-0 inset-x-0 h-[54px] flex items-center justify-between px-9 z-30 text-[15px] font-semibold text-[var(--ink)]">
-      <span>9:41</span>
-      <div class="island absolute left-1/2 -translate-x-1/2 top-3"></div>
-      <div class="flex items-center gap-1.5">
-        <svg width="18" height="11" viewBox="0 0 18 11" fill="currentColor"><rect x="0" y="6" width="3" height="5" rx="0.6"/><rect x="5" y="4" width="3" height="7" rx="0.6"/><rect x="10" y="2" width="3" height="9" rx="0.6"/><rect x="15" y="0" width="3" height="11" rx="0.6"/></svg>
-        <svg width="16" height="11" viewBox="0 0 16 11" fill="currentColor"><path d="M8 2.5C9.7 2.5 11.3 3.1 12.5 4.3l1.4-1.4C12.3 1.3 10.2 0.5 8 0.5S3.7 1.3 2.1 2.9l1.4 1.4C4.7 3.1 6.3 2.5 8 2.5z"/><path d="M8 5.5c0.9 0 1.7 0.3 2.3 0.9l1.4-1.4C10.7 4.1 9.4 3.5 8 3.5s-2.7 0.6-3.7 1.5l1.4 1.4C6.3 5.8 7.1 5.5 8 5.5z"/><circle cx="8" cy="9" r="1.5"/></svg>
-        <div class="flex items-center gap-0.5">
-          <div class="w-[22px] h-[11px] rounded-[3px] border border-current relative"><div class="absolute inset-[1.5px] right-[5px] bg-current rounded-[1px]"></div></div>
-          <div class="w-[1.5px] h-[4px] bg-current rounded-r"></div>
-        </div>
-      </div>
-    </div>
-
-    <!-- header -->
-    <div class="absolute top-[54px] inset-x-0 px-5 pt-2 pb-3 border-b border-stone-200/70 bg-[var(--paper)] z-20">
-      <div class="text-[11px] uppercase tracking-[0.18em] text-stone-500 font-medium">AI 채팅</div>
-      <div class="flex items-baseline gap-2 mt-0.5">
-        <h1 class="text-[22px] font-bold text-[var(--ink)] tracking-tight">배포 순서 정리</h1>
-        <span class="text-[12px] text-stone-400">대기</span>
-      </div>
-    </div>
-    <main class="absolute top-[130px] bottom-[88px] inset-x-0 overflow-y-auto scroll px-5 py-3 space-y-3">
-      <div class="flex gap-2"><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">시작</button><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">보류</button><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">제목 바꾸기</button></div>
-      <section class="bg-white border border-stone-200 rounded-2xl px-4 py-3 space-y-2"><h2 class="text-[12px] text-stone-500 font-semibold">메모</h2><p class="text-[14px] leading-snug text-[var(--ink)]">서버 먼저, 앱은 다음 날</p><p class="text-[14px] leading-snug text-stone-500">아직 전달하지 않았어요</p><p class="text-[14px] leading-snug text-stone-400">시작하기 전까지 AI에게 전달하지 않아요.</p></section>
-      <section class="bg-white border border-stone-200 rounded-2xl px-4 py-3 space-y-2"><h2 class="text-[12px] text-stone-500 font-semibold">사전 조사 (읽기만 해요)</h2><p class="text-[14px] leading-snug text-[var(--ink)]">조사 완료</p><p class="text-[14px] leading-snug text-[var(--ink)]">마이그레이션이 하나 있어 서버가 먼저예요.</p><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">다시 조사</button></section>
-      <section class="bg-white border border-stone-200 rounded-2xl px-4 py-3 space-y-2"><h2 class="text-[12px] text-stone-500 font-semibold">관련 작업</h2><p class="text-[14px] leading-snug text-[var(--ink)]">배포 점검표 만들기</p><span class="text-[11px] text-[var(--clay)] font-semibold">검토를 기다리고 있어요</span><div class="flex gap-2 pt-1"><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">열기</button><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">다른 주제로 옮기기</button><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">연결 해제</button></div><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">연결할 작업 찾기</button></section>
-    </main>
-    <!-- tab bar — 하단 노출 구성(tokens.md §7, 2026-12-17 개정): 채팅은 하단 첫 칸이라 「채팅」 활성 -->
-    <div class="absolute bottom-0 inset-x-0 h-[88px] bg-white/95 backdrop-blur border-t border-stone-200/60 flex items-end justify-around px-2 pb-7 z-20">
-      <button class="tab-active flex flex-col items-center gap-0.5 py-1 px-2">
-        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4V5z"/></svg>
-        <span class="text-[10px] font-semibold">채팅</span>
-      </button>
-      <button class="tab-idle flex flex-col items-center gap-0.5 py-1 px-2">
-        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
-        <span class="text-[10px] font-medium">승인</span>
-      </button>
-      <button class="tab-idle flex flex-col items-center gap-0.5 py-1 px-2">
-        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7.5 9.5l3 2.5-3 2.5M12.5 15h4"/></svg>
-        <span class="text-[10px] font-medium">세션</span>
-      </button>
-      <button class="tab-idle flex flex-col items-center gap-0.5 py-1 px-2">
-        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15L6 16z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>
-        <span class="text-[10px] font-medium">알림 기록</span>
-      </button>
-      <button class="tab-idle flex flex-col items-center gap-0.5 py-1 px-2">
-        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>
-        <span class="text-[10px] font-medium">더 보기</span>
-      </button>
-    </div>
-
-    <!-- home indicator -->
-    <div class="absolute bottom-2 left-1/2 -translate-x-1/2 z-30">
-      <div class="home-bar"></div>
-    </div>
-  </div>
-  <figcaption class="text-stone-500 text-[12px] max-w-[393px] text-center leading-relaxed">PRD-1 · AC18, AC20 — 전달 전 메모, 사전 조사, 관련 작업</figcaption>
-    </figure>
-
-  </div>
-
 </body>
 </html>

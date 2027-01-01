@@ -84,6 +84,20 @@ struct ChatFlow: Layout {
     }
 }
 
+/// As tall as what it holds, up to [cap]. Past that it scrolls, so large type
+/// leaves room for the messages.
+private struct ChatTopicBarHeight: Layout {
+    let cap: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: cap)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
 /// Where the conversation stands among its topics. Nothing at all for somebody
 /// who has none, so the general chat loses no room to it.
 struct ChatTopicBar: View {
@@ -93,52 +107,61 @@ struct ChatTopicBar: View {
     var body: some View {
         if let status = model.status,
            model.topicID != 0 || !model.topics.isEmpty || model.notice != nil || model.error != nil {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
-                if let topic = model.topic {
-                    words(topic.name, bold: true)
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier("chat.topic.title")
-                    muted(topic.line(reviews: model.reviews)).accessibilityIdentifier("chat.topic.state")
+            ChatTopicBarHeight(cap: 200) {
+                ViewThatFits(in: .vertical) {
+                    content(status)
+                    ScrollView { content(status) }
                 }
-                ChatFlow {
-                    if model.topicID != 0 {
-                        ChatTopicChip(model.elsewhere > 0 ? "전체 대화 · 새 답 \(model.elsewhere)" : "전체 대화", "chat.topic.all") {
-                            Task { await model.open(0) }
-                        }
-                    }
-                    if status.activeID != 0, status.activeID != model.topicID {
-                        ChatTopicChip("지금 주제: \(status.activeTitle.isEmpty ? "제목 만드는 중" : status.activeTitle)", "chat.topic.active") {
-                            Task { await model.open(status.activeID) }
-                        }
-                    }
-                    ChatTopicChip(
-                        "주제 목록 · 대기 \(status.waiting) · 보류 \(status.held)" + (model.unread.isEmpty ? "" : " · 새 답 \(model.unread.count)"),
-                        "chat.topic.list"
-                    ) { model.openShelf(.topics) }
-                    if let topic = model.topic {
-                        actions(topic)
-                        ChatTopicChip("자세히", "chat.topic.detail", action: onDetail)
-                    }
-                }
-                if let topic = model.topic, topic.proposesWrapUp {
-                    ChatFlow {
-                        muted("AI가 이 주제를 마무리하자고 해요.")
-                        ChatTopicChip("마무리", "chat.topic.proposal.accept") { Task { await model.setState(topic.id, .done) } }
-                        ChatTopicChip("계속하기", "chat.topic.proposal.dismiss") { Task { await model.dismissProposal(topic.id) } }
-                    }
-                }
-                if let next = model.next, next.id != model.topicID {
-                    ChatFlow {
-                        muted("다음 주제: \(next.name)")
-                        ChatTopicChip("시작", "chat.topic.next.start") { Task { await model.requestActivate(next.id) } }
-                    }
-                }
-                ChatTopicNotice(model: model)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, DesignTokens.Spacing.xl)
-            .padding(.vertical, DesignTokens.Spacing.sm)
         }
+    }
+
+    private func content(_ status: ChatTopicStatus) -> some View {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+            if let topic = model.topic {
+                words(topic.name, bold: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("chat.topic.title")
+                muted(topic.line(reviews: model.reviews)).accessibilityIdentifier("chat.topic.state")
+            }
+            ChatFlow {
+                if model.topicID != 0 {
+                    ChatTopicChip(model.elsewhere > 0 ? "전체 대화 · 새 답 \(model.elsewhere)" : "전체 대화", "chat.topic.all") {
+                        Task { await model.open(0) }
+                    }
+                }
+                if status.activeID != 0, status.activeID != model.topicID {
+                    ChatTopicChip("지금 주제: \(status.activeTitle.isEmpty ? "제목 만드는 중" : status.activeTitle)", "chat.topic.active") {
+                        Task { await model.open(status.activeID) }
+                    }
+                }
+                ChatTopicChip(
+                    "주제 목록 · 대기 \(status.waiting) · 보류 \(status.held)" + (model.unread.isEmpty ? "" : " · 새 답 \(model.unread.count)"),
+                    "chat.topic.list"
+                ) { model.openShelf(.topics) }
+                if let topic = model.topic {
+                    actions(topic)
+                    ChatTopicChip("자세히", "chat.topic.detail", action: onDetail)
+                }
+            }
+            if let topic = model.topic, topic.proposesWrapUp {
+                ChatFlow {
+                    muted("AI가 이 주제를 마무리하자고 해요.")
+                    ChatTopicChip("마무리", "chat.topic.proposal.accept") { Task { await model.setState(topic.id, .done) } }
+                    ChatTopicChip("계속하기", "chat.topic.proposal.dismiss") { Task { await model.dismissProposal(topic.id) } }
+                }
+            }
+            if let next = model.next, next.id != model.topicID {
+                ChatFlow {
+                    muted("다음 주제: \(next.name)")
+                    ChatTopicChip("시작", "chat.topic.next.start") { Task { await model.requestActivate(next.id) } }
+                }
+            }
+            ChatTopicNotice(model: model)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, DesignTokens.Spacing.xl)
+        .padding(.vertical, DesignTokens.Spacing.sm)
     }
 
     /// The moves open to a topic from the state it is in. Starting one is never implied by looking.
