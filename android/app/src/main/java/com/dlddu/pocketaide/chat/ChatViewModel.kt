@@ -417,6 +417,7 @@ class ChatViewModel(
     // Injected so a test can say what time a read happened at instead of
     // asserting against the wall clock.
     private val clock: () -> Instant = Instant::now,
+    topicStore: ChatTopicStore = InMemoryChatTopicStore(),
 ) : ViewModel() {
     private val _state = MutableStateFlow(ChatUiState())
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
@@ -473,6 +474,9 @@ class ChatViewModel(
     // conversation.
     private val _draft = MutableStateFlow(ChatDraft())
     val draft: StateFlow<ChatDraft> = _draft.asStateFlow()
+
+    /** The topics over this conversation, writing in the same composer (PRD-AI채팅 AC17~AC20). */
+    val topics = ChatTopicsModel(api, topicStore, _state, _draft) { viewModelScope }
 
     // The newest message id a read has delivered — not one appended by send,
     // which could be newer than a reply the polls have not fetched yet.
@@ -738,11 +742,29 @@ class ChatViewModel(
     /** Takes down what is being written, exactly as typed — newlines and all. */
     fun editDraft(text: String) {
         _draft.update { it.copy(text = text) }
+        topics.keepComposer()
     }
 
+    /** What the send button does where the composer is standing: a message, or a note on a topic not started. */
     fun send() {
-        viewModelScope.launch { performSendingDraft() }
+        when (topics.state.value.composes) {
+            ChatComposes.MESSAGE -> viewModelScope.launch { performSendingDraft() }
+            ChatComposes.NOTE -> topics.addNote()
+            ChatComposes.NOTHING -> Unit
+        }
     }
+
+    /** Sends this once to the general conversation, whatever topic is on screen. */
+    fun sendGeneral() {
+        viewModelScope.launch { performSendingDraft(topicId = 0L) }
+    }
+
+    fun recheckQueued() {
+        viewModelScope.launch { performRecheckQueued() }
+    }
+
+    /** Writes down where the reading stands, for when the app comes back. */
+    fun keepReading() = topics.keepReading(scrollMemory)
 
     /**
      * Sends what is in the composer and clears it only once the backend has
@@ -752,10 +774,12 @@ class ChatViewModel(
      * a send is in flight, and clearing outright would swallow whatever was
      * typed in the meantime.
      */
-    internal suspend fun performSendingDraft(): Boolean {
+    internal suspend fun performSendingDraft(topicId: Long = topics.place): Boolean {
         val sent = _draft.value.text
-        if (!performSend(sent)) return false
-        _draft.update { if (it.text == sent) it.copy(text = "") else it }
+        // The person may be writing somewhere else by the time this is answered.
+        val from = topics.place
+        if (!performSend(sent, topicId)) return false
+        topics.editComposer(from) { if (it.text == sent) it.copy(text = "") else it }
         return true
     }
 
@@ -1429,6 +1453,7 @@ class ChatViewModel(
             _state.update {
                 it.copy(hasLoaded = true, error = if (it.error == ChatError.UNREACHABLE) null else it.error)
             }
+            topics.catchUp()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1462,6 +1487,8 @@ class ChatViewModel(
     }
 
     private fun applyView(view: ChatView, merging: Boolean) {
+        // Before the messages are merged, which is what says which of them are new.
+        topics.onView(view, merging, scrollMemory)
         _state.update {
             it.copy(
                 conversation = view.conversation,
@@ -1615,7 +1642,7 @@ class ChatViewModel(
         }
     }
 
-    internal suspend fun performSend(content: String): Boolean {
+    internal suspend fun performSend(content: String, topicId: Long = topics.place): Boolean {
         val text = content.trim()
         val attached = _state.value.attachments
         // Words, photos, or both — but not nothing.
@@ -1631,16 +1658,36 @@ class ChatViewModel(
         // the answer to it as well.
         val sentTo = _state.value.conversation?.id
         val readTo = cursor ?: 0L
+        val from = topics.place
+        val ids = attached.map { it.id }
+        val key = topics.sendKey(from, topicId, text, ids)
         _state.update { it.copy(isSending = true, error = null, notice = null, attachmentError = null) }
         try {
-            when (val outcome = api.sendChatMessage(text, attached.map { it.id })) {
+            when (val outcome = api.sendChatMessage(text, ids, topicId, key)) {
                 is ChatSendOutcome.Sent -> applySent(outcome.message, sentTo)
-                is ChatSendOutcome.Queued -> applyQueued(outcome.queued, sentTo, readTo)
+                is ChatSendOutcome.Queued -> {
+                    applyQueued(outcome.queued, sentTo, readTo)
+                    if (key != null && stillOurs(_state.value, sentTo)) {
+                        topics.hold(ChatHeldSend(outcome.queued.id, key, text, ids, topicId))
+                    }
+                }
+                // Nothing on the server to point at, so the words stay here and
+                // sending them again asks about the same message.
+                ChatSendOutcome.Unconfirmed -> {
+                    _state.update { it.copy(error = ChatError.UNCONFIRMED) }
+                    return false
+                }
+                ChatSendOutcome.Canceled -> {
+                    topics.sendSettled(from)
+                    _state.update { it.copy(error = ChatError.CANCELED) }
+                    return false
+                }
             }
-            // The photos went out with the message, so the composer lets go of
-            // them — on either outcome, and whether or not the answer was still
-            // this conversation's to apply.
-            _state.update { it.copy(attachments = emptyList()) }
+            if (!stillOurs(_state.value, sentTo)) return true
+            topics.sendSettled(from)
+            // The photos went out with the message, so the composer they were
+            // on lets go of them, on either outcome.
+            topics.editComposer(from) { now -> now.copy(attachments = now.attachments.filterNot { it.id in ids }) }
             return true
         } catch (e: CancellationException) {
             throw e
@@ -1648,8 +1695,50 @@ class ChatViewModel(
             // The photos stay on the composer so the retry sends the same
             // message. The server holds the same ids, so retrying names them
             // again rather than uploading a second copy.
-            _state.update { it.copy(error = ChatError.from(e)) }
+            val why = ChatError.from(e)
+            if (why == ChatError.KEY_REUSED) topics.sendSettled(from)
+            if (why == ChatError.TOPIC_NOT_ACTIVE || why == ChatError.TOPIC_GONE) topics.topicsMoved()
+            _state.update { it.copy(error = why) }
             return false
+        } finally {
+            _state.update { it.copy(isSending = false) }
+        }
+    }
+
+    /**
+     * Asks about the waiting message again, as the very message it was: the
+     * same key with the same words, so an answer that was lost is found and
+     * nothing is sent twice. Without the key this only reads the conversation.
+     */
+    internal suspend fun performRecheckQueued() {
+        val queued = _state.value.queued ?: return
+        val held = topics.held?.takeIf { it.queuedId == queued.id }
+        if (held == null || _state.value.isSending) {
+            performSync()
+            return
+        }
+        val sentTo = _state.value.conversation?.id
+        _state.update { it.copy(isSending = true, error = null) }
+        try {
+            when (val outcome = api.sendChatMessage(held.content, held.attachmentIds, held.topicId, held.key)) {
+                is ChatSendOutcome.Sent -> {
+                    applySent(outcome.message, sentTo)
+                    _state.update { if (it.queued?.id == queued.id) it.copy(queued = null) else it }
+                    topics.hold(null)
+                }
+                is ChatSendOutcome.Queued -> _state.update {
+                    if (it.queued?.id == queued.id) it.copy(queued = outcome.queued) else it
+                }
+                ChatSendOutcome.Unconfirmed -> Unit
+                ChatSendOutcome.Canceled -> {
+                    _state.update { if (it.queued?.id == queued.id) it.copy(queued = null) else it }
+                    topics.hold(null)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _state.update { it.copy(error = ChatError.from(e)) }
         } finally {
             _state.update { it.copy(isSending = false) }
         }
@@ -1665,6 +1754,7 @@ class ChatViewModel(
      * sitting above the question it answered.
      */
     private fun applySent(message: ChatMessage, sentTo: Long?) {
+        if (stillOurs(_state.value, sentTo)) topics.merge(message)
         _state.update {
             if (!stillOurs(it, sentTo)) return@update it
             it.copy(
@@ -1676,7 +1766,7 @@ class ChatViewModel(
                 // that it is finished, so there is no reply in progress — is the
                 // word that holds, and guessing here would put the screen back to
                 // waiting for an answer that has already arrived.
-                pending = if (it.pending != null || (cursor ?: 0L) > message.id) it.pending else ChatPending(),
+                pending = if (it.pending != null || (cursor ?: 0L) > message.id) it.pending else ChatPending(topicId = message.topicId),
             )
         }
     }
@@ -1727,27 +1817,18 @@ class ChatViewModel(
     }
 
     internal suspend fun performAttach(filename: String, bytes: ByteArray?): Boolean {
-        if (bytes == null) {
-            _state.update { it.copy(attachmentError = ChatAttachmentError.UNREADABLE) }
+        val refusal = attachmentRefusal(_state.value.attachments, bytes)
+        if (bytes == null || refusal != null) {
+            _state.update { it.copy(attachmentError = refusal) }
             return false
         }
-        val current = _state.value.attachments
-        if (current.size >= CHAT_MAX_ATTACHMENTS_PER_MESSAGE) {
-            _state.update { it.copy(attachmentError = ChatAttachmentError.TOO_MANY) }
-            return false
-        }
-        if (bytes.size > CHAT_MAX_ATTACHMENT_BYTES) {
-            _state.update { it.copy(attachmentError = ChatAttachmentError.TOO_LARGE) }
-            return false
-        }
-        if (current.sumOf { it.bytes } + bytes.size > CHAT_MAX_MESSAGE_ATTACHMENT_BYTES) {
-            _state.update { it.copy(attachmentError = ChatAttachmentError.TOO_LARGE_TOGETHER) }
-            return false
-        }
+        // The photo joins the message it was picked for, even if the person has
+        // moved to another topic while it was uploading.
+        val from = topics.place
         _state.update { it.copy(isAttaching = true, attachmentError = null) }
         try {
             val saved = api.uploadChatAttachment(filename, bytes)
-            _state.update { it.copy(attachments = it.attachments + saved) }
+            topics.editComposer(from) { it.copy(attachments = it.attachments + saved) }
             return true
         } catch (e: CancellationException) {
             throw e
@@ -1769,6 +1850,7 @@ class ChatViewModel(
         // the server call is slow, and a delete that fails leaves nothing the
         // next send would name — the copy ages out on its own within a day.
         _state.update { it.copy(attachments = it.attachments.filterNot { a -> a.id == id }, attachmentError = null) }
+        topics.keepComposer()
         return try {
             api.deleteChatAttachment(id)
             true
@@ -1814,7 +1896,10 @@ class ChatViewModel(
             _state.update { it.copy(error = ChatError.from(e)) }
             return
         }
-        _state.update { it.copy(queued = null) }
+        topics.hold(null)
+        _state.update {
+            it.copy(queued = null, notice = if (queued.isUnconfirmed) CANCELED_UNCONFIRMED else it.notice)
+        }
     }
 
     internal suspend fun performRefreshPlugins() {
@@ -1897,6 +1982,8 @@ class ChatViewModel(
          * without the record reading archived yet gets the weaker sentence:
          * the request is in, and the environment is not claimed to be back.
          */
+        const val CANCELED_UNCONFIRMED = "취소했어요. 이미 접수된 메시지였다면 답이 올 수 있어요."
+
         fun archiveNotice(result: ChatArchiveResult): String {
             if (!result.archived) {
                 return "아카이브를 요청했어요. 환경 반납은 잠시 뒤 상태로 확인해 주세요. 대화는 그대로예요."

@@ -1,0 +1,431 @@
+package com.dlddu.pocketaide.chat
+
+import com.dlddu.pocketaide.api.ApiClient
+import com.dlddu.pocketaide.auth.InMemoryTokenStore
+import com.dlddu.pocketaide.auth.TokenBundle
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/** PRD-AI채팅 AC17~AC20: topics over one conversation, against the backend's own answers. */
+class ChatTopicsTest {
+    private val server = MockWebServer()
+    private val now = 1_000_000L
+    private val asked = mutableListOf<Pair<String, String>>()
+    private val answers = mutableMapOf<String, ArrayDeque<MockResponse>>()
+    private val store = InMemoryChatTopicStore()
+
+    @Before
+    fun setUp() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = synchronized(asked) {
+                val line = request.method + " " + request.path
+                asked += line to request.body.readUtf8()
+                val queue = answers[line] ?: return MockResponse().setResponseCode(599).setBody("unexpected $line")
+                if (queue.size > 1) queue.removeFirst() else queue.first()
+            }
+        }
+        server.start()
+    }
+
+    @After
+    fun tearDown() = server.shutdown()
+
+    private fun vm() = ChatViewModel(
+        ApiClient(
+            server.url("/").toString(),
+            InMemoryTokenStore(TokenBundle("access", "refresh", now + 3_600_000)),
+            clock = { now },
+        ),
+        topicStore = store,
+    )
+
+    private fun on(line: String, vararg bodies: String, code: Int = 200) {
+        answers[line] = ArrayDeque(bodies.map { MockResponse().setResponseCode(code).setBody(it) })
+    }
+
+    private fun refuse(line: String, code: Int, name: String) = on(line, """{"error":"no","code":"$name"}""", code = code)
+
+    private fun bodies(line: String): List<JsonObject> =
+        asked.filter { it.first == line }.map { Json.parseToJsonElement(it.second).jsonObject }
+
+    private fun JsonObject.text(name: String) = this[name]?.jsonPrimitive?.content
+
+    private fun message(id: Long, role: String, content: String, topic: Long = 0) =
+        """{"id":$id,"role":"$role","content":"$content","created_at":1""" + (if (topic > 0) ""","topic_id":$topic}""" else "}")
+
+    private fun chat(
+        messages: String = "",
+        active: Long = 0,
+        rev: Long = 1,
+        conversation: Long = 7,
+        pending: String = "null",
+        queued: String = "null",
+    ) = """{"conversation":{"id":$conversation,"title":"대화","session_id":"cx1"},"messages":[$messages],""" +
+        """"pending":$pending,"queued":$queued,""" +
+        """"topics":{"active_id":$active,"active_title":"진행","waiting":1,"held":0,"rev":$rev}}"""
+
+    private fun topic(id: Long, state: String, last: Long = 0) =
+        """{"id":$id,"title":"주제$id","title_source":"auto","state":"$state","position":$id,"tasks":[],""" +
+            """"note_count":0,"pending_notes":0,"last_message_id":$last,"created_at":1,"updated_at":1}"""
+
+    private fun list(vararg topics: String) = """{"topics":[${topics.joinToString(",")}]}"""
+
+    private fun page(vararg messages: String, more: String = "") = """{"messages":[${messages.joinToString(",")}]$more}"""
+
+    private val latest = "GET /api/chat?limit=${ChatViewModel.CHAT_PAGE}"
+    private val topics = "GET /api/chat/topics"
+    private val create = "POST /api/chat/topics"
+    private val send = "POST /api/chat/messages"
+    private fun messagesOf(id: Long) = "GET /api/chat/topics/$id/messages?limit=${ChatViewModel.CHAT_PAGE}"
+
+    /** Topic 1 active, 2 and 3 waiting; one message in each of the general conversation, 1 and 2. */
+    private fun serveTopics() {
+        on(latest, chat(listOf(message(1, "user", "일반"), message(2, "user", "하나", 1), message(3, "user", "둘", 2)).joinToString(","), active = 1))
+        on(topics, list(topic(1, "active", 2), topic(2, "waiting", 3), topic(3, "waiting")))
+        on("GET /api/chat/topics/1", topic(1, "active", 2))
+        on("GET /api/chat/topics/2", topic(2, "waiting", 3))
+        on(messagesOf(1), page(message(2, "user", "하나", 1)))
+        on(messagesOf(2), page(message(3, "user", "둘", 2)))
+    }
+
+    private fun shown(vm: ChatViewModel) = vm.topics.state.value.view(vm.state.value)
+
+    @Test
+    fun aServerWithoutTopicsIsAskedNothingAboutThem() = runTest {
+        on(latest, """{"conversation":{"id":7,"title":"","session_id":"cx1"},"messages":[],"pending":null,"queued":null}""")
+        on(send, """{"message":${message(1, "user", "안녕")}}""")
+        val vm = vm()
+        vm.load()
+        vm.performSend("안녕")
+
+        assertFalse(vm.topics.state.value.isOffered)
+        assertEquals(listOf(latest, send), asked.map { it.first })
+        assertEquals("""{"content":"안녕"}""", asked.last().second)
+    }
+
+    @Test
+    fun aTopicShowsOnlyItsOwnAndLookingDoesNotSwitch() = runTest {
+        serveTopics()
+        val vm = vm()
+        vm.load()
+        assertEquals(listOf(1L, 2L, 3L), shown(vm).messages.map { it.id })
+
+        vm.topics.performOpen(2)
+
+        assertEquals(listOf(3L), shown(vm).messages.map { it.id })
+        assertEquals(1L, vm.topics.state.value.status?.activeId)
+        assertTrue(asked.none { it.first.endsWith("/activate") })
+        assertEquals(ChatComposes.NOTE, vm.topics.state.value.composes)
+    }
+
+    @Test
+    fun anAnswerForSomewhereElseIsCountedNotShown() = runTest {
+        serveTopics()
+        val vm = vm()
+        vm.load()
+        vm.topics.performOpen(1)
+        on(
+            "GET /api/chat?after=3",
+            chat(
+                message(4, "assistant", "일반 답") + "," + message(5, "assistant", "하나 답", 1),
+                active = 1, pending = """{"content":"쓰는 중","started_at":1,"topic_id":2}""",
+            ),
+        )
+        vm.load()
+
+        assertEquals(listOf(2L, 5L), shown(vm).messages.map { it.id })
+        assertNull(shown(vm).pending)
+        assertEquals(1, vm.topics.state.value.elsewhere)
+        vm.topics.performOpen(0)
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L), shown(vm).messages.map { it.id })
+        assertEquals(0, vm.topics.state.value.elsewhere)
+    }
+
+    @Test
+    fun aPageOfATopicNeverHidesAGap() = runTest {
+        serveTopics()
+        on(messagesOf(1), page(message(9, "user", "새것", 1), more = ""","has_more":true,"prev_cursor":9"""))
+        on(messagesOf(1) + "&before=9", page(message(2, "user", "하나", 1), message(5, "user", "중간", 1)))
+        val vm = vm()
+        vm.load()
+        vm.topics.performOpen(1)
+        // 2 is held by the whole conversation, 5 by nobody: showing 2 over 9 would hide that.
+        assertEquals(listOf(9L), shown(vm).messages.map { it.id })
+        assertTrue(vm.topics.performLoadOlder())
+        assertEquals(listOf(2L, 5L, 9L), shown(vm).messages.map { it.id })
+    }
+
+    @Test
+    fun sendingInATopicNamesItAndAOneOffGoesToTheGeneralConversation() = runTest {
+        serveTopics()
+        on(
+            send,
+            """{"message":${message(10, "user", "가", 1)},"send":{"client_key":"k","state":"sent","replayed":false}}""",
+            """{"message":${message(11, "user", "나")},"send":{"client_key":"k","state":"sent","replayed":false}}""",
+        )
+        val vm = vm()
+        vm.load()
+        vm.topics.performOpen(1)
+        vm.editDraft("가")
+        assertTrue(vm.performSendingDraft())
+        vm.editDraft("나")
+        assertTrue(vm.performSendingDraft(topicId = 0))
+
+        val (first, second) = bodies(send)
+        assertEquals("1", first.text("topic_id"))
+        assertNull(second.text("topic_id"))
+        assertNotEquals(first.text("client_key"), second.text("client_key"))
+        assertEquals(listOf(2L, 10L), shown(vm).messages.map { it.id })
+        assertEquals("", vm.draft.value.text)
+    }
+
+    @Test
+    fun aLostAnswerIsRetriedWithTheSameKeyAcrossARestart() = runTest {
+        serveTopics()
+        on(send, "upstream", code = 502)
+        val first = vm()
+        first.load()
+        first.editDraft("중요한 말")
+        assertFalse(first.performSendingDraft())
+
+        val again = vm()
+        again.load()
+        assertEquals("중요한 말", again.draft.value.text)
+        again.performSendingDraft()
+        again.editDraft("중요한 말!")
+        again.performSendingDraft()
+
+        val keys = bodies(send).map { it.text("client_key") }
+        assertEquals(keys[0], keys[1])
+        assertNotEquals(keys[1], keys[2])
+    }
+
+    @Test
+    fun theSameWordsAfterASendOrAfterClearingAreANewMessage() = runTest {
+        serveTopics()
+        on(send, """{"message":${message(10, "user", "응")},"send":{"state":"sent"}}""")
+        val vm = vm()
+        vm.load()
+        repeat(2) {
+            vm.editDraft("응")
+            vm.performSendingDraft()
+        }
+        on(send, "upstream", code = 504)
+        vm.editDraft("응")
+        vm.performSendingDraft()
+        vm.editDraft("")
+        vm.editDraft("응")
+        vm.performSendingDraft()
+        assertEquals(4, bodies(send).map { it.text("client_key") }.toSet().size)
+    }
+
+    @Test
+    fun anUnconfirmedMessageIsAskedAboutWithItsOwnKey() = runTest {
+        serveTopics()
+        val held = """{"id":"q1","content":"둘까","queued_at":1,"state":"unconfirmed"}"""
+        on(
+            send,
+            """{"queued":$held,"send":{"state":"unconfirmed"}}""",
+            """{"message":${message(10, "user", "둘까")},"send":{"state":"sent","replayed":true}}""",
+        )
+        val vm = vm()
+        vm.load()
+        vm.editDraft("둘까")
+        assertTrue(vm.performSendingDraft())
+        assertTrue(vm.state.value.queued!!.isUnconfirmed)
+        assertFalse(vm.state.value.canSend)
+
+        vm.performRecheckQueued()
+
+        val (a, b) = bodies(send)
+        assertEquals(a, b)
+        assertNull(vm.state.value.queued)
+        assertEquals(10L, vm.state.value.messages.last().id)
+    }
+
+    @Test
+    fun anUnconfirmedAnswerWithNothingToShowKeepsTheWords() = runTest {
+        serveTopics()
+        on(send, """{"send":{"state":"unconfirmed"}}""", """{"send":{"state":"canceled"}}""")
+        val vm = vm()
+        vm.load()
+        vm.editDraft("말")
+        assertFalse(vm.performSendingDraft())
+        assertEquals(ChatError.UNCONFIRMED, vm.state.value.error)
+        assertFalse(vm.performSendingDraft())
+        assertEquals(ChatError.CANCELED, vm.state.value.error)
+        assertFalse(vm.performSendingDraft())
+
+        assertEquals("말", vm.draft.value.text)
+        val keys = bodies(send).map { it.text("client_key") }
+        assertEquals(keys[0], keys[1])
+        assertNotEquals(keys[1], keys[2])
+    }
+
+    @Test
+    fun aRefusedSendKeepsTheWordsAndTheTopic() = runTest {
+        serveTopics()
+        refuse(send, 409, "topic_not_active")
+        val vm = vm()
+        vm.load()
+        vm.topics.performOpen(1)
+        vm.editDraft("아직")
+        assertFalse(vm.performSendingDraft())
+
+        assertEquals(ChatError.TOPIC_NOT_ACTIVE, vm.state.value.error)
+        assertEquals("아직", vm.draft.value.text)
+        assertEquals(1L, vm.topics.state.value.topicId)
+    }
+
+    @Test
+    fun draftsArePerTopicAndPerConversation() = runTest {
+        serveTopics()
+        val vm = vm()
+        vm.load()
+        vm.editDraft("일반 초안")
+        vm.topics.performOpen(2)
+        assertEquals("", vm.draft.value.text)
+        vm.editDraft("둘 메모")
+        vm.topics.performOpen(0)
+        assertEquals("일반 초안", vm.draft.value.text)
+        vm.topics.performOpen(2)
+
+        val back = vm()
+        back.load()
+        assertEquals(2L, back.topics.state.value.topicId)
+        assertEquals("둘 메모", back.draft.value.text)
+
+        on("GET /api/chat?after=3", chat(conversation = 8))
+        on(latest, chat(conversation = 8))
+        back.load()
+        assertEquals(0L, back.topics.state.value.topicId)
+        assertEquals("", back.draft.value.text)
+    }
+
+    @Test
+    fun registeringFromTheComposerEmptiesItOnlyOnceSaved() = runTest {
+        serveTopics()
+        on(create, "upstream", code = 502)
+        val vm = vm()
+        vm.load()
+        vm.editDraft("나중에 볼 것")
+        vm.topics.openRegister(lifts = true, front = true)
+        assertFalse(vm.topics.performRegister())
+        assertEquals("나중에 볼 것", vm.draft.value.text)
+        assertEquals("나중에 볼 것", vm.topics.state.value.register?.note)
+
+        on(create, topic(4, "waiting"), code = 201)
+        assertTrue(vm.topics.performRegister())
+
+        val (a, b) = bodies(create)
+        assertEquals(a, b)
+        assertEquals("true", b.text("front"))
+        assertEquals("", vm.draft.value.text)
+        assertNull(vm.topics.state.value.register)
+        assertEquals(0L, vm.topics.state.value.topicId)
+    }
+
+    @Test
+    fun cancellingARegistrationLeavesTheComposerAlone() = runTest {
+        serveTopics()
+        val vm = vm()
+        vm.load()
+        vm.editDraft("쓰던 말")
+        vm.topics.openRegister(lifts = true)
+        vm.topics.cancelRegister()
+        assertEquals("쓰던 말", vm.draft.value.text)
+        assertNull(vm.topics.state.value.register)
+        assertTrue(asked.none { it.first == create })
+    }
+
+    @Test
+    fun aNoteStaysWithTheTopicAndOutOfTheConversation() = runTest {
+        serveTopics()
+        val note = "POST /api/chat/topics/2/notes"
+        on(note, topic(2, "waiting", 3), code = 201)
+        val vm = vm()
+        vm.load()
+        vm.topics.performOpen(2)
+        vm.editDraft("참고")
+        assertTrue(vm.topics.performAddNote())
+        assertEquals("참고", bodies(note).single().text("content"))
+        assertEquals("", vm.draft.value.text)
+        assertTrue(asked.none { it.first == send })
+    }
+
+    @Test
+    fun startingATopicAsksAboutTheActiveOneAndAFailureChangesNothing() = runTest {
+        serveTopics()
+        val activate = "POST /api/chat/topics/2/activate"
+        refuse(activate, 409, "topic_active_changed")
+        val vm = vm()
+        vm.load()
+        vm.topics.requestActivate(2)
+        assertEquals(1L, vm.topics.state.value.switching?.activeId)
+        assertTrue(bodies(activate).isEmpty())
+        vm.topics.cancelSwitch()
+
+        assertFalse(vm.topics.performActivate(2, 1, "held"))
+        assertEquals(ChatTopicError.ACTIVE_CHANGED, vm.topics.state.value.error)
+        assertEquals(1L, vm.topics.state.value.status?.activeId)
+        assertEquals(0L, vm.topics.state.value.topicId)
+
+        on(activate, topic(2, "active", 3))
+        on("GET /api/chat/topics/2", topic(2, "active", 3))
+        on(topics, list(topic(2, "active", 3), topic(3, "waiting"), topic(1, "held", 2)))
+        assertTrue(vm.topics.performActivate(2, 1, "held"))
+        assertEquals("1", bodies(activate).last().text("expected_active_id"))
+        assertEquals("held", bodies(activate).last().text("resolution"))
+        assertEquals(2L, vm.topics.state.value.topicId)
+        assertEquals(ChatComposes.MESSAGE, vm.topics.state.value.composes)
+    }
+
+    @Test
+    fun aStaleOrderIsPutBackAndReadAgain() = runTest {
+        serveTopics()
+        val order = "PUT /api/chat/topics/order"
+        refuse(order, 409, "topic_order_changed")
+        val vm = vm()
+        vm.load()
+        val reads = asked.count { it.first == topics }
+        assertFalse(vm.topics.performMove(3, -1))
+        assertEquals("""{"ids":[3,2]}""", asked.last { it.first == order }.second)
+        assertEquals(listOf(2L, 3L), vm.topics.state.value.waiting.map { it.id })
+        assertEquals(reads + 1, asked.count { it.first == topics })
+        assertEquals(ChatTopicError.ORDER_CHANGED, vm.topics.state.value.error)
+    }
+
+    @Test
+    fun theTopicListIsReadAgainOnlyWhenItMoved() = runTest {
+        serveTopics()
+        on("GET /api/chat?after=3", chat(active = 1, rev = 1), chat(active = 1, rev = 2))
+        val vm = vm()
+        vm.load()
+        vm.load()
+        assertEquals(1, asked.count { it.first == topics })
+        vm.load()
+        assertEquals(2, asked.count { it.first == topics })
+    }
+
+    @Test
+    fun anUnreadableBookIsAnEmptyOne() {
+        assertEquals(ChatTopicBook(), decodeChatTopicBook("{broken"))
+        val book = ChatTopicBook(topicId = 3, shelf = ChatShelf.ARCHIVE, composers = mapOf(3L to ChatComposerSave("글")))
+        assertEquals(book, decodeChatTopicBook(encodeChatTopicBook(book)))
+    }
+}
