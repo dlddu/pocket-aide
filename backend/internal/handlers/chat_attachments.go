@@ -116,7 +116,12 @@ func writeAttachmentError(w http.ResponseWriter, err error) {
 	default:
 		status, message = http.StatusInternalServerError, "첨부를 저장하지 못했습니다."
 	}
-	writeJSON(w, status, map[string]string{"error": message})
+	body := map[string]any{"error": message}
+	// Named, so the app can keep the rest of a draft and ask for these again.
+	if gone := (chat.MissingAttachments)(nil); errors.As(err, &gone) {
+		body["code"], body["attachment_ids"] = "attachments_gone", []string(gone)
+	}
+	writeJSON(w, status, body)
 }
 
 // decodeAttachmentIDs reads the ids a send named. A body that predates

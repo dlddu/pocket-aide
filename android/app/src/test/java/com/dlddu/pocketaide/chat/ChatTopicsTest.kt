@@ -172,6 +172,73 @@ class ChatTopicsTest {
         assertEquals(listOf(2L, 5L, 9L), shown(vm).messages.map { it.id })
     }
 
+    private val reaching = "limit=${ChatViewModel.REACH_PAGE}"
+
+    @Test
+    fun aReadingFurtherBackThanTheFirstPageIsReadBackTo() = runTest {
+        serveTopics()
+        on(latest, chat(message(90, "user", "새것"), active = 1).dropLast(1) + ""","has_more":true,"prev_cursor":90}""")
+        on("GET /api/chat/messages?before=90&$reaching", page(message(60, "user", "가"), more = ""","has_more":true,"prev_cursor":60"""))
+        on("GET /api/chat/messages?before=60&$reaching", page(message(40, "user", "나"), message(50, "user", "다"), more = ""","has_more":true,"prev_cursor":40"""))
+        on(messagesOf(1), page(message(80, "user", "하나", 1), more = ""","has_more":true,"prev_cursor":80"""))
+        on("GET /api/chat/topics/1/messages?$reaching&before=80", page(message(20, "user", "하나 앞", 1)))
+        val vm = vm()
+        vm.load()
+
+        assertEquals(ChatReach.FOUND, vm.reach(50))
+        assertEquals(listOf(40L, 50L, 60L, 90L), shown(vm).messages.map { it.id })
+        assertEquals(ChatReach.GONE, vm.reach(55))
+
+        vm.topics.performOpen(1)
+        assertEquals(ChatReach.FOUND, vm.reach(20))
+        assertEquals(listOf(20L, 80L), shown(vm).messages.map { it.id })
+        // Nothing older is left, so a message that is not there is gone, and nothing more is asked.
+        val before = asked.size
+        assertEquals(ChatReach.GONE, vm.reach(10))
+        assertEquals(before, asked.size)
+    }
+
+    @Test
+    fun aReadingThatCannotBeReadIsKeptForTheNextVisit() = runTest {
+        serveTopics()
+        on(messagesOf(1), page(message(80, "user", "하나", 1), more = ""","has_more":true,"prev_cursor":80"""))
+        val older = "GET /api/chat/topics/1/messages?$reaching&before=80"
+        on(older, "down", code = 503)
+        val vm = vm()
+        vm.load()
+        vm.topics.performOpen(1)
+        assertEquals(ChatReach.MISSED, vm.reach(20))
+        assertEquals(listOf(80L), shown(vm).messages.map { it.id })
+
+        vm.topics.memory(1, vm.scrollMemory).missed = ChatScrollAnchor(20, 7)
+        vm.keepReading()
+        val again = vm()
+        again.load()
+        assertEquals(ChatScrollAnchor(20, 7), again.topics.memory(1, again.scrollMemory).anchor)
+        on(older, page(message(20, "user", "하나 앞", 1)))
+        // The conversation's own page brought 2, and between it and 80 is what nobody has read.
+        assertEquals(listOf(80L), shown(again).messages.map { it.id })
+        assertEquals(ChatReach.FOUND, again.reach(20))
+    }
+
+    @Test
+    fun readingTheTopicAgainDoesNotStrandAPageBeingRead() = runTest {
+        serveTopics()
+        on(messagesOf(1), page(message(80, "user", "하나", 1), more = ""","has_more":true,"prev_cursor":80"""))
+        answers[messagesOf(1) + "&before=80"] =
+            ArrayDeque(listOf(MockResponse().setBody(page(message(20, "user", "하나 앞", 1))).setBodyDelay(300, java.util.concurrent.TimeUnit.MILLISECONDS)))
+        val vm = vm()
+        vm.load()
+        vm.topics.performOpen(1)
+        val older = launch(start = CoroutineStart.UNDISPATCHED) { vm.topics.performLoadOlder() }
+        on("GET /api/chat?after=3", chat(active = 1, rev = 2))
+        vm.load()
+        older.join()
+
+        assertFalse(shown(vm).isLoadingOlder)
+        assertEquals(listOf(20L, 80L), shown(vm).messages.map { it.id })
+    }
+
     @Test
     fun sendingInATopicNamesItAndAOneOffGoesToTheGeneralConversation() = runTest {
         serveTopics()
@@ -292,6 +359,65 @@ class ChatTopicsTest {
         assertEquals(ChatError.TOPIC_NOT_ACTIVE, vm.state.value.error)
         assertEquals("아직", vm.draft.value.text)
         assertEquals(1L, vm.topics.state.value.topicId)
+    }
+
+    private fun file(id: String) = ChatAttachment(id, "$id.png", "png", 10, "h$id")
+
+    private val gone = """{"error":"첨부를 찾을 수 없습니다.","code":"attachments_gone","attachment_ids":["old"]}"""
+
+    @Test
+    fun anExpiredFileIsNamedAndTheRestOfTheDraftStaysAcrossARestart() = runTest {
+        serveTopics()
+        on(send, gone, code = 404)
+        val first = vm()
+        first.load()
+        first.topics.performOpen(1)
+        first.editDraft("사진 두 장")
+        first.topics.editComposer(1) { it.copy(attachments = listOf(file("old"), file("new"))) }
+        assertFalse(first.performSendingDraft())
+        assertEquals(ChatError.ATTACHMENT_GONE, first.state.value.error)
+
+        val vm = vm()
+        vm.load()
+        assertEquals("사진 두 장", vm.draft.value.text)
+        assertEquals(listOf("old" to true, "new" to false), vm.state.value.attachments.map { it.id to it.gone })
+        // It is not asked for again until the person has dealt with it.
+        assertFalse(vm.performSendingDraft())
+        assertEquals(1, bodies(send).size)
+
+        on("DELETE /api/chat/attachments/old", "", code = 404)
+        vm.performRemoveAttachment("old")
+        on(send, """{"message":${message(10, "user", "사진 두 장", 1)},"send":{"client_key":"k","state":"sent","replayed":false}}""")
+        assertTrue(vm.performSendingDraft())
+        val (refused, sent) = bodies(send)
+        assertEquals("[\"new\"]", sent["attachment_ids"].toString())
+        assertNotEquals(refused.text("client_key"), sent.text("client_key"))
+        assertEquals(emptyList<ChatAttachment>(), vm.state.value.attachments)
+    }
+
+    @Test
+    fun anExpiredFileOnANoteOrARegistrationIsNamedToo() = runTest {
+        serveTopics()
+        on("POST /api/chat/topics/2/notes", gone, code = 404)
+        on(create, gone, code = 404)
+        val vm = vm()
+        vm.load()
+        vm.topics.performOpen(2)
+        vm.editDraft("메모")
+        vm.topics.editComposer(2) { it.copy(attachments = listOf(file("old"), file("new"))) }
+        vm.topics.openRegister(lifts = true)
+        assertFalse(vm.topics.performRegister())
+        assertEquals(listOf(true, false), vm.topics.state.value.register?.attachments?.map { it.gone })
+        assertEquals(listOf(true, false), vm.state.value.attachments.map { it.gone })
+        assertFalse(vm.topics.performRegister())
+        assertEquals(1, bodies(create).size)
+
+        vm.topics.cancelRegister()
+        vm.topics.editComposer(2) { it.copy(attachments = listOf(file("old"), file("new"))) }
+        assertFalse(vm.topics.performAddNote())
+        assertEquals(ChatTopicError.ATTACHMENT_GONE, vm.topics.state.value.error)
+        assertEquals("메모", vm.draft.value.text)
+        assertEquals(listOf(true, false), vm.state.value.attachments.map { it.gone })
     }
 
     @Test

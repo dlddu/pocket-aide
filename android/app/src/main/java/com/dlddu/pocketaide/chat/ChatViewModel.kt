@@ -12,6 +12,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -72,7 +74,10 @@ data class ChatUiState(
 
     // Sending while a reply is in progress queues instead of failing (server
     // decides), so only an already-queued message blocks the composer.
-    val canSend: Boolean get() = hasLoaded && !isSending && queued == null && !waitsElsewhere && !isRefreshing && !isAttaching
+    val canSend: Boolean get() = hasLoaded && !isSending && queued == null && !waitsElsewhere && !isRefreshing && !isAttaching && !hasGoneAttachments
+
+    /** A file the server no longer has goes nowhere, so it has to be taken off or picked again first. */
+    val hasGoneAttachments: Boolean get() = attachments.any { it.gone }
 
     /** A message is sendable with words, with photos, or with both. */
     fun hasSomethingToSend(draft: String): Boolean = draft.isNotBlank() || attachments.isNotEmpty()
@@ -1537,7 +1542,7 @@ class ChatViewModel(
      * for a gap, a repeat, or a reordering: the retry of a page whose answer
      * never arrived is the same page, and applying it twice is applying it once.
      */
-    internal suspend fun performLoadOlder(): Boolean {
+    internal suspend fun performLoadOlder(limit: Int = CHAT_PAGE): Boolean {
         val state = _state.value
         if (!state.canLoadOlder) return false
         val mine = ++olderReadSeq
@@ -1547,7 +1552,7 @@ class ChatViewModel(
         // taken away and given back.
         _state.update { it.copy(isLoadingOlder = true, olderError = null) }
         return try {
-            val page = api.chatMessagesBefore(from, CHAT_PAGE)
+            val page = api.chatMessagesBefore(from, limit)
             // A page that lost its race belongs to a conversation the screen
             // has left, or to a cursor it has already read past.
             if (mine != olderReadSeq) return false
@@ -1573,6 +1578,24 @@ class ChatViewModel(
             _state.update { it.copy(isLoadingOlder = false, olderError = ChatError.from(e)) }
             false
         }
+    }
+
+    /**
+     * Reads back until the list on screen reaches [messageId], where a reading
+     * was left, in pages larger than a tap asks for and only so many of them.
+     */
+    internal suspend fun reach(messageId: Long): ChatReach {
+        val topicId = topics.place
+        repeat(REACH_PAGES + 1) { turn ->
+            val shown = combine(state, topics.state) { chat, t -> if (t.topicId == topicId) t.view(chat) else null }
+                .first { it == null || !it.isLoadingOlder } ?: return ChatReach.MISSED
+            if (shown.messages.any { it.id == messageId }) return ChatReach.FOUND
+            val passed = shown.messages.firstOrNull().let { it == null || it.id < messageId }
+            if (passed || !shown.hasOlder || turn == REACH_PAGES) return ChatReach.GONE
+            val read = if (topicId == 0L) performLoadOlder(REACH_PAGE) else topics.performLoadOlder(REACH_PAGE)
+            if (!read) return ChatReach.MISSED
+        }
+        return ChatReach.GONE
     }
 
     // Reads right away instead of waiting for the next poll tick, and reads the
@@ -1702,6 +1725,7 @@ class ChatViewModel(
             // message. The server holds the same ids, so retrying names them
             // again rather than uploading a second copy.
             val why = ChatError.from(e)
+            topics.markGone(from, goneAttachments(e))
             if (why == ChatError.KEY_REUSED) topics.sendSettled(from)
             if (why == ChatError.TOPIC_NOT_ACTIVE || why == ChatError.TOPIC_GONE) topics.topicsMoved()
             _state.update { it.copy(error = why) }
@@ -1972,6 +1996,10 @@ class ChatViewModel(
         // fetch — and small enough that it is a page rather than the history
         // (PRD-AI채팅.AC1, 2026-11-28 개정). The backend caps it at 200.
         const val CHAT_PAGE = 30
+
+        /** The most one read of messages may ask for, and how many of them a restored reading may take. */
+        internal const val REACH_PAGE = 200
+        internal const val REACH_PAGES = 10
 
         const val REPLY_POLL_MILLIS = 1_500L
         const val IDLE_POLL_MILLIS = 15_000L

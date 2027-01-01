@@ -401,7 +401,7 @@ internal fun ChatTopicRegisterSheet(state: ChatTopicsUiState, model: ChatTopicsM
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("chat.register.error"),
                 )
             }
-            SheetPrimaryButton(AREA, if (state.isSaving) "저장 중" else "등록", !state.isSaving && !form.isEmpty, "chat.register.save") {
+            SheetPrimaryButton(AREA, if (state.isSaving) "저장 중" else "등록", !state.isSaving && !form.isEmpty && form.attachments.none { it.gone }, "chat.register.save") {
                 model.register()
             }
             Chip("취소", tag = "chat.register.cancel", onClick = model::cancelRegister)

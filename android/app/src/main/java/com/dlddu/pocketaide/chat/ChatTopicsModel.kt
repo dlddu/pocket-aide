@@ -109,6 +109,7 @@ class ChatTopicsModel internal constructor(
     private var isStale = true
     private var listSeq = 0L
     private var openSeq = 0L
+    private var detailSeq = 0L
     private var searchSeq = 0L
 
     /** Where the composer's words belong: the topic on screen, or 0. */
@@ -129,7 +130,7 @@ class ChatTopicsModel internal constructor(
         write { b ->
             b.copy(
                 anchors = b.anchors - all.keys + all.mapNotNull { (id, memory) ->
-                    memory.anchor?.let { id to ChatScrollSave(it.messageId, it.offset) }
+                    (memory.anchor ?: memory.missed)?.let { id to ChatScrollSave(it.messageId, it.offset) }
                 },
             )
         }
@@ -159,6 +160,8 @@ class ChatTopicsModel internal constructor(
         owner = conversationId
         book = store.load(conversationId)
         memories.clear()
+        if (moved) general.anchor = null
+        general.missed = null
         book.anchors.forEach { (id, at) -> memory(id, general).anchor = ChatScrollAnchor(at.messageId, at.offset) }
         openSeq++
         listSeq++
@@ -249,20 +252,26 @@ class ChatTopicsModel internal constructor(
         markSeen()
     }
 
+    /**
+     * Reads the topic again, and its newest messages too when [whole]. Only a
+     * whole read takes the place of a read of its messages in flight: a poll
+     * that only wants the topic must not leave one unanswered.
+     */
     private suspend fun readTopic(topicId: Long, whole: Boolean) {
-        val mine = ++openSeq
+        val mine = if (whole) ++openSeq else openSeq
+        val detail = ++detailSeq
         if (whole) _state.update { it.copy(page = it.page.copy(isLoading = true, error = null)) }
         try {
             val topic = api.chatTopic(topicId)
-            if (mine != openSeq) return
-            _state.update { it.copy(detail = topic) }
+            if (detail == detailSeq && place == topicId) _state.update { it.copy(detail = topic) }
             if (whole) {
+                if (mine != openSeq) return
                 val read = api.chatTopicMessages(topicId, 0, ChatViewModel.CHAT_PAGE)
                 if (mine != openSeq) return
                 _state.update {
                     it.copy(
                         page = ChatTopicPage(
-                            messages = it.page.messages.merging(read.messages),
+                            messages = it.page.reaching(read).merging(read.messages),
                             hasOlder = read.hasMore,
                             olderCursor = if (read.hasMore) read.prevCursor else 0,
                             isRead = true,
@@ -274,8 +283,12 @@ class ChatTopicsModel internal constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (!whole) {
+                if (detail == detailSeq) isStale = true
+                return
+            }
             if (mine != openSeq) return
-            if (whole) isStale = true
+            isStale = true
             _state.update { it.copy(page = it.page.copy(isLoading = false, error = ChatError.from(e))) }
         }
     }
@@ -284,7 +297,7 @@ class ChatTopicsModel internal constructor(
         scope().launch { performLoadOlder() }
     }
 
-    internal suspend fun performLoadOlder(): Boolean {
+    internal suspend fun performLoadOlder(limit: Int = ChatViewModel.CHAT_PAGE): Boolean {
         val s = _state.value
         if (s.topicId == 0L || s.page.isLoading) return false
         if (!s.page.hasOlder) {
@@ -294,7 +307,7 @@ class ChatTopicsModel internal constructor(
         val mine = ++openSeq
         _state.update { it.copy(page = it.page.copy(isLoading = true, error = null)) }
         return try {
-            val read = api.chatTopicMessages(s.topicId, s.page.olderCursor, ChatViewModel.CHAT_PAGE)
+            val read = api.chatTopicMessages(s.topicId, s.page.olderCursor, limit)
             if (mine != openSeq) return false
             _state.update {
                 it.copy(
@@ -423,7 +436,7 @@ class ChatTopicsModel internal constructor(
 
     internal suspend fun performRegister(): Boolean {
         val form = _state.value.register ?: return false
-        if (_state.value.isSaving) return false
+        if (_state.value.isSaving || form.attachments.any { it.gone }) return false
         if (form.isEmpty) {
             _state.update { it.copy(registerError = ChatTopicError.EMPTY.message) }
             return false
@@ -454,7 +467,9 @@ class ChatTopicsModel internal constructor(
         } catch (e: Exception) {
             val why = ChatTopicError.from(e)
             if (why == ChatTopicError.KEY_REUSED) write { it.withoutKey(TOPIC_SLOT) }
-            setRegister(form)
+            val gone = goneAttachments(e)
+            setRegister(form.copy(attachments = form.attachments.marking(gone)))
+            form.from?.let { markGone(it, gone) }
             _state.update { it.copy(registerError = why.message) }
             false
         } finally {
@@ -507,10 +522,10 @@ class ChatTopicsModel internal constructor(
         val topicId = place
         val text = draft.value.text
         val files = chat.value.attachments.map { it.id }
-        if (_state.value.composes != ChatComposes.NOTE || _state.value.isActing || chat.value.isAttaching) return false
+        if (_state.value.composes != ChatComposes.NOTE || _state.value.isActing || chat.value.isAttaching || chat.value.hasGoneAttachments) return false
         if (text.isBlank() && files.isEmpty()) return false
         val key = key(noteSlot(topicId), said(text, files.joinToString(",")))
-        return act(onRefused = { if (it == ChatTopicError.KEY_REUSED) write { b -> b.withoutKey(noteSlot(topicId)) } }) {
+        return act(onRefused = { if (it == ChatTopicError.KEY_REUSED) write { b -> b.withoutKey(noteSlot(topicId)) } }, place = topicId) {
             val topic = api.addChatTopicNote(topicId, text.trim(), files, key)
             write { it.withoutKey(noteSlot(topicId)) }
             editComposer(topicId) { now ->
@@ -636,8 +651,13 @@ class ChatTopicsModel internal constructor(
 
     fun dismissNotice() = _state.update { it.copy(notice = null, error = null) }
 
+    /** Marks what the server no longer has among the files held in [place]. Everything else there stays. */
+    internal fun markGone(place: Long, gone: Set<String>) {
+        if (gone.isNotEmpty()) editComposer(place) { it.copy(attachments = it.attachments.marking(gone)) }
+    }
+
     /** One topic action at a time. A refusal that says the topics moved reads them again. */
-    private suspend fun act(onRefused: (ChatTopicError) -> Unit = {}, call: suspend () -> Unit): Boolean {
+    private suspend fun act(onRefused: (ChatTopicError) -> Unit = {}, place: Long? = null, call: suspend () -> Unit): Boolean {
         _state.update { it.copy(isActing = true, error = null, notice = null) }
         return try {
             call()
@@ -647,6 +667,7 @@ class ChatTopicsModel internal constructor(
         } catch (e: Exception) {
             val why = ChatTopicError.from(e)
             onRefused(why)
+            if (place != null) markGone(place, goneAttachments(e))
             if (why.rereadsTopics || why.isUncertain) isStale = true
             _state.update { it.copy(error = why) }
             false
@@ -664,12 +685,19 @@ class ChatTopicsModel internal constructor(
     }
 }
 
+/** What is held that [newest] joins up with; the rest would be shown over a hole. */
+private fun ChatTopicPage.reaching(newest: ChatMessagePage): List<ChatMessage> {
+    val from = newest.messages.firstOrNull()?.id ?: return messages
+    return if (newest.hasMore && (messages.lastOrNull()?.id ?: from) < from) emptyList() else messages
+}
+
 /**
  * This page with what the conversation's reads brought for the same topic.
  * Older messages than the page reaches are left for it to page back to: taking
  * them would leave a hole nobody could see.
  */
 internal fun ChatTopicPage.merging(topicId: Long, newer: List<ChatMessage>): ChatTopicPage {
+    if (!isRead) return this
     val from = if (hasOlder || isLoading) messages.firstOrNull()?.id ?: Long.MAX_VALUE else 0L
     val mine = newer.filter { it.topicId == topicId && it.id >= from }
     return if (mine.isEmpty()) this else copy(messages = messages.merging(mine))

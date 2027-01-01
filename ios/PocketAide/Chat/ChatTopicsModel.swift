@@ -54,6 +54,7 @@ final class ChatTopicsModel: ObservableObject {
     private var isSwapping = false
     private var listSeq = 0
     private var openSeq = 0
+    private var detailSeq = 0
     private var searchSeq = 0
     private var tasksSeq = 0
 
@@ -223,28 +224,42 @@ final class ChatTopicsModel: ObservableObject {
         markSeen()
     }
 
+    /// Reads the topic again, and its newest messages too when `whole`. Only a
+    /// whole read takes the place of a read of its messages in flight: a poll
+    /// that only wants the topic must not leave one unanswered.
     private func readTopic(_ id: Int64, whole: Bool) async {
         guard let api else { return }
-        openSeq += 1
-        let mine = openSeq
         if whole {
+            openSeq += 1
             page.isLoading = true
             page.error = nil
         }
+        let mine = openSeq
+        detailSeq += 1
+        let asked = detailSeq
         do {
             let topic = try await api.chatTopic(id)
-            guard mine == openSeq else { return }
-            detail = topic
+            if asked == detailSeq, topicID == id { detail = topic }
             if whole {
+                guard mine == openSeq else { return }
                 let read = try await api.chatTopicMessages(id, before: 0, limit: ChatViewModel.pageSize)
                 guard mine == openSeq else { return }
+                // What is held and does not join up with this page would be shown over a hole.
+                if read.hasMore == true, let from = read.messages.first?.id, let held = page.messages.last?.id, held < from {
+                    page.messages = []
+                }
                 take(read)
+                page.isRead = true
                 page.merge(chat?.messages ?? [], topicID: id)
             }
             markSeen()
         } catch {
+            guard whole else {
+                if asked == detailSeq { isStale = true }
+                return
+            }
             guard mine == openSeq else { return }
-            if whole { isStale = true }
+            isStale = true
             page.isLoading = false
             if !(error is CancellationError) { page.error = ChatError(error) }
         }
@@ -258,7 +273,7 @@ final class ChatTopicsModel: ObservableObject {
     }
 
     @discardableResult
-    func loadOlder() async -> Bool {
+    func loadOlder(limit: Int = ChatViewModel.pageSize) async -> Bool {
         guard let api, topicID != 0, !page.isLoading else { return false }
         guard page.hasOlder else {
             await readTopic(topicID, whole: true)
@@ -269,7 +284,7 @@ final class ChatTopicsModel: ObservableObject {
         page.isLoading = true
         page.error = nil
         do {
-            let read = try await api.chatTopicMessages(topicID, before: page.olderCursor, limit: ChatViewModel.pageSize)
+            let read = try await api.chatTopicMessages(topicID, before: page.olderCursor, limit: limit)
             guard mine == openSeq else { return false }
             take(read)
             return true
@@ -389,7 +404,7 @@ final class ChatTopicsModel: ObservableObject {
 
     @discardableResult
     func saveRegister() async -> Bool {
-        guard let api, let form = register, !isSaving else { return false }
+        guard let api, let form = register, !isSaving, !form.attachments.contains(where: \.isGone) else { return false }
         guard !form.isEmpty else {
             registerError = ChatTopicError.empty.message
             return false
@@ -419,6 +434,12 @@ final class ChatTopicsModel: ObservableObject {
             let why = ChatTopicError(error)
             if why == .keyReused { write { $0.keys["topic"] = nil } }
             registerError = why.message
+            let gone = goneChatAttachments(error)
+            if !gone.isEmpty, var now = register {
+                now.attachments.mark(gone: gone)
+                setRegister(now)
+            }
+            if let from = form.from { markGone(from, gone) }
             return false
         }
     }
@@ -453,13 +474,13 @@ final class ChatTopicsModel: ObservableObject {
     /// Leaves what the composer holds on a topic that has not started. It is not sent to the conversation.
     @discardableResult
     func addNote() async -> Bool {
-        guard let chat, composes == .note, !isActing, !chat.isAttaching, chat.hasSomethingToSend(chat.draft.text) else { return false }
+        guard let chat, composes == .note, !isActing, !chat.isAttaching, !chat.hasGoneAttachments, chat.hasSomethingToSend(chat.draft.text) else { return false }
         let place = topicID
         let text = chat.draft.text
         let ids = chat.attachments.map(\.id)
         let slot = "note:\(place)"
         let key = key(slot, [text, ids.joined(separator: ",")])
-        let done = await act { api in
+        let done = await act(holding: place) { api in
             let topic = try await api.addChatTopicNote(
                 place, content: text.trimmingCharacters(in: .whitespacesAndNewlines), attachmentIds: ids, clientKey: key
             )
@@ -588,9 +609,14 @@ final class ChatTopicsModel: ObservableObject {
         error = nil
     }
 
+    /// Marks what the server no longer has among the files held in `place`. Everything else there stays.
+    func markGone(_ place: Int64, _ gone: Set<String>) {
+        if !gone.isEmpty { editComposer(place) { $0.attachments.mark(gone: gone) } }
+    }
+
     /// One topic action at a time. Any refusal reads the topics again, since it may mean they moved.
     @discardableResult
-    private func act(_ call: @escaping (APIClient) async throws -> Void) async -> Bool {
+    private func act(holding place: Int64? = nil, _ call: @escaping (APIClient) async throws -> Void) async -> Bool {
         guard let api else { return false }
         isActing = true
         error = nil
@@ -601,6 +627,7 @@ final class ChatTopicsModel: ObservableObject {
             return true
         } catch {
             isStale = true
+            if let place { markGone(place, goneChatAttachments(error)) }
             if !(error is CancellationError) { self.error = ChatTopicError(error) }
             return false
         }

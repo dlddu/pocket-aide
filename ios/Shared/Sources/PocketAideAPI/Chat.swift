@@ -275,6 +275,7 @@ public enum ChatError: Hashable, Sendable {
     case keyReused
     case unconfirmed
     case canceled
+    case attachmentGone
 
     public static let maxMessageBytes = 16 * 1024
 
@@ -310,6 +311,7 @@ public enum ChatError: Hashable, Sendable {
         case .queueFull: return "이미 기다리는 메시지가 있어요. 그 메시지가 나간 뒤에 다시 보내 주세요."
         case .keyReused: return "보낸 내용이 바뀌어 보내지 않았어요. 다시 보내 주세요."
         case .unconfirmed: return "메시지가 접수됐는지 확인하지 못했어요. 그대로 다시 보내면 같은 메시지로 확인하고 두 번 보내지 않아요."
+        case .attachmentGone: return "보관 기한이 지난 첨부가 있어 보내지 않았어요. 표시된 첨부를 빼거나 다시 골라 주세요. 글과 다른 첨부는 그대로예요."
         case .canceled: return "취소한 메시지라 보내지 않았어요. 보내려면 다시 눌러 주세요."
         }
     }
@@ -318,6 +320,7 @@ public enum ChatError: Hashable, Sendable {
         let codes: [(String, ChatError)] = [
             ("topic_not_active", .topicNotActive), ("topic_not_found", .topicGone),
             ("queue_full", .queueFull), ("client_key_reused", .keyReused),
+            ("attachments_gone", .attachmentGone),
         ]
         return codes.first { body.contains("\"\($0.0)\"") }?.1
     }
@@ -471,9 +474,13 @@ public struct ChatAttachment: Codable, Hashable, Identifiable, Sendable {
     public let bytes: Int64
     public let sha256: String
     public let createdAt: Int64
+    /// The server no longer has it, so it has to be picked again. Only this device writes it.
+    public var gone: Bool?
+
+    public var isGone: Bool { gone == true }
 
     enum CodingKeys: String, CodingKey {
-        case id, filename, kind, bytes, sha256
+        case id, filename, kind, bytes, sha256, gone
         case createdAt = "created_at"
     }
 
@@ -484,6 +491,23 @@ public struct ChatAttachment: Codable, Hashable, Identifiable, Sendable {
         self.bytes = bytes
         self.sha256 = sha256
         self.createdAt = createdAt
+    }
+}
+
+/// The files a refused request named that the server no longer has. Nothing of that request was taken.
+public func goneChatAttachments(_ error: Error) -> Set<String> {
+    struct Gone: Decodable {
+        let code: String
+        let attachment_ids: [String]
+    }
+    guard case let .badStatus(_, body)? = error as? APIError,
+          let named = try? JSONDecoder().decode(Gone.self, from: Data(body.utf8)), named.code == "attachments_gone" else { return [] }
+    return Set(named.attachment_ids)
+}
+
+public extension [ChatAttachment] {
+    mutating func mark(gone: Set<String>) {
+        for at in indices where gone.contains(self[at].id) { self[at].gone = true }
     }
 }
 

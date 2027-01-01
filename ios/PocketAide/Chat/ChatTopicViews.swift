@@ -313,7 +313,7 @@ struct ChatTopicRegisterSheet<Attach: View>: View {
                 }
                 Section("첨부") {
                     ForEach(model.register?.attachments ?? []) { file in
-                        Button("\(file.filename) · \(formatAttachmentSize(file.bytes)) ×") {
+                        Button("\(file.filename) · \(file.isGone ? "기한이 지나 다시 골라 주세요" : formatAttachmentSize(file.bytes)) ×") {
                             model.editRegister { $0.attachments.removeAll { $0.id == file.id } }
                         }
                         .accessibilityLabel("첨부 제거: \(file.filename)")

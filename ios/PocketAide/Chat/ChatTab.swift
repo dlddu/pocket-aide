@@ -19,6 +19,8 @@ struct ChatTab: View {
     /// The message at the top of what is on screen, which is where a reading is taken up again.
     @State private var topMessage: Int64?
     @State private var olderAnchor: Int64?
+    /// Where a reading further back than the first page goes once the list holds it.
+    @State private var reachedMessage: Int64?
     // The three pick paths' presentation, and the photo-library selection the
     // picker writes back. These stay here, unlike the draft: they are the
     // sheet's state, and a half-open picker is not something to carry across
@@ -328,6 +330,11 @@ struct ChatTab: View {
                         follow(proxy)
                     }
                 }
+                .onChange(of: reachedMessage) { _, reached in
+                    guard let reached else { return }
+                    proxy.scrollTo(reached, anchor: .top)
+                    reachedMessage = nil
+                }
                 .onChange(of: viewModel.shownPending) { _, _ in follow(proxy) }
                 // A message held for after the reply is the newest thing on
                 // screen, so following the end (AC9) covers it too.
@@ -365,11 +372,28 @@ struct ChatTab: View {
         return olderAnchor
     }
 
-    /// Stands where this topic's reading was left, if that message is on screen again.
+    /// Stands where the reading here was left, reading back to it when the first page does not hold it.
     private func takeUpReading(_ proxy: ScrollViewProxy) -> Bool {
-        guard let anchor = topics.anchor, viewModel.shownMessages.contains(where: { $0.id == anchor }) else { return false }
+        guard let anchor = topics.anchor, !viewModel.shownMessages.isEmpty else { return false }
         followsLatest = false
-        proxy.scrollTo(anchor, anchor: .top)
+        if viewModel.shownMessages.contains(where: { $0.id == anchor }) {
+            proxy.scrollTo(anchor, anchor: .top)
+            return true
+        }
+        let place = topics.topicID
+        Task {
+            let reached = await viewModel.reach(anchor)
+            // Somebody who moved on meanwhile, to another place or by scrolling, stays where they are.
+            guard place == topics.topicID, topics.anchor == anchor, !followsLatest else { return }
+            if reached == .found {
+                reachedMessage = anchor
+                return
+            }
+            // A position that could not be read stays written down for the next visit.
+            if reached == .gone { topics.keepReading(at: nil) }
+            followsLatest = true
+            follow(proxy)
+        }
         return true
     }
 
@@ -680,9 +704,11 @@ struct ChatTab: View {
             Task { await viewModel.removeAttachment(id: attachment.id) }
         } label: {
             HStack(spacing: DesignTokens.Spacing.xs) {
-                Text("\(attachment.filename) · \(attachment.kind.uppercased()) · \(formatAttachmentSize(attachment.bytes))")
+                Text(attachment.isGone
+                    ? "\(attachment.filename) · 기한이 지나 다시 골라 주세요"
+                    : "\(attachment.filename) · \(attachment.kind.uppercased()) · \(formatAttachmentSize(attachment.bytes))")
                     .font(DesignTokens.Typography.font(size: DesignTokens.Typography.captionSm))
-                    .foregroundStyle(DesignTokens.Color.ink(area).opacity(0.75))
+                    .foregroundStyle(attachment.isGone ? DesignTokens.StatusColor.failure : DesignTokens.Color.ink(area).opacity(0.75))
                 Text("×")
                     .font(DesignTokens.Typography.font(size: DesignTokens.Typography.captionSm, weight: .bold))
                     .foregroundStyle(DesignTokens.Color.ink(area))
@@ -693,7 +719,7 @@ struct ChatTab: View {
             .overlay(Capsule().stroke(DesignTokens.Color.rule(area), lineWidth: 1))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("첨부 제거: \(attachment.filename)")
+        .accessibilityLabel((attachment.isGone ? "기한이 지난 첨부 제거: " : "첨부 제거: ") + attachment.filename)
         .accessibilityIdentifier("chat.composer.attachment.\(attachment.id)")
     }
 
@@ -715,7 +741,7 @@ struct ChatTab: View {
     private var canCompose: Bool {
         switch topics.composes {
         case .message: return viewModel.canSend
-        case .note: return !viewModel.isAttaching && !topics.isActing
+        case .note: return !viewModel.isAttaching && !topics.isActing && !viewModel.hasGoneAttachments
         case .nothing: return false
         }
     }

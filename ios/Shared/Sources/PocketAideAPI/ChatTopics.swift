@@ -178,7 +178,7 @@ public enum ChatTopicError: Hashable, Sendable {
                 ("topic_not_found", .notFound), ("topic_state", .stateChanged),
                 ("topic_active_changed", .activeChanged), ("topic_resolution_required", .activeChanged),
                 ("topic_investigation_active", .investigating), ("task_not_found", .taskNotFound),
-                ("topic_task_moved", .taskMoved), ("tasks_unavailable", .tasksUnavailable),
+                ("attachments_gone", .attachmentGone), ("topic_task_moved", .taskMoved), ("tasks_unavailable", .tasksUnavailable),
             ]
             if let named = codes.first(where: { body.contains("\"\($0.0)\"") }) {
                 self = named.1
@@ -202,7 +202,7 @@ public enum ChatTopicError: Hashable, Sendable {
         case .keyReused: return "저장하던 내용이 바뀌어 저장하지 않았어요. 다시 저장해 주세요."
         case .tooLarge: return "내용이 너무 길어요. 16 KB 이하로 줄여 주세요."
         case .tooManyFiles: return "첨부가 너무 많아요. 개수나 용량을 줄여 주세요."
-        case .attachmentGone: return "첨부를 찾지 못했어요. 첨부를 빼고 다시 넣어 주세요."
+        case .attachmentGone: return "보관 기한이 지난 첨부가 있어 저장하지 않았어요. 표시된 첨부를 빼거나 다시 골라 주세요. 글과 다른 첨부는 그대로예요."
         case .orderChanged: return "그 사이 대기 순서가 바뀌었어요. 새 순서를 불러왔으니 다시 옮겨 주세요."
         case .notFound: return "이 주제를 찾지 못했어요."
         case .stateChanged: return "그 사이 주제 상태가 바뀌었어요. 지금 상태를 다시 불러왔어요."
@@ -477,6 +477,7 @@ public struct ChatTopicPage: Sendable {
     public var hasOlder = false
     public var olderCursor: Int64 = 0
     public var isLoading = false
+    public var isRead = false
     public var error: ChatError?
 
     public init() {}
@@ -485,6 +486,7 @@ public struct ChatTopicPage: Sendable {
     /// Older messages than the page reaches are left for it to page back to:
     /// taking them would leave a hole nobody could see.
     public mutating func merge(_ newer: [ChatMessage], topicID: Int64) {
+        guard isRead else { return }
         let from = hasOlder || isLoading ? messages.first?.id ?? .max : 0
         let mine = newer.filter { $0.topicID == topicID && $0.id >= from }
         if !mine.isEmpty { messages = messages.merging(mine) }

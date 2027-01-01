@@ -1,6 +1,15 @@
 import Foundation
 import PocketAideAPI
 
+/// What came of reading back to where a reading was left.
+enum ChatReach {
+    case found
+    /// The message is not there any more, or is further back than is worth reading.
+    case gone
+    /// It could not be read this time.
+    case missed
+}
+
 @MainActor
 final class ChatViewModel: ObservableObject {
     @Published private(set) var conversation: ChatConversation?
@@ -95,7 +104,9 @@ final class ChatViewModel: ObservableObject {
     func holdAttachments(_ held: [ChatAttachment]) { attachments = held }
     // Sending while a reply is in progress queues instead of failing (server
     // decides), so only an already-queued message blocks the composer.
-    var canSend: Bool { hasLoaded && !isSending && queued == nil && !isRefreshing && !isAttaching }
+    var canSend: Bool { hasLoaded && !isSending && queued == nil && !isRefreshing && !isAttaching && !hasGoneAttachments }
+    /// A file the server no longer has goes nowhere, so it has to be taken off or picked again first.
+    var hasGoneAttachments: Bool { attachments.contains(where: \.isGone) }
     var canRefresh: Bool { hasLoaded && !isSending && !isReplying && !isRefreshing && !messages.isEmpty }
     // A plain re-read of the conversation, so it stays available even while a
     // reply is in progress, queued or sending — only guarded against itself
@@ -210,6 +221,28 @@ final class ChatViewModel: ObservableObject {
         prependAnchor = nil
     }
 
+    /// Reads back until the list on screen reaches `messageID`, where a reading
+    /// was left, in pages larger than a tap asks for and only so many of them.
+    func reach(_ messageID: Int64) async -> ChatReach {
+        let place = topics.topicID
+        for turn in 0...Self.reachPages {
+            while place == 0 ? isLoadingOlder : topics.page.isLoading {
+                guard (try? await Task.sleep(nanoseconds: 50_000_000)) != nil else { return .missed }
+            }
+            guard place == topics.topicID else { return .missed }
+            if shownMessages.contains(where: { $0.id == messageID }) { return .found }
+            let more = place == 0 ? hasOlder : topics.page.hasOlder
+            guard let first = shownMessages.first, first.id > messageID, more, turn < Self.reachPages else { return .gone }
+            let read = place == 0 ? await loadOlder(limit: Self.reachPage) : await topics.loadOlder(limit: Self.reachPage)
+            if !read { return .missed }
+        }
+        return .gone
+    }
+
+    /// The most one read of messages may ask for, and how many of them a restored reading may take.
+    static let reachPage = 200
+    static let reachPages = 10
+
     /// Reads the page before the oldest message held and puts it in front of
     /// them. True when a page was read.
     ///
@@ -221,7 +254,7 @@ final class ChatViewModel: ObservableObject {
     /// answer never arrived is the same page, and applying it twice is applying
     /// it once.
     @discardableResult
-    func loadOlder() async -> Bool {
+    func loadOlder(limit: Int = ChatViewModel.pageSize) async -> Bool {
         guard let api, canLoadOlder else { return false }
         olderReadSeq += 1
         let mine = olderReadSeq
@@ -232,7 +265,7 @@ final class ChatViewModel: ObservableObject {
         isLoadingOlder = true
         olderError = nil
         do {
-            let page = try await api.chatMessages(before: from, limit: Self.pageSize)
+            let page = try await api.chatMessages(before: from, limit: limit)
             // A page that lost its race belongs to a conversation the screen
             // has left, or to a cursor it has already read past.
             guard mine == olderReadSeq else { return false }
@@ -369,6 +402,7 @@ final class ChatViewModel: ObservableObject {
             // message: the server holds the same ids and naming them again
             // costs no second upload.
             let why = ChatError(error)
+            topics.markGone(from, goneChatAttachments(error))
             if why == .keyReused { topics.sendSettled(from: from) }
             if why == .topicNotActive || why == .topicGone { topics.topicsMoved() }
             self.error = why

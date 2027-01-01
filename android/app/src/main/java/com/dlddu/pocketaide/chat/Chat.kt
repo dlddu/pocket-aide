@@ -7,6 +7,7 @@ import com.dlddu.pocketaide.api.isAuthPoolExhausted
 import java.net.URLEncoder
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
 // PRD-1: the chat tab is one long conversation with the user's codex session
 // on session-platform. The backend answers a send at once (202) and the reply
@@ -228,6 +229,7 @@ enum class ChatError(val message: String) {
     QUEUE_FULL("이미 기다리는 메시지가 있어요. 그 메시지가 나간 뒤에 다시 보내 주세요."),
     KEY_REUSED("보낸 내용이 바뀌어 보내지 않았어요. 다시 보내 주세요."),
     UNCONFIRMED("메시지가 접수됐는지 확인하지 못했어요. 그대로 다시 보내면 같은 메시지로 확인하고 두 번 보내지 않아요."),
+    ATTACHMENT_GONE("보관 기한이 지난 첨부가 있어 보내지 않았어요. 표시된 첨부를 빼거나 다시 골라 주세요. 글과 다른 첨부는 그대로예요."),
     CANCELED("취소한 메시지라 보내지 않았어요. 보내려면 다시 눌러 주세요."),
     ;
 
@@ -241,6 +243,8 @@ enum class ChatError(val message: String) {
                 QUEUE_FULL
             } else if (e.hasCode("client_key_reused")) {
                 KEY_REUSED
+            } else if (e.hasCode("attachments_gone")) {
+                ATTACHMENT_GONE
             } else when (e.status) {
                 409 -> if (refreshing && e.body.contains("send a message first")) NO_CONVERSATION else BUSY
                 413 -> TOO_LARGE
@@ -431,7 +435,23 @@ data class ChatAttachment(
     val bytes: Long,
     @SerialName("sha256") val sha256: String,
     @SerialName("created_at") val createdAt: Long = 0,
+    /** The server no longer has it, so it has to be picked again. Only this device writes it. */
+    val gone: Boolean = false,
 )
+
+@Serializable
+private data class GoneAttachments(@SerialName("attachment_ids") val ids: List<String> = emptyList())
+
+private val goneJson = Json { ignoreUnknownKeys = true }
+
+/** The files a refused request named that the server no longer has. Nothing of that request was taken. */
+internal fun goneAttachments(e: Exception): Set<String> {
+    if (e !is ApiException.BadStatus || !e.hasCode("attachments_gone")) return emptySet()
+    return runCatching { goneJson.decodeFromString(GoneAttachments.serializer(), e.body).ids.toSet() }.getOrDefault(emptySet())
+}
+
+internal fun List<ChatAttachment>.marking(gone: Set<String>): List<ChatAttachment> =
+    map { if (it.id in gone) it.copy(gone = true) else it }
 
 @Serializable
 internal data class ChatAttachmentResponse(val attachment: ChatAttachment)

@@ -293,6 +293,80 @@ final class ChatTopicsModelTests: XCTestCase {
         XCTAssertEqual(vm.shownMessages.map(\.id), [2, 5, 9])
     }
 
+    private func file(_ id: String) -> ChatAttachment { ChatAttachment(id: id, filename: "\(id).png", kind: "png", bytes: 10, sha256: id) }
+
+    func testAnExpiredFileIsNamedAndTheRestOfTheDraftStaysAcrossARestart() async {
+        serveTopics()
+        TopicWire.on(send, #"{"error":"없음","code":"attachments_gone","attachment_ids":["old"]}"#, code: 404)
+        let first = viewModel()
+        await first.load()
+        await first.topics.open(1)
+        first.draft.text = "사진 두 장"
+        first.topics.editComposer(1) { $0.attachments = [self.file("old"), self.file("new")] }
+        await first.sendDraft()
+        XCTAssertEqual(first.error, .attachmentGone)
+
+        let vm = viewModel()
+        await vm.load()
+        XCTAssertEqual(vm.draft.text, "사진 두 장")
+        XCTAssertEqual(vm.attachments.map(\.isGone), [true, false])
+        // It is not asked for again until the person has dealt with it.
+        await vm.sendDraft()
+        XCTAssertEqual(TopicWire.count(send), 1)
+
+        await vm.removeAttachment(id: "old")
+        TopicWire.on(send, #"{"message":\#(message(10, "user", "사진 두 장", 1)),"send":{"client_key":"k","state":"sent","replayed":false}}"#)
+        await vm.sendDraft()
+        XCTAssertEqual(TopicWire.bodies(send).last?["attachment_ids"] as? [String], ["new"])
+        XCTAssertEqual(Set(keys(send)).count, 2)
+        XCTAssertTrue(vm.attachments.isEmpty)
+        XCTAssertEqual(vm.draft.text, "")
+    }
+
+    func testARestartInATopicHidesNoGap() async {
+        serveTopics()
+        TopicWire.on(pageOf(1), page(message(80, "user", "하나", 1), more: #","has_more":true,"prev_cursor":80"#))
+        let vm = viewModel()
+        await vm.load()
+        await vm.topics.open(1)
+        let again = viewModel()
+        await again.load()
+        // The conversation's own page brought 2, and between it and 80 is what nobody has read.
+        XCTAssertEqual(again.topics.topicID, 1)
+        XCTAssertEqual(again.shownMessages.map(\.id), [80])
+    }
+
+    func testAReadingFurtherBackThanTheFirstPageIsReadBackTo() async {
+        serveTopics()
+        let more = { (cursor: Int64) in #","has_more":true,"prev_cursor":\#(cursor)"# }
+        TopicWire.on(latest, chat([message(90, "user", "새것")], active: 1).dropLast() + more(90) + "}")
+        TopicWire.on("GET /api/chat/messages?before=90&limit=200", page(message(60, "user", "가"), more: more(60)))
+        TopicWire.on("GET /api/chat/messages?before=60&limit=200", page(message(40, "user", "나"), message(50, "user", "다"), more: more(40)))
+        TopicWire.on(pageOf(1), page(message(80, "user", "하나", 1), more: more(80)))
+        let older = "GET /api/chat/topics/1/messages?limit=200&before=80"
+        TopicWire.on(older, "down", code: 503)
+        let vm = viewModel()
+        await vm.load()
+
+        var reached = await vm.reach(50)
+        XCTAssertEqual(reached, .found)
+        XCTAssertEqual(vm.shownMessages.map(\.id), [40, 50, 60, 90])
+        reached = await vm.reach(55)
+        XCTAssertEqual(reached, .gone)
+
+        await vm.topics.open(1)
+        reached = await vm.reach(20)
+        XCTAssertEqual(reached, .missed)
+        XCTAssertEqual(vm.shownMessages.map(\.id), [80])
+        TopicWire.on(older, page(message(20, "user", "하나 앞", 1)))
+        reached = await vm.reach(20)
+        XCTAssertEqual(reached, .found)
+        XCTAssertEqual(vm.shownMessages.map(\.id), [20, 80])
+        reached = await vm.reach(10)
+        XCTAssertEqual(reached, .gone)
+        XCTAssertEqual(TopicWire.count(older), 2)
+    }
+
     func testSendingInATopicNamesItAndAOneOffGoesToTheGeneralConversation() async {
         serveTopics()
         TopicWire.on(

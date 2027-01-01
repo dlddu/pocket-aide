@@ -312,6 +312,7 @@ fun ChatScreen(api: ApiClient, onManualApprovalDecided: () -> Unit = {}) {
         onDismissAttachmentError = viewModel::dismissAttachmentError,
         listState = messageList,
         memory = messageMemory,
+        reach = viewModel::reach,
         topics = topics,
         topicModel = viewModel.topics,
         onSendGeneral = viewModel::sendGeneral,
@@ -583,6 +584,7 @@ internal fun ChatPanes(
     // Defaulted so a caller that only exercises the panes' layout gets a memory
     // of its own, which reads as "nothing remembered" and lands at the end.
     memory: ChatScrollMemory = remember { ChatScrollMemory() },
+    reach: suspend (Long) -> ChatReach = { ChatReach.GONE },
     // Left out, nothing about topics is drawn, as with a server that has none.
     topics: ChatTopicsUiState = ChatTopicsUiState(),
     topicModel: ChatTopicsModel? = null,
@@ -743,6 +745,7 @@ internal fun ChatPanes(
                         onLoadOlder = onLoadOlder,
                         listState = listState,
                         memory = memory,
+                        reach = reach,
                         topics = topics,
                         topicModel = topicModel,
                         reviews = tasks.reviews,
@@ -839,6 +842,7 @@ internal fun ChatPanes(
                 onLoadOlder = onLoadOlder,
                 listState = listState,
                 memory = memory,
+                reach = reach,
                 topics = topics,
                 topicModel = topicModel,
                 onSendGeneral = onSendGeneral,
@@ -973,6 +977,7 @@ private fun Conversation(
     onLoadOlder: () -> Unit,
     listState: androidx.compose.foundation.lazy.LazyListState,
     memory: ChatScrollMemory,
+    reach: suspend (Long) -> ChatReach = { ChatReach.GONE },
     panelOpen: Boolean?,
     onTogglePanel: () -> Unit,
     onOpenRequests: () -> Unit = {},
@@ -1043,6 +1048,7 @@ private fun Conversation(
                 onRecheckQueued = onRecheckQueued,
                 onLoadOlder = onLoadOlder,
                 memory = memory,
+                reach = reach,
                 emptyText = if (topics.topicId == 0L) EMPTY_CHAT else "아직 이 주제로 나눈 대화가 없어요.",
             )
         }
@@ -1301,6 +1307,7 @@ internal fun Messages(
     // and lands at the end — what a caller without a conversation to return to
     // wants. The screen passes the view model's, which outlives the tab.
     memory: ChatScrollMemory = remember { ChatScrollMemory() },
+    reach: suspend (Long) -> ChatReach = { ChatReach.GONE },
 ) {
     // The queued bubble is one more item, so following the list end (AC9)
     // reaches it too — a message held for after the reply is the newest thing
@@ -1322,7 +1329,7 @@ internal fun Messages(
     // Without that, the row above the first bubble would make the recorded
     // anchor and the restored index disagree by one — the conversation would
     // come back one message off whenever the handle is on screen.
-    KeepReadingPosition(listState, state.messages, memory, follows, leading)
+    KeepReadingPosition(listState, state.messages, memory, follows, leading, reach)
     if (state.hasLoaded && bubbles == 0) {
         Box(modifier.fillMaxWidth().padding(DesignTokens.Spacing.xl), contentAlignment = Alignment.Center) {
             Text(
@@ -1881,7 +1888,7 @@ private fun Composer(
     // Words, photos, or both — a photo on its own is a message too.
     val canSend = state.hasSomethingToSend(draft) && when (topics.composes) {
         ChatComposes.MESSAGE -> state.canSend
-        ChatComposes.NOTE -> !state.isAttaching && !topics.isActing
+        ChatComposes.NOTE -> !state.isAttaching && !topics.isActing && !state.hasGoneAttachments
         ChatComposes.NOTHING -> false
     }
     val offersTopics = topicModel != null && topics.isOffered
@@ -2034,18 +2041,23 @@ internal fun AttachmentChip(attachment: ChatAttachment, onRemove: () -> Unit) {
         Modifier
             .clip(shape)
             .background(DesignTokens.Colors.card(CHAT_AREA))
-            .border(RULE_WIDTH, DesignTokens.Colors.rule(CHAT_AREA), shape)
+            .border(
+                RULE_WIDTH,
+                if (attachment.gone) DesignTokens.StatusColors.failure() else DesignTokens.Colors.rule(CHAT_AREA),
+                shape,
+            )
             .clickable(role = Role.Button, onClick = onRemove)
             .padding(horizontal = DesignTokens.Spacing.sm, vertical = DesignTokens.Spacing.xs)
-            .semantics { contentDescription = "첨부 제거: " + attachment.filename }
+            .semantics { contentDescription = (if (attachment.gone) "기한이 지난 첨부 제거: " else "첨부 제거: ") + attachment.filename }
             .testTag("chat.composer.attachment." + attachment.id),
         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            attachment.filename + " · " + attachment.kind.uppercase() + " · " + formatAttachmentSize(attachment.bytes),
+            attachment.filename + " · " +
+                if (attachment.gone) "기한이 지나 다시 골라 주세요" else attachment.kind.uppercase() + " · " + formatAttachmentSize(attachment.bytes),
             style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
-            color = DesignTokens.Colors.ink(CHAT_AREA).copy(alpha = CHIP_TEXT_OPACITY),
+            color = if (attachment.gone) DesignTokens.StatusColors.failure() else DesignTokens.Colors.ink(CHAT_AREA).copy(alpha = CHIP_TEXT_OPACITY),
         )
         Text(
             "×",
