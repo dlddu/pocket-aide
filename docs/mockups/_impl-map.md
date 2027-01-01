@@ -87,6 +87,7 @@ last_updated: 2026-12-13
 | `android/app/src/main/java/com/dlddu/pocketaide/designsystem/components/SwipeToDelete.kt` | 컴포넌트 | — | `SwipeToDelete` — 스와이프 삭제 행 |
 | `android/app/src/main/java/com/dlddu/pocketaide/keyboard/KeyboardStyle.kt` | 토큰 | — | `tokens.md` §1.8 키보드 보조 토큰 — 입력기 표면·키·잉크·강조 값(라이트/다크) |
 | `android/app/src/main/java/com/dlddu/pocketaide/keyboard/PocketAideKeyboardService.kt` | 미구현 | `screen-keyboard-extension` | 키보드 확장 골격(삽입 버튼·다음 키보드 버튼)뿐 |
+| `android/app/src/main/java/com/dlddu/pocketaide/mail/Mail.kt` | 비렌더링 | — | 메일 도메인 — IMAP 계정·미확인 메일 목록 조회 호출(`/api/mail/messages`) |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationActionReceiver.kt` | 비렌더링 | — | 시스템 알림 액션 수신기 — 「읽음」 액션(외부 알림 읽음 처리·알림 취소·위젯 새로고침)을 건다. Compose 화면을 그리지 않는다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationDetailSheet.kt` | 부분 | `screen-external-notifications` | 알림 상세 시트 — `ExternalNotificationDetailSheet`·`Rule`·`MetaRow`(발신자·요청자·배달 상태·시각) |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotifications.kt` | 비렌더링 | — | 알림 도메인 — 읽음 처리·호출자·요청자·배달 상태·시각 표기 |
@@ -147,7 +148,7 @@ last_updated: 2026-12-13
 | `android/app/src/main/java/com/dlddu/pocketaide/weather/WeatherScreen.kt` | 목업 없음 | — | 앱 내 날씨 시트(위젯 날씨 슬라이스 진입) — 대응 화면 목업이 없다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/weather/WeatherViewModel.kt` | 비렌더링 | — | 날씨 시트의 예보 조회·위치·지명 상태 |
 | `android/app/src/main/java/com/dlddu/pocketaide/widget/CalendarEvents.kt` | 비렌더링 | — | 위젯 캘린더 스냅샷 — 일정 조회와 권한 상태 |
-| `android/app/src/main/java/com/dlddu/pocketaide/widget/PocketAideWidget.kt` | 화면 | `screen-widget` | 위젯 본체(Large·중간 크기) — 슬라이스 배치·구분선·배경과 다짐·일정·알림·날씨·임시공간 슬라이스(`WeatherSection`·`CalendarSection`·`AffirmationSection`·`NotificationSection`·`ScratchpadSection` 이 모두 이 파일에 있다). 홈 화면 벽지·앱 아이콘 등 위젯 밖은 안드로이드 시스템 UI |
+| `android/app/src/main/java/com/dlddu/pocketaide/widget/PocketAideWidget.kt` | 화면 | `screen-widget` | 위젯 본체(Large·중간 크기) — 슬라이스 배치·구분선·배경과 다짐·일정·알림·날씨·메일·임시공간 슬라이스(`WeatherSection`·`CalendarSection`·`AffirmationSection`·`MailSection`·`NotificationSection`·`ScratchpadSection` 이 모두 이 파일에 있다). 홈 화면 벽지·앱 아이콘 등 위젯 밖은 안드로이드 시스템 UI |
 | `android/app/src/main/java/com/dlddu/pocketaide/widget/PocketAideWidgetLoader.kt` | 비렌더링 | — | 위젯 데이터 로드 — 조회·직렬화·배치 |
 | `android/app/src/main/java/com/dlddu/pocketaide/widget/UpcomingEvents.kt` | 비렌더링 | — | 다가오는 일정 파싱·표기 |
 | `android/app/src/main/java/com/dlddu/pocketaide/widget/WidgetColors.kt` | 토큰 | — | `tokens.md` §1.8 위젯 보조 토큰 — 위젯 표면·구분선·영역 ink/accent 의 라이트/다크 값 |
