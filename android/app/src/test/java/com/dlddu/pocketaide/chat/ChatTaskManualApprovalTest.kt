@@ -2,6 +2,7 @@ package com.dlddu.pocketaide.chat
 
 import com.dlddu.pocketaide.api.ApiClient
 import com.dlddu.pocketaide.api.ApiException
+import com.dlddu.pocketaide.approvals.ApprovalDecision
 import com.dlddu.pocketaide.auth.InMemoryTokenStore
 import com.dlddu.pocketaide.auth.TokenBundle
 import kotlinx.coroutines.CoroutineStart
@@ -499,5 +500,141 @@ class ChatTaskManualApprovalTest {
 
         vm.clearTaskManualApproval()
         assertEquals(ChatTaskManualApprovalUiState(), vm.taskManualApproval.value)
+    }
+
+    private fun requestJson(
+        id: String = "r1",
+        status: String = "PENDING",
+        decidable: Boolean = true,
+    ) = """{"id":"$id","sha":"$head","status":"$status","state":"success","context":"$context",""" +
+        """"requester":"세션","created_at":1800000000,"decidable":$decidable}"""
+
+    private fun withRequests(requests: String, state: String = "") = answer(
+        targetJson(
+            411,
+            head,
+            """[{"context":"$context","state":"$state","satisfied":${state == "success"},""" +
+                """"requestable":false,"reason":"pending","stale":[],"requests":[$requests]}]""",
+        ),
+    )
+
+    private suspend fun opened(viewModel: ChatViewModel): ChatManualApprovalTarget {
+        viewModel.openTaskManualApproval(task())
+        return viewModel.taskManualApproval.value.approval.targets.first()
+    }
+
+    @Test
+    fun anAbsentRequestListIsNotAnEmptyOne() = runTest {
+        server.enqueue(json(answer(targetJson(411, head, "[${contextJson()}]"))))
+        server.enqueue(json(withRequests("")))
+
+        assertNull(api().chatTaskManualApproval("t1").targets.first().contexts.first().requests)
+        assertEquals(
+            emptyList<ChatManualApprovalRequest>(),
+            api().chatTaskManualApproval("t1").targets.first().contexts.first().requests,
+        )
+    }
+
+    @Test
+    fun aDecisionNamesWhatWasConfirmedAndReadsTheResultBack() = runTest {
+        server.enqueue(json(withRequests(requestJson())))
+        server.enqueue(json("""{"request":${requestJson(status = "APPROVED", decidable = false)}}"""))
+        server.enqueue(json(withRequests(requestJson(status = "APPROVED", decidable = false), "success")))
+        val viewModel = ChatViewModel(api())
+        val target = opened(viewModel)
+
+        assertTrue(viewModel.performManualApprovalDecision(task(), target, "r1", ApprovalDecision.APPROVE))
+
+        server.takeRequest()
+        val sent = server.takeRequest()
+        assertEquals("/api/chat/tasks/t1/manual-approval-requests/r1/approve", sent.path)
+        val body = sent.body.readUtf8()
+        listOf("dlddu/pocket-aide", "411", head, context).forEach { assertTrue(body, body.contains(it)) }
+
+        val state = viewModel.taskManualApproval.value
+        assertEquals("승인했어요.", state.decided?.message)
+        assertEquals("dlddu/pocket-aide#411", state.decided?.target)
+        assertNull(state.deciding)
+        assertEquals("APPROVED", state.approval.targets.first().contexts.first().requests?.first()?.status)
+    }
+
+    @Test
+    fun aLostAnswerIsReadBackAndNotCalledAFailure() = runTest {
+        server.enqueue(json(withRequests(requestJson())))
+        server.enqueue(MockResponse().setResponseCode(504).setBody("gateway timeout"))
+        server.enqueue(json(withRequests(requestJson(status = "APPROVED", decidable = false))))
+        val viewModel = ChatViewModel(api())
+        val target = opened(viewModel)
+
+        assertTrue(viewModel.performManualApprovalDecision(task(), target, "r1", ApprovalDecision.APPROVE))
+
+        val state = viewModel.taskManualApproval.value
+        assertEquals("결과를 받지 못했어요. 아래의 최신 상태를 확인해요.", state.decided?.message)
+        assertEquals("APPROVED", state.approval.targets.first().contexts.first().requests?.first()?.status)
+        // 이미 결정된 요청이므로 다시 눌러도 나가는 것이 없다.
+        val before = server.requestCount
+        assertFalse(viewModel.performManualApprovalDecision(task(), target, "r1", ApprovalDecision.APPROVE))
+        assertEquals(before, server.requestCount)
+    }
+
+    @Test
+    fun aSecondTapWhileDecidingSendsNothing() = runTest {
+        server.enqueue(json(withRequests(requestJson())))
+        server.enqueue(json("""{"request":${requestJson(status = "REJECTED", decidable = false)}}"""))
+        server.enqueue(json(withRequests(requestJson(status = "REJECTED", decidable = false))))
+        val viewModel = ChatViewModel(api())
+        val target = opened(viewModel)
+
+        val first = launch(start = CoroutineStart.UNDISPATCHED) {
+            viewModel.performManualApprovalDecision(task(), target, "r1", ApprovalDecision.REJECT)
+        }
+        assertEquals("r1", viewModel.taskManualApproval.value.deciding)
+        assertFalse(viewModel.performManualApprovalDecision(task(), target, "r1", ApprovalDecision.APPROVE))
+        assertFalse(viewModel.performManualApprovalRequest(task(), target, context))
+        first.join()
+
+        assertEquals(1, paths().count { it.contains("/manual-approval-requests/") })
+    }
+
+    @Test
+    fun aRequestThatMovedUnderTheDialogIsNotDecided() = runTest {
+        server.enqueue(json(withRequests(requestJson())))
+        val viewModel = ChatViewModel(api())
+        val target = opened(viewModel)
+
+        assertFalse(
+            viewModel.performManualApprovalDecision(
+                task(), target.copy(headSha = otherHead), "r1", ApprovalDecision.APPROVE,
+            ),
+        )
+        assertEquals(true, viewModel.taskManualApproval.value.decided?.failed)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun eachRefusalSaysWhatHappened() {
+        fun said(status: Int, body: String) =
+            chatManualApprovalDecisionResult(ApiException.BadStatus(status, body)).message
+
+        assertEquals(
+            "이미 거절된 요청이에요.",
+            said(409, """{"code":"manual_approval_already_decided","request":${requestJson(status = "REJECTED")}}"""),
+        )
+        assertTrue(said(502, """{"code":"manual_approval_write_failed","error":"x"}""").contains("다시 승인할 수"))
+        assertTrue(said(409, """{"code":"manual_approval_head_moved"}""").contains("head 가 바뀌어"))
+        assertEquals("닫혔어요", said(409, """{"code":"manual_approval_closed","error":"닫혔어요"}"""))
+        assertTrue(said(504, "not json").contains("결과를 받지 못했어요"))
+    }
+
+    @Test
+    fun anApprovalIsToldApartFromItsArrivalOnGitHub() {
+        fun said(status: String, headState: String) =
+            chatManualApprovalRequestStatus(ChatManualApprovalRequest(status = status), headState)
+
+        assertEquals("승인됨 · GitHub 반영 확인 중", said("APPROVED", ""))
+        assertEquals("승인됨 · GitHub 에 반영됐어요", said("APPROVED", "success"))
+        assertEquals("승인 대기 중", said("PENDING", ""))
+        assertTrue(said("REJECTED", "").startsWith("거절됨"))
+        assertEquals("상태를 알 수 없어요", said("EXPIRED", ""))
     }
 }
