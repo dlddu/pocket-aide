@@ -74,7 +74,6 @@ class ChatTaskTurnsLazyTest {
         choiceTurnId = choiceTurnId,
     )
 
-    /** 나간 요청의 경로들. 무엇이 몇 번 나갔는지를 이것으로 센다. */
     private fun paths(): List<String> =
         (1..server.requestCount).mapNotNull { server.takeRequest(1, TimeUnit.SECONDS)?.path }
 
