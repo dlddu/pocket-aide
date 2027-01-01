@@ -740,7 +740,7 @@ func (e *Engine) drainQueued(ctx context.Context, userID, convID int64) {
 			e.holdRetry(userID)
 			return
 		}
-		o.epoch = answer.epoch
+		o.epoch, o.refused = answer.epoch, o.refused || answer.fate == fateNotTaken
 	}
 	if again && o.sessionID != conv.PlatformSessionID {
 		o.sessionID, o.epoch = conv.PlatformSessionID, ""

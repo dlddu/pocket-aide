@@ -167,7 +167,8 @@ func TestSends_WaitingMessageRunsOnce(t *testing.T) {
 			set(platform, func() {
 				platform.hold, platform.loseWrites, platform.dropWrites = nil, tc.lose, tc.drop
 				if tc.restart {
-					platform.failAsks = 1
+					// The question before the write lands, the one after does not.
+					platform.skipAsks, platform.failAsks = 1, 1
 				}
 			})
 			close(hold)
@@ -218,12 +219,17 @@ func TestSends_UnprovenWriteIsHeld(t *testing.T) {
 			set(platform, func() {
 				platform.noKeys = legacy
 				platform.dropWrites = 1
-				platform.failAsks = 1
+				platform.skipAsks, platform.failAsks = 1, 1
 			})
 			engine.ResumeQueued(ctx, 1, conv.ID)
 			engine.Wait()
 			if !legacy {
-				set(platform, func() { platform.sessions["cx1"].transcript = platform.sessions["cx1"].transcript[:5] })
+				// Grown past the write again, so its length tells nothing.
+				set(platform, func() {
+					platform.epoch = "restored"
+					s := platform.sessions["cx1"]
+					s.transcript = append(s.transcript, marker("input", 9, "")+"반복\n"+marker("output", 9, "")+"반복"+platform.endMarker(9)...)
+				})
 			}
 			for range 2 {
 				engine = restartEngine(t, store, platform)

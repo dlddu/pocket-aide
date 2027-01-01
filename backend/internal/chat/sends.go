@@ -284,7 +284,8 @@ func (e *Engine) settleSends(ctx context.Context, userID, convID int64) (sure bo
 		}
 		old := e.now().Unix()-s.createdAt > int64(openSendLimit/time.Second)
 		var refused *PlatformError
-		if askErr != nil && !old && !(errors.As(askErr, &refused) && !transientRead(refused.Status)) {
+		unreachable := askErr != nil && !(errors.As(askErr, &refused) && !transientRead(refused.Status))
+		if unreachable && !old {
 			return false, askErr
 		}
 		sure = sure && answer.fate != fateUnknown
@@ -295,7 +296,7 @@ func (e *Engine) settleSends(ctx context.Context, userID, convID int64) (sure bo
 			if err := e.store.requeueSend(ctx, userID, convID, *s.req.Queued); err != nil {
 				return false, err
 			}
-		case old:
+		case old && !unreachable:
 			e.logger.Warn("chat: gave up on an unanswered write", "user", userID, "session", s.sessionID, "err", askErr)
 			if err := e.store.dropSend(ctx, s.key); err != nil {
 				return false, err
