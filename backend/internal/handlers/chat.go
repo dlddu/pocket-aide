@@ -109,7 +109,14 @@ func GetChat(store *chat.Store, engine *chat.Engine, presence *chat.Presence) ht
 		if queued != nil {
 			engine.ResumeQueued(r.Context(), u.ID, conv.ID)
 		}
+		engine.ResumeInvestigations(r.Context(), u.ID)
+		topics, err := store.TopicStatus(r.Context(), u.ID)
+		if err != nil {
+			http.Error(w, "get failed", http.StatusInternalServerError)
+			return
+		}
 		view := map[string]any{
+			"topics":       topics,
 			"conversation": conv,
 			"messages":     page.Messages,
 			"pending":      engine.Pending(u.ID),
@@ -237,6 +244,9 @@ type chatMessagePayload struct {
 	// that this message carries. Raw so an app that predates attachments, which
 	// sends no such field, is told apart from one that sends an empty list.
 	AttachmentIDs json.RawMessage `json:"attachment_ids"`
+	// TopicID is the active topic this message belongs to. Absent, as from an
+	// app that predates topics, is a general message.
+	TopicID int64 `json:"topic_id"`
 }
 
 // SendChatMessage handles POST /api/chat/messages. It stores the message and
@@ -280,7 +290,7 @@ func SendChatMessage(store *chat.Store, engine *chat.Engine) http.HandlerFunc {
 			writeAttachmentError(w, aErr)
 			return
 		}
-		msg, queued, err := engine.Queue(r.Context(), u.ID, content, attachments...)
+		msg, queued, err := engine.QueueInTopic(r.Context(), u.ID, body.TopicID, content, attachments...)
 		if err != nil {
 			writeChatError(w, err)
 			return
@@ -417,6 +427,7 @@ func writeChatArchiveError(w http.ResponseWriter, err error) {
 func writeChatError(w http.ResponseWriter, err error) {
 	var platformErr *chat.PlatformError
 	switch {
+	case writeTopicError(w, err):
 	case errors.Is(err, chat.ErrQueueFull):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "a message is already queued"})
 	case errors.Is(err, chat.ErrNoQueuedMessage):

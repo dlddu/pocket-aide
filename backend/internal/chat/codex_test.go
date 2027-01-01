@@ -59,6 +59,12 @@ type fakePlatform struct {
 	noEndStatus bool
 	// silentReply makes a turn end without having written any output.
 	silentReply bool
+	// receipts makes a write answer with the receipt and turn number the
+	// platform gives (session-platform AC-N11). Off, it answers as a platform
+	// that predates them.
+	receipts bool
+	// answer, when set, is what a turn replies to its prompt.
+	answer func(prompt string) string
 	// readsOK, when > 0, is how many reads answer 200 before every later one
 	// answers 500 — a follow that loses the transcript part way through.
 	readsOK int
@@ -254,6 +260,9 @@ func (f *fakePlatform) Do(ctx context.Context, method, path string, body []byte)
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			out := "re: " + req["payload"] + "\n"
+			if f.answer != nil {
+				out = f.answer(req["payload"])
+			}
 			if f.silentReply {
 				out = ""
 			}
@@ -264,6 +273,9 @@ func (f *fakePlatform) Do(ctx context.Context, method, path string, body []byte)
 			go func() { <-hold; reply() }()
 		} else {
 			go reply()
+		}
+		if f.receipts {
+			return http.StatusOK, []byte(fmt.Sprintf(`{"ticket":"run-%d","accepted_seq":%d}`, seq, seq)), nil
 		}
 		return http.StatusOK, []byte(`{}`), nil
 	case len(parts) == 3 && parts[2] == "read":

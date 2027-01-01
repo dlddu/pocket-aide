@@ -461,8 +461,13 @@ func (a *Attachments) Delete(ctx context.Context, userID, sessionID int64, id st
 // would quietly stop holding if that scheduler died.
 func (a *Attachments) Prune(ctx context.Context) error {
 	cutoff := a.now().Add(-AttachmentRetention).Unix()
+	// A file on a topic's note waits with the note: the ceiling starts to
+	// count once the note has gone to the session.
 	rows, err := a.db.QueryContext(ctx,
-		`SELECT id, kind FROM chat_attachments WHERE created_at < ?`, cutoff)
+		`SELECT id, kind FROM chat_attachments WHERE created_at < ?
+		   AND id NOT IN (SELECT na.attachment_id FROM chat_topic_note_attachments na
+		                  JOIN chat_topic_notes n ON n.id = na.note_id
+		                  WHERE n.delivered = 0)`, cutoff)
 	if err != nil {
 		return fmt.Errorf("list expired chat attachments: %w", err)
 	}

@@ -126,8 +126,12 @@ type Platform interface {
 type Pending struct {
 	Content   string `json:"content"`
 	StartedAt int64  `json:"started_at"`
+	// TopicID is the topic the reply belongs to; zero is a general one.
+	TopicID int64 `json:"topic_id,omitempty"`
 
-	quiet bool
+	quiet      bool
+	origin     turnOrigin
+	unnumbered bool
 }
 
 // PluginRefresh is session-platform's answer to a plugin refresh.
@@ -252,6 +256,7 @@ func (e *Engine) Pending(userID int64) *Pending {
 	defer e.mu.Unlock()
 	if p, ok := e.turns[userID]; ok && !p.quiet {
 		copied := *p
+		copied.Content = hideTopicReport(copied.Content)
 		return &copied
 	}
 	return nil
@@ -294,6 +299,7 @@ func (e *Engine) resetPending(userID int64) {
 	e.mu.Lock()
 	if p, ok := e.turns[userID]; ok {
 		p.Content = ""
+		p.TopicID, p.origin, p.unnumbered = 0, turnOrigin{}, false
 		p.StartedAt = e.now().Unix()
 	}
 	e.mu.Unlock()
@@ -303,6 +309,10 @@ func (e *Engine) resetPending(userID int64) {
 // the reply in the background; the reply lands in chat_messages when the
 // turn ends. One turn per user at a time.
 func (e *Engine) Send(ctx context.Context, userID int64, content string, attachments ...Attachment) (Message, error) {
+	return e.send(ctx, userID, 0, content, attachments)
+}
+
+func (e *Engine) send(ctx context.Context, userID, topicID int64, content string, attachments []Attachment) (Message, error) {
 	if !e.claim(userID) {
 		return Message{}, ErrBusy
 	}
@@ -337,7 +347,12 @@ func (e *Engine) Send(ctx context.Context, userID int64, content string, attachm
 			return Message{}, err
 		}
 	}
-	status, body, err := e.writeWithAttachments(ctx, sessionID, content, attachments)
+	e.setOrigin(userID, turnOrigin{topicID: topicID, ok: true}, false)
+	out, err := e.compose(ctx, userID, topicID, "", content, attachments)
+	if err != nil {
+		return Message{}, err
+	}
+	status, body, err := e.writeWithAttachments(ctx, sessionID, out.text, out.attachments)
 	if err == nil && status == http.StatusNotFound {
 		// The platform session is gone (deleted or reclaimed): start a new one.
 		// The photos went to the old pod, so they are uploaded again to the new
@@ -346,7 +361,7 @@ func (e *Engine) Send(ctx context.Context, userID int64, content string, attachm
 		if sessionID, offset, err = e.openSession(ctx, userID, conv.ID); err != nil {
 			return Message{}, err
 		}
-		status, body, err = e.writeWithAttachments(ctx, sessionID, content, attachments)
+		status, body, err = e.writeWithAttachments(ctx, sessionID, out.text, out.attachments)
 	}
 	if err != nil {
 		return Message{}, err
@@ -359,9 +374,7 @@ func (e *Engine) Send(ctx context.Context, userID int64, content string, attachm
 	// receipt is stored with it, because the row is what a later intent names
 	// and a receipt kept only in memory would be gone after a restart while
 	// the turn it names is still running.
-	receipt := decodeWriteReceipt(body)
-	msg, err := e.store.AppendRequest(
-		context.WithoutCancel(ctx), userID, conv.ID, content, receipt.Ticket, receipt.Seq, attachments...)
+	msg, err := e.delivered(context.WithoutCancel(ctx), userID, conv.ID, content, body, out)
 	if err != nil {
 		e.logger.Error("chat: save sent message", "user", userID, "err", err)
 	}
@@ -382,10 +395,8 @@ func (e *Engine) finishTurn(ctx context.Context, userID, convID int64, sessionID
 	f := &turnFollower{skipUntil: delivered}
 	next, err := e.follow(ctx, sessionID, offset, f, func(text string) { e.appendPending(userID, text) })
 	save := context.WithoutCancel(ctx)
-	if reply, interrupted, ok := turnReply(f, err); ok {
-		if _, saveErr := e.store.AppendReply(save, userID, convID, reply, interrupted); saveErr != nil {
-			e.logger.Error("chat: save codex reply", "user", userID, "err", saveErr)
-		}
+	if saveErr := e.saveReply(save, userID, convID, sessionID, f, err); saveErr != nil {
+		e.logger.Error("chat: save codex reply", "user", userID, "err", saveErr)
 	}
 	if err != nil {
 		// What arrived is stored above as an interrupted answer, but the
@@ -525,7 +536,22 @@ func (e *Engine) steerPlatform(
 // At most one message waits at a time; a second arrival while one is already
 // queued is ErrQueueFull.
 func (e *Engine) Queue(ctx context.Context, userID int64, content string, attachments ...Attachment) (Message, *QueuedMessage, error) {
-	msg, err := e.Send(ctx, userID, content, attachments...)
+	return e.QueueInTopic(ctx, userID, 0, content, attachments...)
+}
+
+// QueueInTopic is Queue for a message sent in a topic, which has to be the
+// active one. Zero is a general message.
+func (e *Engine) QueueInTopic(ctx context.Context, userID, topicID int64, content string, attachments ...Attachment) (Message, *QueuedMessage, error) {
+	if topicID != 0 {
+		topic, err := e.store.Topic(ctx, userID, topicID)
+		if err != nil {
+			return Message{}, nil, err
+		}
+		if topic.State != TopicActive {
+			return Message{}, nil, ErrTopicNotActive
+		}
+	}
+	msg, err := e.send(ctx, userID, topicID, content, attachments)
 	if err == nil {
 		return msg, nil, nil
 	}
@@ -541,7 +567,11 @@ func (e *Engine) Queue(ctx context.Context, userID int64, content string, attach
 	// offered to it at all. The platform refuses such a steer itself (422,
 	// session-platform AC-J5), and this skips the round trip that would only be
 	// refused: the message goes to the queue with its photos still attached.
-	if conv.PlatformSessionID != "" && len(attachments) == 0 {
+	// A reply belongs to one topic, so a message from another one waits for it
+	// to end instead of turning it.
+	running := e.Pending(userID)
+	sameTopic := running == nil && topicID == 0 || running != nil && running.TopicID == topicID
+	if conv.PlatformSessionID != "" && len(attachments) == 0 && sameTopic {
 		applied, sErr := e.steer(ctx, conv.PlatformSessionID, content)
 		if sErr != nil {
 			e.logger.Warn("chat: mid-turn delivery failed; queueing instead", "user", userID, "err", sErr)
@@ -549,7 +579,8 @@ func (e *Engine) Queue(ctx context.Context, userID int64, content string, attach
 		if applied {
 			// It belongs to the running turn now, so it reads as a message
 			// that went out — not as one still waiting.
-			sent, aErr := e.store.AppendMessage(context.WithoutCancel(ctx), userID, conv.ID, RoleUser, content)
+			sent, aErr := e.store.appendMessage(context.WithoutCancel(ctx), userID, conv.ID, RoleUser, content, false, "", 0, nil,
+				turnOrigin{topicID: topicID})
 			if aErr != nil {
 				return Message{}, nil, aErr
 			}
@@ -567,7 +598,8 @@ func (e *Engine) Queue(ctx context.Context, userID int64, content string, attach
 	if idErr != nil {
 		return Message{}, nil, idErr
 	}
-	q, sErr := e.store.SetQueued(ctx, userID, conv.ID, id, content, e.now().Unix(), attachmentIDs(attachments)...)
+	q, sErr := e.store.setQueued(ctx, userID, conv.ID, QueuedMessage{
+		ID: id, Content: content, QueuedAt: e.now().Unix(), AttachmentIDs: attachmentIDs(attachments), TopicID: topicID})
 	if sErr != nil {
 		return Message{}, nil, sErr
 	}
@@ -652,7 +684,7 @@ func (e *Engine) forgetRetry(userID int64) {
 // the floor: the next turn end or poll tries it again.
 func (e *Engine) keepQueued(ctx context.Context, userID, convID int64, queued *QueuedMessage) {
 	e.holdRetry(userID)
-	if _, err := e.store.SetQueued(context.WithoutCancel(ctx), userID, convID, queued.ID, queued.Content, queued.QueuedAt, queued.AttachmentIDs...); err != nil {
+	if _, err := e.store.setQueued(context.WithoutCancel(ctx), userID, convID, *queued); err != nil {
 		e.logger.Error("chat: keep queued message after a failed dispatch", "user", userID, "err", err)
 	}
 }
@@ -674,6 +706,7 @@ func (e *Engine) drainQueued(ctx context.Context, userID, convID int64) {
 		return
 	}
 	if queued == nil {
+		e.startInvestigation(ctx, userID, convID)
 		return
 	}
 	conv, err := e.store.GetSession(ctx, userID, convID)
@@ -699,14 +732,21 @@ func (e *Engine) drainQueued(ctx context.Context, userID, convID int64) {
 		e.keepQueued(ctx, userID, convID, queued)
 		return
 	}
-	status, body, err := e.writeWithAttachments(ctx, sessionID, queued.Content, attachments)
+	e.setOrigin(userID, turnOrigin{topicID: queued.TopicID, ok: true}, false)
+	out, err := e.compose(ctx, userID, queued.TopicID, "", queued.Content, attachments)
+	if err != nil {
+		e.logger.Error("chat: dequeued message topic", "user", userID, "err", err)
+		e.keepQueued(ctx, userID, convID, queued)
+		return
+	}
+	status, body, err := e.writeWithAttachments(ctx, sessionID, out.text, out.attachments)
 	if err == nil && status == http.StatusNotFound {
 		if sessionID, offset, err = e.openSession(ctx, userID, convID); err != nil {
 			e.logger.Error("chat: dequeue reopen session", "user", userID, "err", err)
 			e.keepQueued(ctx, userID, convID, queued)
 			return
 		}
-		status, body, err = e.writeWithAttachments(ctx, sessionID, queued.Content, attachments)
+		status, body, err = e.writeWithAttachments(ctx, sessionID, out.text, out.attachments)
 	}
 	if err != nil {
 		e.logger.Error("chat: dequeued message write failed", "user", userID, "err", err)
@@ -721,12 +761,10 @@ func (e *Engine) drainQueued(ctx context.Context, userID, convID int64) {
 	e.forgetRetry(userID)
 	// A dequeued message is its own turn, so it gets its own receipt and can
 	// be named as its own request — the same as one sent straight away.
-	receipt := decodeWriteReceipt(body)
 	// The photos resolved for this dispatch are recorded with it: a message
 	// that waited behind a turn is no less the sender's for having waited, and
 	// a re-open has to name what it carried the same way.
-	if _, saveErr := e.store.AppendRequest(
-		ctx, userID, convID, queued.Content, receipt.Ticket, receipt.Seq, attachments...); saveErr != nil {
+	if _, saveErr := e.delivered(ctx, userID, convID, queued.Content, body, out); saveErr != nil {
 		e.logger.Error("chat: save dequeued message", "user", userID, "err", saveErr)
 	}
 	e.finishTurn(ctx, userID, convID, sessionID, offset, 0)
@@ -853,6 +891,7 @@ func (e *Engine) catchUp(ctx context.Context, userID, convID int64, sessionID st
 					return offset, err
 				}
 			}
+			e.setOrigin(userID, e.originOf(save, userID, convID, f.seq), false)
 			e.running.Add(1)
 			go func() {
 				defer e.running.Done()
@@ -863,10 +902,8 @@ func (e *Engine) catchUp(ctx context.Context, userID, convID int64, sessionID st
 		}
 		// Read out of the transcript rather than followed live, but the same
 		// turn either way: history and the live path get one rule.
-		if reply, interrupted, ok := turnReply(f, nil); ok {
-			if _, err := e.store.AppendReply(save, userID, convID, reply, interrupted); err != nil {
-				return offset, err
-			}
+		if err := e.saveReply(save, userID, convID, sessionID, f, nil); err != nil {
+			return offset, err
 		}
 		data = data[f.end-pos:]
 		pos = f.end

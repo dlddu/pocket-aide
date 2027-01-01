@@ -103,7 +103,7 @@ func (e *Engine) ArchiveSession(ctx context.Context, userID int64, expectedSessi
 	if err != nil {
 		return ArchiveResult{}, err
 	}
-	if queued != nil {
+	if queued != nil || e.store.investigationQueued(ctx, userID) {
 		return ArchiveResult{}, ErrArchiveQueued
 	}
 	if err := e.snapshot(ctx, conv.PlatformSessionID); err != nil {

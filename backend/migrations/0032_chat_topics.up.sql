@@ -1,0 +1,76 @@
+-- Topics a person parks beside the one conversation (PRD-AI채팅 AC17~AC20).
+-- They group messages; they never split the codex session's context.
+CREATE TABLE IF NOT EXISTS chat_topics (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    session_id INTEGER NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    title_source TEXT NOT NULL DEFAULT 'auto' CHECK (title_source IN ('auto', 'ai', 'user')),
+    state TEXT NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'active', 'held', 'done')),
+    position INTEGER NOT NULL DEFAULT 0,
+    needs_context INTEGER NOT NULL DEFAULT 1,
+    summary_agreed TEXT NOT NULL DEFAULT '',
+    summary_result TEXT NOT NULL DEFAULT '',
+    summary_open TEXT NOT NULL DEFAULT '',
+    summary_next TEXT NOT NULL DEFAULT '',
+    summary_message_id INTEGER NOT NULL DEFAULT 0,
+    proposal TEXT NOT NULL DEFAULT '' CHECK (proposal IN ('', 'wrap_up')),
+    investigation_state TEXT NOT NULL DEFAULT '' CHECK (investigation_state IN ('', 'queued', 'running', 'done', 'failed')),
+    investigation_question TEXT NOT NULL DEFAULT '',
+    investigation_result TEXT NOT NULL DEFAULT '',
+    investigation_at INTEGER NOT NULL DEFAULT 0,
+    client_key TEXT NOT NULL DEFAULT '',
+    rev INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_topics_one_active
+    ON chat_topics(user_id) WHERE state = 'active';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_topics_client_key
+    ON chat_topics(user_id, client_key) WHERE client_key <> '';
+CREATE INDEX IF NOT EXISTS idx_chat_topics_user_state
+    ON chat_topics(user_id, state, position, id);
+
+CREATE TABLE IF NOT EXISTS chat_topic_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    topic_id INTEGER NOT NULL REFERENCES chat_topics(id) ON DELETE CASCADE,
+    content TEXT NOT NULL,
+    delivered INTEGER NOT NULL DEFAULT 0,
+    client_key TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_topic_notes_topic ON chat_topic_notes(topic_id, id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_topic_notes_client_key
+    ON chat_topic_notes(topic_id, client_key) WHERE client_key <> '';
+
+CREATE TABLE IF NOT EXISTS chat_topic_note_attachments (
+    note_id INTEGER NOT NULL REFERENCES chat_topic_notes(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    attachment_id TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    bytes INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    PRIMARY KEY (note_id, position)
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_topic_note_attachments_attachment
+    ON chat_topic_note_attachments(attachment_id);
+
+CREATE TABLE IF NOT EXISTS chat_topic_tasks (
+    topic_id INTEGER NOT NULL REFERENCES chat_topics(id) ON DELETE CASCADE,
+    task_id TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL CHECK (source IN ('user', 'ai')),
+    created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    PRIMARY KEY (topic_id, task_id)
+);
+
+-- NULL is a general message, which is what every earlier row is.
+ALTER TABLE chat_messages ADD COLUMN topic_id INTEGER REFERENCES chat_topics(id) ON DELETE SET NULL;
+ALTER TABLE chat_messages ADD COLUMN topic_kind TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_chat_messages_topic ON chat_messages(topic_id, id) WHERE topic_id IS NOT NULL;
+
+ALTER TABLE chat_sessions ADD COLUMN queued_topic_id INTEGER;

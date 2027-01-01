@@ -64,6 +64,11 @@ type Message struct {
 	CreatedAt   int64  `json:"created_at"`
 	Interrupted bool   `json:"interrupted"`
 
+	// TopicID is the topic this message was sent in, settled at the send and
+	// never moved. Zero is a general message.
+	TopicID   int64  `json:"topic_id,omitempty"`
+	TopicKind string `json:"topic_kind,omitempty"`
+
 	// Attachments is what this message carried, named so the sender can tell
 	// later what they sent. Omitted when empty, which keeps a text-only
 	// message byte-identical to what an older app already knows how to read.
@@ -329,7 +334,7 @@ func (s *Store) Request(ctx context.Context, userID, sessionID, messageID int64)
 	var m Message
 	err := s.db.QueryRowContext(ctx,
 		`SELECT `+messageColumns+` FROM chat_messages WHERE id = ? AND session_id = ?`, messageID, sessionID,
-	).Scan(&m.ID, &m.Role, &m.Content, &m.CreatedAt, &m.Interrupted, &m.ticket, &m.seq)
+	).Scan(&m.ID, &m.Role, &m.Content, &m.CreatedAt, &m.Interrupted, &m.ticket, &m.seq, &m.TopicID, &m.TopicKind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Message{}, ErrNotFound
 	}
@@ -437,7 +442,7 @@ func scanMessages(rows *sql.Rows, err error) ([]Message, error) {
 	out := []Message{}
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.ID, &m.Role, &m.Content, &m.CreatedAt, &m.Interrupted, &m.ticket, &m.seq); err != nil {
+		if err := rows.Scan(&m.ID, &m.Role, &m.Content, &m.CreatedAt, &m.Interrupted, &m.ticket, &m.seq, &m.TopicID, &m.TopicKind); err != nil {
 			return nil, fmt.Errorf("scan chat message: %w", err)
 		}
 		out = append(out, m)
@@ -448,7 +453,7 @@ func scanMessages(rows *sql.Rows, err error) ([]Message, error) {
 	return out, nil
 }
 
-const messageColumns = `id, role, content, created_at, interrupted, platform_ticket, platform_seq`
+const messageColumns = `id, role, content, created_at, interrupted, platform_ticket, platform_seq, COALESCE(topic_id, 0), topic_kind`
 
 // AppendMessage stores a message in a session owned by userID and bumps the
 // session's activity time. The first user message also becomes the title.
@@ -457,7 +462,7 @@ const messageColumns = `id, role, content, created_at, interrupted, platform_tic
 // reply, and a message that joined a turn already running (that turn's receipt
 // belongs to the request that started it, not to this one).
 func (s *Store) AppendMessage(ctx context.Context, userID, sessionID int64, role Role, content string) (Message, error) {
-	return s.appendMessage(ctx, userID, sessionID, role, content, false, "", 0, nil)
+	return s.appendMessage(ctx, userID, sessionID, role, content, false, "", 0, nil, turnOrigin{})
 }
 
 // AppendRequest stores a user message together with the receipt the platform
@@ -473,19 +478,19 @@ func (s *Store) AppendRequest(
 	ctx context.Context, userID, sessionID int64, content, ticket string, seq int,
 	attachments ...Attachment,
 ) (Message, error) {
-	return s.appendMessage(ctx, userID, sessionID, RoleUser, content, false, ticket, seq, attachments)
+	return s.appendMessage(ctx, userID, sessionID, RoleUser, content, false, ticket, seq, attachments, turnOrigin{})
 }
 
 // AppendReply stores a codex reply, saying whether the turn behind it was
 // interrupted. Separate from AppendMessage so a caller that has no turn — a
 // user's own message — cannot accidentally claim one way or the other.
 func (s *Store) AppendReply(ctx context.Context, userID, sessionID int64, content string, interrupted bool) (Message, error) {
-	return s.appendMessage(ctx, userID, sessionID, RoleAssistant, content, interrupted, "", 0, nil)
+	return s.appendMessage(ctx, userID, sessionID, RoleAssistant, content, interrupted, "", 0, nil, turnOrigin{})
 }
 
 func (s *Store) appendMessage(
 	ctx context.Context, userID, sessionID int64, role Role, content string, interrupted bool,
-	ticket string, seq int, attachments []Attachment,
+	ticket string, seq int, attachments []Attachment, origin turnOrigin,
 ) (Message, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -503,9 +508,9 @@ func (s *Store) appendMessage(
 		return Message{}, fmt.Errorf("lookup chat session: %w", err)
 	}
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO chat_messages (session_id, role, content, interrupted, platform_ticket, platform_seq)
-		 VALUES (?, ?, ?, ?, ?, ?)`,
-		sessionID, string(role), content, interrupted, ticket, seq)
+		`INSERT INTO chat_messages (session_id, role, content, interrupted, platform_ticket, platform_seq, topic_id, topic_kind)
+		 VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, 0), ?)`,
+		sessionID, string(role), content, interrupted, ticket, seq, origin.topicID, origin.kind)
 	if err != nil {
 		return Message{}, fmt.Errorf("insert chat message: %w", err)
 	}
@@ -537,7 +542,7 @@ func (s *Store) appendMessage(
 	var m Message
 	if err := tx.QueryRowContext(ctx,
 		`SELECT `+messageColumns+` FROM chat_messages WHERE id = ?`, id,
-	).Scan(&m.ID, &m.Role, &m.Content, &m.CreatedAt, &m.Interrupted, &m.ticket, &m.seq); err != nil {
+	).Scan(&m.ID, &m.Role, &m.Content, &m.CreatedAt, &m.Interrupted, &m.ticket, &m.seq, &m.TopicID, &m.TopicKind); err != nil {
 		return Message{}, fmt.Errorf("reload chat message: %w", err)
 	}
 	// Read back rather than built from the argument, so what the send's own
@@ -566,6 +571,8 @@ type QueuedMessage struct {
 	// failed, so the retry does it again — and a digest kept here would name a
 	// file in a pod this conversation may no longer be talking to.
 	AttachmentIDs []string `json:"attachment_ids,omitempty"`
+	// TopicID is the topic it was sent in; zero is a general message.
+	TopicID int64 `json:"topic_id,omitempty"`
 }
 
 // GetQueued returns the message queued behind the session's turn in
@@ -573,9 +580,10 @@ type QueuedMessage struct {
 func (s *Store) GetQueued(ctx context.Context, userID, sessionID int64) (*QueuedMessage, error) {
 	var id, content, attachments sql.NullString
 	var queuedAt sql.NullInt64
+	var topicID int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT queued_id, queued_content, queued_at, queued_attachments FROM chat_sessions WHERE id = ? AND user_id = ?`, sessionID, userID,
-	).Scan(&id, &content, &queuedAt, &attachments)
+		`SELECT queued_id, queued_content, queued_at, queued_attachments, COALESCE(queued_topic_id, 0) FROM chat_sessions WHERE id = ? AND user_id = ?`, sessionID, userID,
+	).Scan(&id, &content, &queuedAt, &attachments, &topicID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -586,7 +594,7 @@ func (s *Store) GetQueued(ctx context.Context, userID, sessionID int64) (*Queued
 		return nil, nil
 	}
 	return &QueuedMessage{ID: id.String, Content: content.String, QueuedAt: queuedAt.Int64,
-		AttachmentIDs: decodeAttachmentIDs(attachments)}, nil
+		AttachmentIDs: decodeAttachmentIDs(attachments), TopicID: topicID}, nil
 }
 
 // queuedWaiting reports whether a session row holds a waiting message. Files
@@ -601,16 +609,20 @@ func queuedWaiting(content, attachments sql.NullString) bool {
 // also puts a taken message back when the dispatch that took it failed, in
 // which case id and queuedAt are the ones it already had.
 func (s *Store) SetQueued(ctx context.Context, userID, sessionID int64, id, content string, queuedAt int64, attachmentIDs ...string) (QueuedMessage, error) {
+	return s.setQueued(ctx, userID, sessionID, QueuedMessage{ID: id, Content: content, QueuedAt: queuedAt, AttachmentIDs: attachmentIDs})
+}
+
+func (s *Store) setQueued(ctx context.Context, userID, sessionID int64, q QueuedMessage) (QueuedMessage, error) {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE chat_sessions SET queued_id = ?, queued_content = ?, queued_at = ?, queued_attachments = ? WHERE id = ? AND user_id = ?`,
-		id, content, queuedAt, encodeAttachmentIDs(attachmentIDs), sessionID, userID)
+		`UPDATE chat_sessions SET queued_id = ?, queued_content = ?, queued_at = ?, queued_attachments = ?, queued_topic_id = NULLIF(?, 0) WHERE id = ? AND user_id = ?`,
+		q.ID, q.Content, q.QueuedAt, encodeAttachmentIDs(q.AttachmentIDs), q.TopicID, sessionID, userID)
 	if err != nil {
 		return QueuedMessage{}, fmt.Errorf("set queued message: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return QueuedMessage{}, ErrNotFound
 	}
-	return QueuedMessage{ID: id, Content: content, QueuedAt: queuedAt, AttachmentIDs: attachmentIDs}, nil
+	return q, nil
 }
 
 // ClearQueued cancels the queued message with id, reporting whether that
@@ -618,7 +630,7 @@ func (s *Store) SetQueued(ctx context.Context, userID, sessionID int64, id, cont
 // row alone, so a cancel never drops a message the user has not seen.
 func (s *Store) ClearQueued(ctx context.Context, userID, sessionID int64, id string) (bool, error) {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE chat_sessions SET queued_id = NULL, queued_content = NULL, queued_at = NULL, queued_attachments = NULL
+		`UPDATE chat_sessions SET queued_id = NULL, queued_content = NULL, queued_at = NULL, queued_attachments = NULL, queued_topic_id = NULL
 		 WHERE id = ? AND user_id = ? AND queued_content IS NOT NULL AND queued_id = ?`, sessionID, userID, id)
 	if err != nil {
 		return false, fmt.Errorf("clear queued message: %w", err)
@@ -637,9 +649,10 @@ func (s *Store) TakeQueued(ctx context.Context, userID, sessionID int64) (*Queue
 	defer func() { _ = tx.Rollback() }()
 	var id, content, attachments sql.NullString
 	var queuedAt sql.NullInt64
+	var topicID int64
 	err = tx.QueryRowContext(ctx,
-		`SELECT queued_id, queued_content, queued_at, queued_attachments FROM chat_sessions WHERE id = ? AND user_id = ?`, sessionID, userID,
-	).Scan(&id, &content, &queuedAt, &attachments)
+		`SELECT queued_id, queued_content, queued_at, queued_attachments, COALESCE(queued_topic_id, 0) FROM chat_sessions WHERE id = ? AND user_id = ?`, sessionID, userID,
+	).Scan(&id, &content, &queuedAt, &attachments, &topicID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -650,7 +663,7 @@ func (s *Store) TakeQueued(ctx context.Context, userID, sessionID int64) (*Queue
 		return nil, nil
 	}
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE chat_sessions SET queued_id = NULL, queued_content = NULL, queued_at = NULL, queued_attachments = NULL WHERE id = ? AND user_id = ?`,
+		`UPDATE chat_sessions SET queued_id = NULL, queued_content = NULL, queued_at = NULL, queued_attachments = NULL, queued_topic_id = NULL WHERE id = ? AND user_id = ?`,
 		sessionID, userID); err != nil {
 		return nil, fmt.Errorf("clear queued message: %w", err)
 	}
@@ -658,7 +671,7 @@ func (s *Store) TakeQueued(ctx context.Context, userID, sessionID int64) (*Queue
 		return nil, fmt.Errorf("commit: %w", err)
 	}
 	return &QueuedMessage{ID: id.String, Content: content.String, QueuedAt: queuedAt.Int64,
-		AttachmentIDs: decodeAttachmentIDs(attachments)}, nil
+		AttachmentIDs: decodeAttachmentIDs(attachments), TopicID: topicID}, nil
 }
 
 func deriveTitle(content string) string {
