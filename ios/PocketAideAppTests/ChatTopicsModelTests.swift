@@ -593,4 +593,12 @@ final class ChatTopicsModelTests: XCTestCase {
         XCTAssertEqual(vm.topics.error, .orderChanged)
         XCTAssertEqual(TopicWire.count(list), 2)
     }
+
+    /// A small phone with the keyboard up leaves the two about 160pt.
+    func testTheTopicBarLeavesTheMessagesTheLargerPartOfAShortRoom() {
+        for room in [CGFloat(160), 420] {
+            XCTAssertGreaterThan(room - ChatTopicsModel.barHeight(in: room), room / 2)
+        }
+        XCTAssertEqual(ChatTopicsModel.barHeight(in: -1), 0)
+    }
 }

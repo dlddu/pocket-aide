@@ -84,8 +84,7 @@ struct ChatFlow: Layout {
     }
 }
 
-/// As tall as what it holds, up to [cap]. Past that it scrolls, so large type
-/// leaves room for the messages.
+/// As tall as what it holds, up to [cap]. Past that it scrolls.
 private struct ChatTopicBarHeight: Layout {
     let cap: CGFloat
 
@@ -102,12 +101,14 @@ private struct ChatTopicBarHeight: Layout {
 /// who has none, so the general chat loses no room to it.
 struct ChatTopicBar: View {
     @ObservedObject var model: ChatTopicsModel
+    /// The room this and the messages have between them.
+    let room: CGFloat
     let onDetail: () -> Void
 
     var body: some View {
         if let status = model.status,
            model.topicID != 0 || !model.topics.isEmpty || model.notice != nil || model.error != nil {
-            ChatTopicBarHeight(cap: 200) {
+            ChatTopicBarHeight(cap: ChatTopicsModel.barHeight(in: room)) {
                 ViewThatFits(in: .vertical) {
                     content(status)
                     ScrollView { content(status) }

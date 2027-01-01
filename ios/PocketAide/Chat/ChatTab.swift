@@ -65,27 +65,33 @@ struct ChatTab: View {
                 }
             }
             Rectangle().fill(DesignTokens.Color.rule(area)).frame(height: 1)
-            ChatTopicBar(model: topics) { showsTopicDetail = true }
-            if let notice = viewModel.notice {
-                banner(notice, color: DesignTokens.Color.ink(area), identifier: "chat.notice")
-                    .onTapGesture { viewModel.notice = nil }
+            // What the header and the composer leave, so the keyboard takes from
+            // the topic bar before it takes the messages.
+            GeometryReader { room in
+                VStack(spacing: 0) {
+                    ChatTopicBar(model: topics, room: room.size.height) { showsTopicDetail = true }
+                    if let notice = viewModel.notice {
+                        banner(notice, color: DesignTokens.Color.ink(area), identifier: "chat.notice")
+                            .onTapGesture { viewModel.notice = nil }
+                    }
+                    if let error = viewModel.error {
+                        banner(error.message, color: DesignTokens.StatusColor.failure, identifier: "chat.error")
+                    }
+                    // Its own banner, dismissable: an archive that did not happen is
+                    // about the action the person just took, not about the conversation
+                    // being broken — and 「아카이브 꺼짐」 is not a failure at all
+                    // (PRD-11 AC8).
+                    if let archiveError = viewModel.archiveError {
+                        banner(
+                            archiveError.message,
+                            color: archiveError == .disabled ? DesignTokens.Color.ink(area) : DesignTokens.StatusColor.failure,
+                            identifier: "chat.archive.error"
+                        )
+                        .onTapGesture { viewModel.archiveError = nil }
+                    }
+                    messageList.id(topics.topicID)
+                }
             }
-            if let error = viewModel.error {
-                banner(error.message, color: DesignTokens.StatusColor.failure, identifier: "chat.error")
-            }
-            // Its own banner, dismissable: an archive that did not happen is
-            // about the action the person just took, not about the conversation
-            // being broken — and 「아카이브 꺼짐」 is not a failure at all
-            // (PRD-11 AC8).
-            if let archiveError = viewModel.archiveError {
-                banner(
-                    archiveError.message,
-                    color: archiveError == .disabled ? DesignTokens.Color.ink(area) : DesignTokens.StatusColor.failure,
-                    identifier: "chat.archive.error"
-                )
-                .onTapGesture { viewModel.archiveError = nil }
-            }
-            messageList.id(topics.topicID)
             composer
         }
     }

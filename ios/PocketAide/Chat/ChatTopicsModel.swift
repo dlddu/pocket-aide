@@ -671,6 +671,10 @@ final class ChatTopicsModel: ObservableObject {
 
     private static let tasksPollNanos: UInt64 = 15_000_000_000
 
+    /// The topic bar's most, so the messages keep the larger part of the room
+    /// the two share.
+    nonisolated static func barHeight(in room: CGFloat) -> CGFloat { max(0, room) * 0.4 }
+
     private func changing(_ call: @escaping (APIClient) async throws -> ChatTopic) async {
         await act { self.put(try await call($0)) }
         await catchUp()

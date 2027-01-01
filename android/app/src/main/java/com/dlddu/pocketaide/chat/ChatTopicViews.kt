@@ -40,8 +40,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -49,6 +47,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -64,8 +63,8 @@ private val RULE = 1.dp
 private const val MUTED = 0.6f
 private const val TASKS_OFFERED = 20
 
-// Past this share of the window the bar scrolls, so large type leaves room for the messages.
-private const val BAR_SHARE = 0.25f
+// The bar's share of the room it and the messages have between them. Past it the bar scrolls.
+private const val BAR_SHARE = 0.4f
 
 @Composable
 private fun Words(
@@ -108,14 +107,20 @@ private fun ChatTopic.named(): String = title.ifBlank { "제목 만드는 중" }
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ChatTopicBar(state: ChatTopicsUiState, model: ChatTopicsModel, reviews: Set<String>, onDetail: () -> Unit) {
+internal fun ChatTopicBar(
+    state: ChatTopicsUiState,
+    model: ChatTopicsModel,
+    reviews: Set<String>,
+    room: Dp,
+    onDetail: () -> Unit,
+) {
     val status = state.status ?: return
     if (state.topicId == 0L && state.topics.isEmpty() && state.notice == null && state.error == null) return
     Column(
         Modifier
             .fillMaxWidth()
             .testTag("chat.topic.bar")
-            .heightIn(max = (LocalConfiguration.current.screenHeightDp * BAR_SHARE / LocalDensity.current.fontScale.coerceAtLeast(1f)).dp)
+            .heightIn(max = room * BAR_SHARE)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = DesignTokens.Spacing.xl, vertical = DesignTokens.Spacing.sm),
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
@@ -299,7 +304,7 @@ private fun TopicRow(
     model: ChatTopicsModel,
     onOpen: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(DesignTokens.Radius.chip)
+    val shape = RoundedCornerShape(DesignTokens.Radius.card)
     var dragged by remember { mutableFloatStateOf(0f) }
     var height by remember { mutableIntStateOf(1) }
     Column(
@@ -353,7 +358,7 @@ private fun TopicRow(
 @Composable
 private fun Field(value: String, onChange: (String) -> Unit, placeholder: String, tag: String, minLines: Int = 1) {
     val ink = DesignTokens.Colors.ink(AREA)
-    val shape = RoundedCornerShape(DesignTokens.Radius.chip)
+    val shape = RoundedCornerShape(DesignTokens.Radius.card)
     Box(
         Modifier
             .fillMaxWidth()

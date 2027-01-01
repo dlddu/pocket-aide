@@ -1033,36 +1033,43 @@ private fun Conversation(
             onOpenRequests = onOpenRequests,
         )
         Box(Modifier.fillMaxWidth().height(RULE_WIDTH).background(DesignTokens.Colors.rule(CHAT_AREA)))
-        if (topicModel != null) ChatTopicBar(topics, topicModel, reviews, onTopicDetail)
-        state.notice?.let {
-            Banner(it, DesignTokens.Colors.ink(CHAT_AREA), tag = "chat.notice", onDismiss = onDismissNotice)
-        }
-        state.error?.let { Banner(it.message, DesignTokens.StatusColors.failure(), tag = "chat.error", onDismiss = null) }
-        // Its own banner, dismissable: an archive that did not happen is about
-        // the action the person just took, not about the conversation being
-        // broken — and 「아카이브 꺼짐」 is not a failure at all (PRD-11 AC8).
-        state.archiveError?.let {
-            Banner(
-                it.message,
-                if (it == ChatArchiveError.DISABLED) DesignTokens.Colors.ink(CHAT_AREA) else DesignTokens.StatusColors.failure(),
-                tag = "chat.archive.error",
-                onDismiss = onDismissArchiveError,
-            )
-        }
-        key(memory) {
-            Messages(
-                state,
-                Modifier.weight(1f),
-                listState,
-                onCancelQueued = onCancelQueued,
-                onRecheckQueued = onRecheckQueued,
-                onLoadOlder = onLoadOlder,
-                onLoadNewer = onLoadNewer,
-                onLeavePast = onLeavePast,
-                memory = memory,
-                reach = reach,
-                emptyText = if (topics.topicId == 0L) EMPTY_CHAT else "아직 이 주제로 나눈 대화가 없어요.",
-            )
+        // What the header and the composer leave, so the keyboard and large type
+        // take from the topic bar before they take the messages.
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val room = maxHeight
+            Column(Modifier.fillMaxSize()) {
+                if (topicModel != null) ChatTopicBar(topics, topicModel, reviews, room, onTopicDetail)
+                state.notice?.let {
+                    Banner(it, DesignTokens.Colors.ink(CHAT_AREA), tag = "chat.notice", onDismiss = onDismissNotice)
+                }
+                state.error?.let { Banner(it.message, DesignTokens.StatusColors.failure(), tag = "chat.error", onDismiss = null) }
+                // Its own banner, dismissable: an archive that did not happen is about
+                // the action the person just took, not about the conversation being
+                // broken — and 「아카이브 꺼짐」 is not a failure at all (PRD-11 AC8).
+                state.archiveError?.let {
+                    Banner(
+                        it.message,
+                        if (it == ChatArchiveError.DISABLED) DesignTokens.Colors.ink(CHAT_AREA) else DesignTokens.StatusColors.failure(),
+                        tag = "chat.archive.error",
+                        onDismiss = onDismissArchiveError,
+                    )
+                }
+                key(memory) {
+                    Messages(
+                        state,
+                        Modifier.weight(1f),
+                        listState,
+                        onCancelQueued = onCancelQueued,
+                        onRecheckQueued = onRecheckQueued,
+                        onLoadOlder = onLoadOlder,
+                        onLoadNewer = onLoadNewer,
+                        onLeavePast = onLeavePast,
+                        memory = memory,
+                        reach = reach,
+                        emptyText = if (topics.topicId == 0L) EMPTY_CHAT else "아직 이 주제로 나눈 대화가 없어요.",
+                    )
+                }
+            }
         }
         Composer(
             topics = topics,

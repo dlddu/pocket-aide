@@ -1,12 +1,17 @@
 package com.dlddu.pocketaide.chat
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -18,6 +23,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.dlddu.pocketaide.api.ApiClient
 import com.dlddu.pocketaide.auth.InMemoryTokenStore
@@ -41,6 +48,7 @@ class ChatTopicScreenTest {
     val compose = createComposeRule()
 
     private var type by mutableFloatStateOf(1f)
+    private var height by mutableStateOf(Dp.Unspecified)
 
     private val asked = CopyOnWriteArrayList<String>()
 
@@ -79,7 +87,9 @@ class ChatTopicScreenTest {
         }.build()
         val api = ApiClient("http://127.0.0.1:1", InMemoryTokenStore(TokenBundle("access", null, Long.MAX_VALUE)), http)
         compose.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, type)) { ChatScreen(api = api) }
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, type)) {
+                Box(Modifier.height(height)) { ChatScreen(api = api) }
+            }
         }
         compose.waitUntil(WAIT) { compose.onAllNodesWithTag("chat.topic.list").fetchSemanticsNodes().isNotEmpty() }
     }
@@ -107,15 +117,35 @@ class ChatTopicScreenTest {
 
     @Test
     fun largeTypeLeavesRoomForTheMessagesAndEveryAction() {
+        openTheActiveTopic()
+        type = 1.5f
+        seesTheMessageAndEveryAction()
+    }
+
+    // 키보드가 올라온 작은 화면의 높이다.
+    @Test
+    fun aShortWindowLeavesRoomForTheMessagesAndEveryAction() {
+        openTheActiveTopic()
+        height = 360.dp
+        seesTheMessageAndEveryAction()
+    }
+
+    private fun openTheActiveTopic() {
         compose.onNodeWithTag("chat.topic.list").performClick()
         compose.onNodeWithTag("chat.topic.row.1").performClick()
         compose.waitUntil(WAIT) { compose.onAllNodesWithText("주제 말").fetchSemanticsNodes().isNotEmpty() }
-        type = 1.5f
-        compose.onNodeWithTag("chat.topic.detail").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("주제 말").assertIsDisplayed()
-        compose.onNodeWithTag("chat.composer.topic").assertIsDisplayed()
-        compose.onNodeWithTag("chat.composer.field").assertIsDisplayed()
-        compose.onNodeWithTag("chat.composer.send").assertIsDisplayed()
+    }
+
+    private fun seesTheMessageAndEveryAction() {
+        compose.onNodeWithTag("chat.topic.detail").performScrollTo()
+        val sizes = listOf("chat.screen", "chat.topic.bar", "chat.messages", "chat.composer.field").joinToString { tag ->
+            tag + "=" + compose.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+        }
+        val parts = listOf("chat.topic.detail", "chat.composer.topic", "chat.composer.field", "chat.composer.send")
+            .associateWith { compose.onNodeWithTag(it) } + ("주제 말" to compose.onNodeWithText("주제 말"))
+        parts.forEach { (name, node) ->
+            runCatching { node.assertIsDisplayed() }.onFailure { throw AssertionError("$name: $sizes", it) }
+        }
     }
 
     private companion object {

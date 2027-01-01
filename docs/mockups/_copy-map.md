@@ -48,10 +48,10 @@ last_updated: 2026-12-13
 | A | 기준 4 | 5 |
 | A | 구현 대기 | 5 |
 | A | 목업 대기 | 67 |
-| B | 일치 | 344 |
+| B | 일치 | 345 |
 | B | 외부 | 136 |
 | B | 예시 데이터 | 233 |
-| B | 목업 전용 | 196 |
+| B | 목업 전용 | 197 |
 | B | 미구현 영역 | 12 |
 | B | 기준 4 | 4 |
 | B | 구현 대기 | 23 |
@@ -500,7 +500,7 @@ last_updated: 2026-12-13
 | `android/app/src/main/java/com/dlddu/pocketaide/widget/PocketAideWidget.kt` | `${UpcomingEvents.startLabel(event, entry.date)} ${event.title}` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/widget/WidgetHeaderLayout.kt` | `${UpcomingEvents.startLabel(event, now)} ${event.title}` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
 
-## 표 B — 역방향 (목업 텍스트 → 구현) · 944행
+## 표 B — 역방향 (목업 텍스트 → 구현) · 946행
 
 | 목업 | 텍스트 | 판정 | 근거 |
 |---|---|---|---|
@@ -859,7 +859,9 @@ last_updated: 2026-12-13
 | `screen-chat-topics` | `주제 목록 · 다크` | 목업 전용 | 프레임 설명 |
 | `screen-chat-topics` | `등록창 · 다크` | 목업 전용 | 프레임 설명 |
 | `screen-chat-topics` | `주제 상세 · 다크` | 목업 전용 | 프레임 설명 |
-| `screen-chat-topics` | `폭 320 · 큰 글씨: 주제 줄은 창의 25%까지, 글씨가 크면 그보다 적게 차지하고 그 안에서 스크롤한다` | 목업 전용 | 프레임 설명 |
+| `screen-chat-topics` | `폭 320 · 큰 글씨: 주제 줄은 대화와 나눠 쓰는 높이의 40%까지 차지하고 그 안에서 스크롤한다` | 목업 전용 | 프레임 설명 |
+| `screen-chat-topics` | `작은 화면 · 키보드가 올라온 높이: 주제 줄이 먼저 줄고 대화와 입력창이 남는다` | 목업 전용 | 프레임 설명 |
+| `screen-chat-topics` | `PA` | 일치 | `chat/ChatScreen.kt`·`chat/ChatTopicViews.kt` 에 같은 텍스트 |
 | `screen-chat-topics` | `폭 320 · 큰 글씨: 주제 목록` | 목업 전용 | 프레임 설명 |
 | `screen-chat-topics` | `폭 320 · 큰 글씨: 바꿀 때의 선택` | 목업 전용 | 프레임 설명 |
 | `screen-chat-topics` | `폭 320 · 큰 글씨: 등록창` | 목업 전용 | 프레임 설명 |
