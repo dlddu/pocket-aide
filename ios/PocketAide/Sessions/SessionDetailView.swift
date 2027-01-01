@@ -94,6 +94,7 @@ struct SessionDetailView: View {
                         .foregroundStyle(DesignTokens.Color.ink(area).opacity(0.75))
                         .lineLimit(1)
                 }
+                .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("sessions.detail.phase")
             }
         }
