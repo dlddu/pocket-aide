@@ -61,7 +61,8 @@ fun AreaLabel(
         }
         Text(
             (text ?: AreaLabelDefaults.text(area)).uppercase(),
-            style = DesignTokens.Typography.style(DesignTokens.Typography.captionXs, FontWeight.Bold)
+            maxLines = 1,
+        style = DesignTokens.Typography.style(DesignTokens.Typography.captionXs, FontWeight.Bold)
                 .copy(letterSpacing = tracking),
             color = accent,
         )

@@ -1132,6 +1132,7 @@ private fun Header(
                 Text(
                     "${state.messages.size}개의 메시지",
                     style = DesignTokens.Typography.style(DesignTokens.Typography.captionSm),
+                    maxLines = 1,
                     color = ink.copy(alpha = MUTED_OPACITY),
                     modifier = Modifier.padding(bottom = HEADER_COUNT_BASELINE).testTag("chat.header.count"),
                 )
