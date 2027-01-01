@@ -1,9 +1,19 @@
 package sessions
 
+import "encoding/json"
+
 const (
 	WorkloadClaudeCode = "claude-code"
 	InputPrompt        = "prompt"
 	InputTerminal      = "terminal"
+
+	// StateSnapshot is the platform state of an archived session.
+	StateSnapshot = "snapshot"
+
+	// ActionRefreshPlugins fetches a session's plugin skills again between turns.
+	ActionRefreshPlugins = "refresh-plugins"
+	// ActionStopTurn conveys an intent to stop to one running turn.
+	ActionStopTurn = "stop-turn"
 )
 
 type Checkpoint struct {
@@ -22,11 +32,41 @@ type Session struct {
 	Checkpoint   *Checkpoint `json:"checkpoint,omitempty"`
 }
 
+// Supports lists the actions the session's workload takes beyond the
+// lifecycle every type has. The platform's catalog does not say, so this
+// mirrors its IsCodex (AC-J7) and SteerableWorkload (AC-J9); a type missing
+// here is refused before the platform is asked.
+func (s Session) Supports() []string {
+	switch s.WorkloadType {
+	case "codex-manager", "codex-chat", "codex-task", "codex":
+		return []string{ActionRefreshPlugins, ActionStopTurn}
+	}
+	return []string{}
+}
+
+// MarshalJSON adds the derived "supports" list, so the app offers an action
+// from what the server says rather than from a type name of its own.
+func (s Session) MarshalJSON() ([]byte, error) {
+	type plain Session
+	return json.Marshal(struct {
+		plain
+		Supports []string `json:"supports"`
+	}{plain(s), s.Supports()})
+}
+
+// RunningTurn names the turn a session is running now: the platform's opaque
+// receipt for it and its number in the output's turn markers.
+type RunningTurn struct {
+	Ticket string `json:"ticket"`
+	Seq    int    `json:"seq"`
+}
+
 type ReadResult struct {
-	Session    *Session `json:"session,omitempty"`
-	Path       string   `json:"path,omitempty"`
-	Payload    string   `json:"payload"`
-	NextOffset int64    `json:"nextOffset"`
+	Session     *Session     `json:"session,omitempty"`
+	Path        string       `json:"path,omitempty"`
+	Payload     string       `json:"payload"`
+	NextOffset  int64        `json:"nextOffset"`
+	RunningTurn *RunningTurn `json:"runningTurn,omitempty"`
 }
 
 type WriteResult struct {

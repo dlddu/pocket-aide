@@ -26,6 +26,9 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.StopCircle
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -46,6 +49,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -94,6 +99,7 @@ fun SessionDetailScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     var prompt by rememberSaveable(session.id) { mutableStateOf("") }
     var confirmsDelete by remember { mutableStateOf(false) }
+    var confirmsArchive by remember { mutableStateOf(false) }
     val currentOnClose by rememberUpdatedState(onClose)
 
     LaunchedEffect(viewModel, lifecycleOwner) {
@@ -114,7 +120,10 @@ fun SessionDetailScreen(
             title = state.session.name,
             state = state,
             onBack = onClose,
-            onArchive = viewModel::archive,
+            onRefreshState = viewModel::recheckState,
+            onRefreshPlugins = viewModel::refreshPlugins,
+            onStop = viewModel::openStop,
+            onArchive = { confirmsArchive = true },
             onDelete = { confirmsDelete = true },
         )
         StatusStrip(state)
@@ -127,6 +136,7 @@ fun SessionDetailScreen(
                     .padding(bottom = DesignTokens.Spacing.sm),
             )
         }
+        SessionActionBanners(state = state, onDismiss = viewModel::dismissMessages, onResume = viewModel::resumeAfterArchive)
         if (state.session.state == AgentSessionState.SNAPSHOT) {
             SnapshotPanel(isRestoring = state.isRestoring, isBusy = state.isBusy, onRestore = viewModel::restore)
         } else {
@@ -143,6 +153,18 @@ fun SessionDetailScreen(
         )
     }
 
+    SessionStopSheet(state = state, onSend = viewModel::stop, onClose = viewModel::closeStop)
+
+    if (confirmsArchive) {
+        SessionArchiveDialog(
+            isTurnActive = state.isTurnActive,
+            onDismiss = { confirmsArchive = false },
+            onConfirm = {
+                confirmsArchive = false
+                viewModel.archive()
+            },
+        )
+    }
     if (confirmsDelete) {
         val ink = DesignTokens.Colors.ink(SESSIONS_AREA)
         AlertDialog(
@@ -179,6 +201,9 @@ private fun TopBar(
     title: String,
     state: SessionDetailUiState,
     onBack: () -> Unit,
+    onRefreshState: () -> Unit,
+    onRefreshPlugins: () -> Unit,
+    onStop: () -> Unit,
     onArchive: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -219,7 +244,7 @@ private fun TopBar(
                     .testTag("sessions.detail.actions.menu"),
                 contentAlignment = Alignment.Center,
             ) {
-                if (state.isArchiving || state.isDeleting) {
+                if (state.isArchiving || state.isDeleting || state.isRefreshingState || state.isRefreshingPlugins) {
                     CircularProgressIndicator(
                         color = ink,
                         strokeWidth = INLINE_SPINNER_STROKE,
@@ -234,30 +259,34 @@ private fun TopBar(
                 onDismissRequest = { menuOpen = false },
                 containerColor = DesignTokens.Colors.card(SESSIONS_AREA),
             ) {
-                DropdownMenuItem(
-                    text = { Text("지금 아카이브", color = ink) },
-                    leadingIcon = { Icon(Icons.Outlined.Archive, contentDescription = null, tint = ink) },
-                    enabled = state.canArchive,
-                    onClick = {
-                        menuOpen = false
-                        onArchive()
-                    },
-                    modifier = Modifier.testTag("sessions.detail.archive.button"),
-                )
-                val failure = DesignTokens.StatusColors.failure()
-                DropdownMenuItem(
-                    text = { Text("세션 삭제", color = failure) },
-                    leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null, tint = failure) },
-                    enabled = !state.isBusy,
-                    onClick = {
-                        menuOpen = false
-                        onDelete()
-                    },
-                    modifier = Modifier.testTag("sessions.detail.delete.button"),
-                )
+                fun pick(action: () -> Unit): () -> Unit = {
+                    menuOpen = false
+                    action()
+                }
+                ActionItem("상태 새로고침", Icons.Outlined.Sync, ink, state.canRefreshState, "sessions.detail.state.refresh.button", pick(onRefreshState))
+                if (state.session.refreshesPlugins) {
+                    ActionItem("스킬 새로고침", Icons.Outlined.Refresh, ink, state.canRefreshPlugins, "sessions.detail.plugins.refresh.button", pick(onRefreshPlugins))
+                }
+                if (state.session.stopsTurns) {
+                    ActionItem("실행 중인 요청 그만두기", Icons.Outlined.StopCircle, ink, state.canStopTurn, "sessions.detail.stop.button", pick(onStop))
+                }
+                ActionItem("지금 아카이브", Icons.Outlined.Archive, ink, state.canArchive, "sessions.detail.archive.button", pick(onArchive))
+                ActionItem("세션 삭제", Icons.Outlined.Delete, DesignTokens.StatusColors.failure(), !state.isBusy, "sessions.detail.delete.button", pick(onDelete))
             }
         }
     }
+}
+
+@Composable
+private fun ActionItem(label: String, icon: ImageVector, color: Color, enabled: Boolean, tag: String, onClick: () -> Unit) {
+    val tint = if (enabled) color else color.copy(alpha = SessionStyle.FAINT_OPACITY)
+    DropdownMenuItem(
+        text = { Text(label, color = tint) },
+        leadingIcon = { Icon(icon, contentDescription = null, tint = tint) },
+        enabled = enabled,
+        onClick = onClick,
+        modifier = Modifier.testTag(tag),
+    )
 }
 
 @Composable
@@ -299,10 +328,10 @@ private fun StatusStrip(state: SessionDetailUiState) {
             }
         }
         Text(
-            if (state.isArchiving) {
-                "아카이브하는 중… 환경을 반납하고 작업 내용을 보관해요"
-            } else {
-                AgentSessionFormatting.stateDetail(state.session)
+            when {
+                state.isArchiving -> "아카이브하는 중… 환경을 반납하고 작업 내용을 보관해요"
+                state.archiveUnconfirmed -> "아카이브됐는지 확인하는 중…"
+                else -> AgentSessionFormatting.stateDetail(state.session)
             },
             style = DesignTokens.Typography.style(DesignTokens.Typography.captionXs),
             color = ink.copy(alpha = SessionStyle.MUTED_OPACITY),

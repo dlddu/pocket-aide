@@ -265,10 +265,6 @@ func sessionAction[T any](client *sessions.Client, action string) http.HandlerFu
 	}
 }
 
-func ReadSession(client *sessions.Client) http.HandlerFunc {
-	return sessionAction[sessions.ReadResult](client, "read")
-}
-
 func WriteSession(client *sessions.Client) http.HandlerFunc {
 	return sessionAction[sessions.WriteResult](client, "write")
 }
