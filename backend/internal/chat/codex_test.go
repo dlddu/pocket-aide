@@ -73,7 +73,10 @@ type fakePlatform struct {
 	// writes counts the turns writes made; asks the reads that named a key.
 	writes, asks int
 	// failAsks is how many of the next reads naming a key answer 500.
-	failAsks int
+	// skipAsks is how many are answered before that.
+	failAsks, skipAsks int
+	// epoch is the agent's run.
+	epoch string
 	// beforeWrite runs with the lock held before a write opens its turn.
 	beforeWrite func(s *fakeSession)
 	// tasks, when set, are the work records a session lists.
@@ -362,12 +365,14 @@ func (f *fakePlatform) Do(ctx context.Context, method, path string, body []byte)
 		raw, _ := json.Marshal(map[string]any{"payload": string(s.transcript[req.Offset:]), "nextOffset": len(s.transcript)})
 		if req.TurnKey != "" {
 			f.asks++
-			if f.failAsks > 0 {
+			if f.skipAsks > 0 {
+				f.skipAsks--
+			} else if f.failAsks > 0 {
 				f.failAsks--
 				return http.StatusInternalServerError, nil, nil
 			}
 			if !f.noKeys {
-				turn := map[string]any{"turn_key": req.TurnKey, "state": "absent", "ticket": "", "seq": 0}
+				turn := map[string]any{"turn_key": req.TurnKey, "state": "absent", "ticket": "", "seq": 0, "epoch": "e1" + f.epoch}
 				if k := f.keys[req.TurnKey]; k != nil {
 					turn["state"], turn["ticket"], turn["seq"] = k.state, fmt.Sprintf("run-%d", k.seq), k.seq
 				}
@@ -845,7 +850,7 @@ func TestEngine_CancelWithAStaleIDLeavesTheNewerMessage(t *testing.T) {
 	}
 	id := convID(t, store, 1)
 	// The turn ended and took it, and the user queued another behind the next.
-	if _, err := store.TakeQueued(ctx, 1, id); err != nil {
+	if _, err := store.ClearQueued(ctx, 1, id, "q-old"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.SetQueued(ctx, 1, id, "q-new", "second queued", 9); err != nil {

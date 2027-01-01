@@ -589,21 +589,17 @@ func (e *Engine) QueueInTopic(ctx context.Context, userID, topicID int64, conten
 			return sent, nil, nil
 		}
 	}
-	existing, gErr := e.store.GetQueued(ctx, userID, conv.ID)
-	if gErr != nil {
-		return Message{}, nil, gErr
-	}
-	if existing != nil {
-		return Message{}, nil, ErrQueueFull
-	}
 	id, idErr := randomID()
 	if idErr != nil {
 		return Message{}, nil, idErr
 	}
-	q, sErr := e.store.setQueued(ctx, userID, conv.ID, QueuedMessage{
-		ID: id, Content: content, QueuedAt: e.now().Unix(), AttachmentIDs: attachmentIDs(attachments), TopicID: topicID})
+	q := QueuedMessage{ID: id, Content: content, QueuedAt: e.now().Unix(), AttachmentIDs: attachmentIDs(attachments), TopicID: topicID}
+	taken, sErr := e.store.queueMessage(ctx, userID, conv.ID, q)
 	if sErr != nil {
 		return Message{}, nil, sErr
+	}
+	if !taken {
+		return Message{}, nil, ErrQueueFull
 	}
 	// The turn in progress may have ended between the busy check above and
 	// the write just made, in which case nothing is left running to drain
@@ -637,7 +633,7 @@ func (e *Engine) CancelQueued(ctx context.Context, userID int64, id string) erro
 		return ErrNoQueuedMessage
 	}
 	e.forgetRetry(userID)
-	return e.store.cancelSend(ctx, userID, id)
+	return nil
 }
 
 // ResumeQueued dispatches a message left waiting with no turn running behind
@@ -681,16 +677,6 @@ func (e *Engine) forgetRetry(userID int64) {
 	e.mu.Unlock()
 }
 
-// keepQueued puts a taken message back under its own id after a dispatch
-// that failed, so a message the user was told is waiting is never dropped on
-// the floor: the next turn end or poll tries it again.
-func (e *Engine) keepQueued(ctx context.Context, userID, convID int64, queued *QueuedMessage) {
-	e.holdRetry(userID)
-	if _, err := e.store.setQueued(context.WithoutCancel(ctx), userID, convID, *queued); err != nil {
-		e.logger.Error("chat: keep queued message after a failed dispatch", "user", userID, "err", err)
-	}
-}
-
 // drainQueued sends the message waiting behind the turn that just ended, if
 // any, and follows its reply the same way a fresh Send would. The claim for
 // userID must already be held by the caller.
@@ -702,56 +688,77 @@ func (e *Engine) drainQueued(ctx context.Context, userID, convID int64) {
 		e.finishTurn(ctx, userID, convID, conv.PlatformSessionID, conv.transcriptOffset, conv.transcriptDelivered)
 		return
 	}
-	queued, err := e.store.TakeQueued(ctx, userID, convID)
+	queued, err := e.store.GetQueued(ctx, userID, convID)
 	if err != nil {
-		e.logger.Error("chat: take queued message", "user", userID, "err", err)
+		e.logger.Error("chat: queued message", "user", userID, "err", err)
 		return
 	}
 	if queued == nil {
 		e.startInvestigation(ctx, userID, convID)
 		return
 	}
+	// The message stays where it waits until post hands it over to a send, so
+	// nothing that goes wrong before then can lose it. A message that did not
+	// go out waits for the next turn end or poll.
 	conv, err := e.store.GetSession(ctx, userID, convID)
 	if err != nil {
 		e.logger.Error("chat: dequeue lookup conversation", "user", userID, "err", err)
-		e.keepQueued(ctx, userID, convID, queued)
+		e.holdRetry(userID)
 		return
 	}
 	o, again, err := e.queuedSend(ctx, userID, convID, conv, queued)
 	if err != nil {
 		e.logger.Error("chat: prepare dequeued message", "user", userID, "err", err)
-		e.keepQueued(ctx, userID, convID, queued)
+		e.holdRetry(userID)
 		return
 	}
-	if again {
-		// It went out before and the answer was lost. Only the platform having
-		// no turn for it lets it go out again.
-		fate, receipt, askErr := e.askSend(ctx, o)
-		switch fate {
-		case fateTaken:
+	if again && o.refused && o.attempts >= maxSendAttempts {
+		return
+	}
+	// The session is asked first, always: what it says now is what an absent
+	// turn can be judged against if the answer to the write is lost.
+	if o.sessionID != "" {
+		answer, err := e.askSend(ctx, o)
+		var gone *PlatformError
+		switch {
+		case err != nil && !again && errors.As(err, &gone) && gone.Status == http.StatusNotFound:
+			// post opens a new session.
+		case err != nil:
+			e.logger.Warn("chat: session unreadable; the message keeps waiting", "user", userID, "session", o.sessionID, "err", err)
+			e.holdRetry(userID)
+			return
+		case answer.fate == fateTaken:
 			// Its turn is read like one the session ran by itself, by the next
 			// catch-up: it may have ended long ago.
 			e.forgetRetry(userID)
-			if _, err := e.recordSend(ctx, userID, convID, o, receipt); err != nil {
+			if _, err := e.recordSend(ctx, userID, convID, o, answer.receipt); err != nil {
 				e.logger.Error("chat: save dequeued message", "user", userID, "err", err)
 			}
 			return
-		case fateUnknown:
-			e.logger.Error("chat: dequeued message may have gone out; holding it", "user", userID, "session", o.sessionID, "err", askErr)
-			e.keepQueued(ctx, userID, convID, queued)
+		case again && !o.refused && (answer.fate != fateNotTaken || o.attempts >= maxSendAttempts):
+			e.logger.Warn("chat: message may have gone out; holding it", "user", userID, "session", o.sessionID, "fate", int(answer.fate))
+			e.holdRetry(userID)
 			return
 		}
-		o.sessionID, o.offset = conv.PlatformSessionID, conv.transcriptOffset
+		o.epoch = answer.epoch
 	}
+	if again && o.sessionID != conv.PlatformSessionID {
+		o.sessionID, o.epoch = conv.PlatformSessionID, ""
+	}
+	o.offset = conv.transcriptOffset
 	e.setOrigin(userID, turnOrigin{topicID: queued.TopicID, ok: true}, false)
 	// A dequeued message is its own turn, so it gets its own receipt and can
 	// be named as its own request — the same as one sent straight away.
 	// The photos resolved for this dispatch are recorded with it: a message
 	// that waited behind a turn is no less the sender's for having waited, and
 	// a re-open has to name what it carried the same way.
-	if o, _, err = e.post(ctx, userID, convID, o, !again); err != nil {
+	o, _, err = e.post(ctx, userID, convID, o, !again)
+	switch {
+	case errors.Is(err, errNotWaiting):
+		return
+	case err != nil:
 		e.logger.Error("chat: dequeued message write failed", "user", userID, "err", err)
-		e.keepQueued(ctx, userID, convID, queued)
+		e.holdRetry(userID)
 		return
 	}
 	e.forgetRetry(userID)
@@ -783,7 +790,7 @@ func (e *Engine) queuedSend(ctx context.Context, userID, convID int64, conv Sess
 	}
 	req := newSendRequest(out, queued.Content, attachments)
 	req.Queued = queued
-	return openSend{key: queuedKey(queued.ID), sessionID: conv.PlatformSessionID, offset: conv.transcriptOffset, req: req}, false, nil
+	return openSend{key: queuedKey(queued.ID), sessionID: conv.PlatformSessionID, req: req}, false, nil
 }
 
 // CatchUp brings into the history the turns the session ran without a send

@@ -820,6 +820,10 @@ type turnOrigin struct {
 	// run is which investigation of the topic it is, for that kind only.
 	run int64
 	ok  bool
+	// undecided is a turn that may answer a send whose receipt is not known.
+	// held is what its reply said, kept until it is.
+	undecided bool
+	held      string
 }
 
 type taskLink struct{ topicID, run int64 }

@@ -215,9 +215,9 @@ func (e *Engine) turnOrigin(ctx context.Context, userID, convID int64, f *turnFo
 		return origin
 	}
 	// It may be a send whose answer was lost: that one's record decides, and
-	// while it cannot be had nothing the turn holds stands in for it.
+	// until it can be had nothing the turn holds stands in for it.
 	if !e.sendsKnown(ctx, userID, convID) {
-		return turnOrigin{}
+		return turnOrigin{undecided: true}
 	}
 	if origin = e.originOf(ctx, userID, convID, f.seq); origin.ok {
 		return origin
@@ -234,6 +234,14 @@ func (e *Engine) turnOrigin(ctx context.Context, userID, convID int64, f *turnFo
 		}
 		return part
 	}
+	return e.taskOrigin(ctx, userID, taskID, report)
+}
+
+// taskOrigin is where a turn the platform opened for taskID belongs.
+func (e *Engine) taskOrigin(ctx context.Context, userID int64, taskID string, report *topicReport) turnOrigin {
+	if taskID == "" {
+		return turnOrigin{}
+	}
 	link, err := e.store.topicOfTask(ctx, userID, taskID)
 	if err != nil {
 		e.logger.Error("chat: topic of a task event", "user", userID, "task", taskID, "err", err)
@@ -242,7 +250,7 @@ func (e *Engine) turnOrigin(ctx context.Context, userID, convID int64, f *turnFo
 	if link.topicID == 0 || (report != nil && report.TopicID != 0 && report.TopicID != link.topicID) {
 		return turnOrigin{}
 	}
-	origin = turnOrigin{topicID: link.topicID}
+	origin := turnOrigin{topicID: link.topicID}
 	if report != nil && report.Investigation != "" && link.run != 0 {
 		origin.kind, origin.run = topicKindInvestigation, link.run
 		if link.run < 0 {
@@ -285,6 +293,18 @@ func (e *Engine) saveReply(ctx context.Context, userID, convID int64, sessionID 
 		return nil
 	}
 	seq, _ := strconv.Atoi(f.seq)
+	said := heldReply{Report: report, Result: wholeReply(f, whole, followErr), Finished: turnFinished(f, followErr)}
+	if origin.undecided {
+		said.TaskID = eventTask(f.input)
+		raw, err := json.Marshal(said)
+		if err != nil {
+			return err
+		}
+		origin.held = string(raw)
+		if !ok {
+			return e.store.holdReport(ctx, convID, seq, origin.held)
+		}
+	}
 	var messageID int64
 	if ok {
 		msg, err := e.store.appendMessage(ctx, userID, convID, RoleAssistant, reply, interrupted, "", seq, nil, origin)
@@ -305,6 +325,16 @@ func (e *Engine) saveReply(ctx context.Context, userID, convID int64, sessionID 
 		}
 		messageID = topic.LastMessageID
 	}
+	e.applyReply(ctx, userID, origin, messageID, sessionID, said)
+	return nil
+}
+
+// applyReply gives a topic what a reply of its own said about it.
+func (e *Engine) applyReply(ctx context.Context, userID int64, origin turnOrigin, messageID int64, sessionID string, said heldReply) {
+	if origin.topicID == 0 {
+		return
+	}
+	report := said.Report
 	mismatch := report != nil && report.TopicID != 0 && report.TopicID != origin.topicID
 	if mismatch {
 		report = nil
@@ -313,11 +343,11 @@ func (e *Engine) saveReply(ctx context.Context, userID, convID int64, sessionID 
 		// A reply that answers another topic or run, or a run that no longer
 		// counts, stays in the history and changes nothing else of the topic.
 		if mismatch || (report != nil && report.InvestigationRun != 0 && report.InvestigationRun != origin.run) {
-			return nil
+			return
 		}
-		state, result := InvestigationDone, wholeReply(f, whole, followErr)
+		state, result := InvestigationDone, said.Result
 		switch {
-		case !turnFinished(f, followErr) || (report != nil && report.Investigation == InvestigationFailed):
+		case !said.Finished || (report != nil && report.Investigation == InvestigationFailed):
 			state = InvestigationFailed
 		case report != nil && report.Investigation == InvestigationRunning:
 			state, result = InvestigationRunning, ""
@@ -327,7 +357,7 @@ func (e *Engine) saveReply(ctx context.Context, userID, convID int64, sessionID 
 			e.logger.Error("chat: settle investigation", "user", userID, "topic", origin.topicID, "run", origin.run, "err", err)
 		}
 		if !counted {
-			return nil
+			return
 		}
 	}
 	if report != nil {
@@ -336,7 +366,6 @@ func (e *Engine) saveReply(ctx context.Context, userID, convID int64, sessionID 
 		}
 		e.linkReported(ctx, userID, origin, sessionID, report.Tasks)
 	}
-	return nil
 }
 
 // wholeReply is a turn's reply from its beginning, however many follows it took

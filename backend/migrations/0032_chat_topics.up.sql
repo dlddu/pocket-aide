@@ -77,6 +77,9 @@ ALTER TABLE chat_messages ADD COLUMN topic_id INTEGER REFERENCES chat_topics(id)
 ALTER TABLE chat_messages ADD COLUMN topic_kind TEXT NOT NULL DEFAULT '';
 -- The investigation_run a request or its reply belongs to.
 ALTER TABLE chat_messages ADD COLUMN topic_run INTEGER NOT NULL DEFAULT 0;
+-- Set on a reply whose topic could not be settled yet: what to apply once it is.
+ALTER TABLE chat_messages ADD COLUMN topic_held TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_chat_messages_held ON chat_messages(session_id, id) WHERE topic_held <> '';
 CREATE INDEX IF NOT EXISTS idx_chat_messages_topic ON chat_messages(topic_id, id) WHERE topic_id IS NOT NULL;
 
 ALTER TABLE chat_sessions ADD COLUMN queued_topic_id INTEGER;
@@ -88,7 +91,11 @@ CREATE TABLE IF NOT EXISTS chat_sends (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     session_id INTEGER NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
     platform_session_id TEXT NOT NULL,
-    transcript_offset INTEGER NOT NULL,
+    -- The platform agent's run right before the write; '' is not known.
+    epoch TEXT NOT NULL DEFAULT '',
+    -- 'sent' may have been taken; 'refused' certainly was not.
+    state TEXT NOT NULL DEFAULT 'sent' CHECK (state IN ('sent', 'refused')),
+    attempts INTEGER NOT NULL DEFAULT 1,
     request TEXT NOT NULL,
     created_at INTEGER NOT NULL
 );
