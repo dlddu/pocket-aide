@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>01-1 · AI 채팅 (주제) — PocketAide</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  :root { --ink:#1C2624; --paper:#FAFAF7; --sage:#5E8B73; --clay:#B65A3C; }
+  html,body{font-family:'Apple SD Gothic Neo','SF Pro Text','-apple-system',BlinkMacSystemFont,system-ui,sans-serif;-webkit-font-smoothing:antialiased;letter-spacing:-0.01em}
+  .frame{width:393px;height:852px;border-radius:56px;background:var(--paper);box-shadow:0 30px 80px -20px rgba(28,38,36,.25),0 0 0 12px #0a0a0a,0 0 0 13px #2a2a2a}
+  .island{width:118px;height:35px;border-radius:20px;background:#0a0a0a}
+  .home-bar{width:140px;height:5px;border-radius:3px;background:#0a0a0a}
+  .tab-active{color:var(--ink)}
+  .tab-idle{color:#9b9b97}
+  .bubble-ai{background:#fff;border:1px solid #ECEAE3}
+  .bubble-me{background:var(--ink);color:#fff}
+  .chip{border:1px solid #ECEAE3;background:#fff}
+  .chip:active{background:#F4F0E5}
+  .scroll::-webkit-scrollbar{display:none}
+  .ringy{box-shadow:0 0 0 4px rgba(94,139,115,.16)}
+</style>
+</head>
+<body class="bg-stone-200/70 min-h-screen flex flex-col items-center gap-5 py-8">
+
+  <nav class="text-stone-700 text-sm flex items-center gap-2">
+    <a href="index.html" class="underline underline-offset-4 decoration-stone-400 hover:text-stone-900">← 모든 목업</a>
+    <span class="text-stone-400">/</span>
+    <span>01-1 · AI 채팅 — 주제</span>
+  </nav>
+
+  <div class="flex flex-wrap justify-center gap-12">
+    <figure class="flex flex-col items-center gap-4">
+  <div class="frame relative overflow-hidden">
+
+    <!-- status bar -->
+    <div class="absolute top-0 inset-x-0 h-[54px] flex items-center justify-between px-9 z-30 text-[15px] font-semibold text-[var(--ink)]">
+      <span>9:41</span>
+      <div class="island absolute left-1/2 -translate-x-1/2 top-3"></div>
+      <div class="flex items-center gap-1.5">
+        <svg width="18" height="11" viewBox="0 0 18 11" fill="currentColor"><rect x="0" y="6" width="3" height="5" rx="0.6"/><rect x="5" y="4" width="3" height="7" rx="0.6"/><rect x="10" y="2" width="3" height="9" rx="0.6"/><rect x="15" y="0" width="3" height="11" rx="0.6"/></svg>
+        <svg width="16" height="11" viewBox="0 0 16 11" fill="currentColor"><path d="M8 2.5C9.7 2.5 11.3 3.1 12.5 4.3l1.4-1.4C12.3 1.3 10.2 0.5 8 0.5S3.7 1.3 2.1 2.9l1.4 1.4C4.7 3.1 6.3 2.5 8 2.5z"/><path d="M8 5.5c0.9 0 1.7 0.3 2.3 0.9l1.4-1.4C10.7 4.1 9.4 3.5 8 3.5s-2.7 0.6-3.7 1.5l1.4 1.4C6.3 5.8 7.1 5.5 8 5.5z"/><circle cx="8" cy="9" r="1.5"/></svg>
+        <div class="flex items-center gap-0.5">
+          <div class="w-[22px] h-[11px] rounded-[3px] border border-current relative"><div class="absolute inset-[1.5px] right-[5px] bg-current rounded-[1px]"></div></div>
+          <div class="w-[1.5px] h-[4px] bg-current rounded-r"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- header -->
+    <div class="absolute top-[54px] inset-x-0 px-5 pt-2 pb-3 border-b border-stone-200/70 bg-[var(--paper)] z-20">
+      <div class="text-[11px] uppercase tracking-[0.18em] text-stone-500 font-medium">AI 채팅</div>
+      <div class="flex items-baseline gap-2 mt-0.5">
+        <h1 class="text-[22px] font-bold text-[var(--ink)] tracking-tight">결제 오류 원인</h1>
+        <span class="text-[12px] text-stone-400">지금 주제</span>
+      </div>
+    </div>
+    <div class="absolute top-[126px] inset-x-0 px-5 py-2 flex gap-2 z-20 bg-[var(--paper)]"><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">전체 대화 · 새 답 1</button><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">주제 목록</button><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">자세히</button></div>
+    <main class="absolute top-[176px] bottom-[164px] inset-x-0 overflow-y-auto scroll px-5 py-3 space-y-3.5">
+      <div class="flex justify-end"><div class="bubble-me max-w-[80%] rounded-[20px] rounded-br-md px-4 py-2.5 text-[15px] leading-snug">어제 결제 실패가 늘었는데 어디부터 볼까?</div></div>
+      <div class="flex items-end gap-2">
+        <div class="w-7 h-7 rounded-full bg-[var(--sage)]/15 grid place-items-center text-[var(--sage)] text-[10px] font-bold mb-1">PA</div>
+        <div class="bubble-ai max-w-[82%] rounded-[20px] rounded-bl-md px-4 py-3 text-[15px] leading-snug text-[var(--ink)]">실패가 한 카드사에 몰려 있어요. 응답 시간부터 비교해 볼게요.</div>
+      </div>
+      <div class="flex justify-end"><div class="bubble-me max-w-[80%] rounded-[20px] rounded-br-md px-4 py-2.5 text-[15px] leading-snug">응답 시간 그래프도 같이 보여 줘</div></div>
+    </main>
+    <!-- 보내기 길게 누르기 메뉴 — 이번 한 번만 적용된다 (AC17) -->
+    <div class="absolute right-4 bottom-[160px] w-[230px] bg-white rounded-2xl shadow-lg border border-stone-200 z-30 text-[14px] text-[var(--ink)] divide-y divide-stone-100">
+      <button class="block w-full text-left px-4 py-3">일반 대화로 한 번 보내기</button>
+      <button class="block w-full text-left px-4 py-3">새 주제로 등록</button>
+      <button class="block w-full text-left px-4 py-3">다음 순서로 등록</button>
+    </div>
+    <!-- composer -->
+    <div class="absolute bottom-[88px] inset-x-0 px-4 pb-4 pt-3 bg-[var(--paper)] border-t border-stone-200/60 z-20">
+      <div class="flex items-end gap-2">
+        <button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">주제＋</button>
+        <div class="flex-1 bg-white border border-stone-300/80 rounded-3xl px-4 py-2.5"><span class="text-stone-400 text-[15px]">메시지를 입력하세요</span></div>
+        <button class="w-11 h-11 rounded-full bg-[var(--sage)] text-white grid place-items-center" aria-label="보내기"><svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+      </div>
+    </div>
+    <!-- tab bar — 하단 노출 구성(tokens.md §7, 2026-12-17 개정): 채팅은 하단 첫 칸이라 「채팅」 활성 -->
+    <div class="absolute bottom-0 inset-x-0 h-[88px] bg-white/95 backdrop-blur border-t border-stone-200/60 flex items-end justify-around px-2 pb-7 z-20">
+      <button class="tab-active flex flex-col items-center gap-0.5 py-1 px-2">
+        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4V5z"/></svg>
+        <span class="text-[10px] font-semibold">채팅</span>
+      </button>
+      <button class="tab-idle flex flex-col items-center gap-0.5 py-1 px-2">
+        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
+        <span class="text-[10px] font-medium">승인</span>
+      </button>
+      <button class="tab-idle flex flex-col items-center gap-0.5 py-1 px-2">
+        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7.5 9.5l3 2.5-3 2.5M12.5 15h4"/></svg>
+        <span class="text-[10px] font-medium">세션</span>
+      </button>
+      <button class="tab-idle flex flex-col items-center gap-0.5 py-1 px-2">
+        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15L6 16z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>
+        <span class="text-[10px] font-medium">알림 기록</span>
+      </button>
+      <button class="tab-idle flex flex-col items-center gap-0.5 py-1 px-2">
+        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>
+        <span class="text-[10px] font-medium">더 보기</span>
+      </button>
+    </div>
+
+    <!-- home indicator -->
+    <div class="absolute bottom-2 left-1/2 -translate-x-1/2 z-30">
+      <div class="home-bar"></div>
+    </div>
+  </div>
+  <figcaption class="text-stone-500 text-[12px] max-w-[393px] text-center leading-relaxed">PRD-1 · AC17 — 주제만 보이는 대화와 보내기 길게 누르기</figcaption>
+    </figure>
+
+    <figure class="flex flex-col items-center gap-4">
+  <div class="frame relative overflow-hidden">
+
+    <!-- status bar -->
+    <div class="absolute top-0 inset-x-0 h-[54px] flex items-center justify-between px-9 z-30 text-[15px] font-semibold text-[var(--ink)]">
+      <span>9:41</span>
+      <div class="island absolute left-1/2 -translate-x-1/2 top-3"></div>
+      <div class="flex items-center gap-1.5">
+        <svg width="18" height="11" viewBox="0 0 18 11" fill="currentColor"><rect x="0" y="6" width="3" height="5" rx="0.6"/><rect x="5" y="4" width="3" height="7" rx="0.6"/><rect x="10" y="2" width="3" height="9" rx="0.6"/><rect x="15" y="0" width="3" height="11" rx="0.6"/></svg>
+        <svg width="16" height="11" viewBox="0 0 16 11" fill="currentColor"><path d="M8 2.5C9.7 2.5 11.3 3.1 12.5 4.3l1.4-1.4C12.3 1.3 10.2 0.5 8 0.5S3.7 1.3 2.1 2.9l1.4 1.4C4.7 3.1 6.3 2.5 8 2.5z"/><path d="M8 5.5c0.9 0 1.7 0.3 2.3 0.9l1.4-1.4C10.7 4.1 9.4 3.5 8 3.5s-2.7 0.6-3.7 1.5l1.4 1.4C6.3 5.8 7.1 5.5 8 5.5z"/><circle cx="8" cy="9" r="1.5"/></svg>
+        <div class="flex items-center gap-0.5">
+          <div class="w-[22px] h-[11px] rounded-[3px] border border-current relative"><div class="absolute inset-[1.5px] right-[5px] bg-current rounded-[1px]"></div></div>
+          <div class="w-[1.5px] h-[4px] bg-current rounded-r"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- header -->
+    <div class="absolute top-[54px] inset-x-0 px-5 pt-2 pb-3 border-b border-stone-200/70 bg-[var(--paper)] z-20">
+      <div class="text-[11px] uppercase tracking-[0.18em] text-stone-500 font-medium">AI 채팅</div>
+      <div class="flex items-baseline gap-2 mt-0.5">
+        <h1 class="text-[22px] font-bold text-[var(--ink)] tracking-tight">주제 목록</h1>
+        <span class="text-[12px] text-stone-400">대기 2 · 보류 1</span>
+      </div>
+    </div>
+    <main class="absolute top-[130px] bottom-[88px] inset-x-0 overflow-y-auto scroll px-5 py-3 space-y-3">
+      <div class="flex gap-2"><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">전체 대화</button><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">주제＋</button><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">보관함</button></div>
+      <div class="bg-white border border-stone-200 rounded-2xl px-4 py-3">
+        <div class="flex items-center justify-between"><span class="text-[15px] font-semibold text-[var(--ink)]">결제 오류 원인</span><span class="text-[12px] text-stone-500">진행 중</span></div>
+        <span class="text-[11px] text-[var(--clay)] font-semibold">검토 기다림 1</span>
+      </div>
+      <div class="bg-white border border-stone-200 rounded-2xl px-4 py-3">
+        <div class="flex items-center justify-between"><span class="text-[15px] font-semibold text-[var(--ink)]">배포 순서 정리</span><span class="text-[12px] text-stone-500">대기</span></div>
+        <div class="flex items-center justify-between mt-1"><span class="text-[11px] text-stone-500">전달 전 메모 2</span><span class="text-[11px] text-stone-400">≡ 끌어서 순서 바꾸기</span></div>
+      </div>
+      <div class="bg-white border border-stone-200 rounded-2xl px-4 py-3">
+        <div class="flex items-center justify-between"><span class="text-[15px] font-semibold text-[var(--ink)]">로그 보관 기간</span><span class="text-[12px] text-stone-500">대기</span></div>
+        <span class="text-[11px] text-[var(--sage)] font-semibold">조사 완료</span>
+      </div>
+      <div class="bg-white border border-stone-200 rounded-2xl px-4 py-3">
+        <div class="flex items-center justify-between"><span class="text-[15px] font-semibold text-[var(--ink)]">알림 문구</span><span class="text-[12px] text-stone-500">보류</span></div>
+
+      </div>
+      <div class="bg-white border border-[var(--sage)]/40 rounded-2xl px-4 py-3 space-y-2">
+        <div class="text-[14px] font-semibold text-[var(--ink)]">진행 중인 주제를 어떻게 할까요?</div>
+        <div class="flex flex-wrap gap-2"><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">마무리하고 시작</button><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">보류하고 시작</button><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">대기로 돌리고 시작</button><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-500">취소</button></div>
+      </div>
+    </main>
+    <!-- tab bar — 하단 노출 구성(tokens.md §7, 2026-12-17 개정): 채팅은 하단 첫 칸이라 「채팅」 활성 -->
+    <div class="absolute bottom-0 inset-x-0 h-[88px] bg-white/95 backdrop-blur border-t border-stone-200/60 flex items-end justify-around px-2 pb-7 z-20">
+      <button class="tab-active flex flex-col items-center gap-0.5 py-1 px-2">
+        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4V5z"/></svg>
+        <span class="text-[10px] font-semibold">채팅</span>
+      </button>
+      <button class="tab-idle flex flex-col items-center gap-0.5 py-1 px-2">
+        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
+        <span class="text-[10px] font-medium">승인</span>
+      </button>
+      <button class="tab-idle flex flex-col items-center gap-0.5 py-1 px-2">
+        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7.5 9.5l3 2.5-3 2.5M12.5 15h4"/></svg>
+        <span class="text-[10px] font-medium">세션</span>
+      </button>
+      <button class="tab-idle flex flex-col items-center gap-0.5 py-1 px-2">
+        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15L6 16z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>
+        <span class="text-[10px] font-medium">알림 기록</span>
+      </button>
+      <button class="tab-idle flex flex-col items-center gap-0.5 py-1 px-2">
+        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>
+        <span class="text-[10px] font-medium">더 보기</span>
+      </button>
+    </div>
+
+    <!-- home indicator -->
+    <div class="absolute bottom-2 left-1/2 -translate-x-1/2 z-30">
+      <div class="home-bar"></div>
+    </div>
+  </div>
+  <figcaption class="text-stone-500 text-[12px] max-w-[393px] text-center leading-relaxed">PRD-1 · AC18, AC19 — 순서, 상태 표시, 바꿀 때의 선택</figcaption>
+    </figure>
+
+    <figure class="flex flex-col items-center gap-4">
+  <div class="frame relative overflow-hidden">
+
+    <!-- status bar -->
+    <div class="absolute top-0 inset-x-0 h-[54px] flex items-center justify-between px-9 z-30 text-[15px] font-semibold text-[var(--ink)]">
+      <span>9:41</span>
+      <div class="island absolute left-1/2 -translate-x-1/2 top-3"></div>
+      <div class="flex items-center gap-1.5">
+        <svg width="18" height="11" viewBox="0 0 18 11" fill="currentColor"><rect x="0" y="6" width="3" height="5" rx="0.6"/><rect x="5" y="4" width="3" height="7" rx="0.6"/><rect x="10" y="2" width="3" height="9" rx="0.6"/><rect x="15" y="0" width="3" height="11" rx="0.6"/></svg>
+        <svg width="16" height="11" viewBox="0 0 16 11" fill="currentColor"><path d="M8 2.5C9.7 2.5 11.3 3.1 12.5 4.3l1.4-1.4C12.3 1.3 10.2 0.5 8 0.5S3.7 1.3 2.1 2.9l1.4 1.4C4.7 3.1 6.3 2.5 8 2.5z"/><path d="M8 5.5c0.9 0 1.7 0.3 2.3 0.9l1.4-1.4C10.7 4.1 9.4 3.5 8 3.5s-2.7 0.6-3.7 1.5l1.4 1.4C6.3 5.8 7.1 5.5 8 5.5z"/><circle cx="8" cy="9" r="1.5"/></svg>
+        <div class="flex items-center gap-0.5">
+          <div class="w-[22px] h-[11px] rounded-[3px] border border-current relative"><div class="absolute inset-[1.5px] right-[5px] bg-current rounded-[1px]"></div></div>
+          <div class="w-[1.5px] h-[4px] bg-current rounded-r"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- header -->
+    <div class="absolute top-[54px] inset-x-0 px-5 pt-2 pb-3 border-b border-stone-200/70 bg-[var(--paper)] z-20">
+      <div class="text-[11px] uppercase tracking-[0.18em] text-stone-500 font-medium">AI 채팅</div>
+      <div class="flex items-baseline gap-2 mt-0.5">
+        <h1 class="text-[22px] font-bold text-[var(--ink)] tracking-tight">배포 순서 정리</h1>
+        <span class="text-[12px] text-stone-400">대기</span>
+      </div>
+    </div>
+    <main class="absolute top-[130px] bottom-[88px] inset-x-0 overflow-y-auto scroll px-5 py-3 space-y-3">
+      <div class="flex gap-2"><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">시작</button><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">보류</button><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">제목 바꾸기</button></div>
+      <section class="bg-white border border-stone-200 rounded-2xl px-4 py-3 space-y-2"><h2 class="text-[12px] text-stone-500 font-semibold">메모</h2><p class="text-[14px] leading-snug text-[var(--ink)]">서버 먼저, 앱은 다음 날</p><p class="text-[14px] leading-snug text-stone-500">아직 전달하지 않았어요</p><p class="text-[14px] leading-snug text-stone-400">시작하기 전까지 AI에게 전달하지 않아요.</p></section>
+      <section class="bg-white border border-stone-200 rounded-2xl px-4 py-3 space-y-2"><h2 class="text-[12px] text-stone-500 font-semibold">사전 조사 (읽기만 해요)</h2><p class="text-[14px] leading-snug text-[var(--ink)]">조사 완료</p><p class="text-[14px] leading-snug text-[var(--ink)]">마이그레이션이 하나 있어 서버가 먼저예요.</p><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">다시 조사</button></section>
+      <section class="bg-white border border-stone-200 rounded-2xl px-4 py-3 space-y-2"><h2 class="text-[12px] text-stone-500 font-semibold">관련 작업</h2><p class="text-[14px] leading-snug text-[var(--ink)]">배포 점검표 만들기</p><span class="text-[11px] text-[var(--clay)] font-semibold">검토를 기다리고 있어요</span><div class="flex gap-2 pt-1"><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">열기</button><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">다른 주제로 옮기기</button><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">연결 해제</button></div><button class="chip text-[12px] px-3 py-1.5 rounded-full text-stone-700">연결할 작업 찾기</button></section>
+    </main>
+    <!-- tab bar — 하단 노출 구성(tokens.md §7, 2026-12-17 개정): 채팅은 하단 첫 칸이라 「채팅」 활성 -->
+    <div class="absolute bottom-0 inset-x-0 h-[88px] bg-white/95 backdrop-blur border-t border-stone-200/60 flex items-end justify-around px-2 pb-7 z-20">
+      <button class="tab-active flex flex-col items-center gap-0.5 py-1 px-2">
+        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4V5z"/></svg>
+        <span class="text-[10px] font-semibold">채팅</span>
+      </button>
+      <button class="tab-idle flex flex-col items-center gap-0.5 py-1 px-2">
+        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
+        <span class="text-[10px] font-medium">승인</span>
+      </button>
+      <button class="tab-idle flex flex-col items-center gap-0.5 py-1 px-2">
+        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7.5 9.5l3 2.5-3 2.5M12.5 15h4"/></svg>
+        <span class="text-[10px] font-medium">세션</span>
+      </button>
+      <button class="tab-idle flex flex-col items-center gap-0.5 py-1 px-2">
+        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15L6 16z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>
+        <span class="text-[10px] font-medium">알림 기록</span>
+      </button>
+      <button class="tab-idle flex flex-col items-center gap-0.5 py-1 px-2">
+        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>
+        <span class="text-[10px] font-medium">더 보기</span>
+      </button>
+    </div>
+
+    <!-- home indicator -->
+    <div class="absolute bottom-2 left-1/2 -translate-x-1/2 z-30">
+      <div class="home-bar"></div>
+    </div>
+  </div>
+  <figcaption class="text-stone-500 text-[12px] max-w-[393px] text-center leading-relaxed">PRD-1 · AC18, AC20 — 전달 전 메모, 사전 조사, 관련 작업</figcaption>
+    </figure>
+
+  </div>
+
+</body>
+</html>

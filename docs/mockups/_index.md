@@ -1,6 +1,6 @@
 ---
 type: mockup-index
-last_updated: 2026-11-06
+last_updated: 2027-01-01
 ---
 
 # Mockup 인덱스
@@ -160,6 +160,17 @@ last_updated: 2026-11-06
   - 패턴: `채팅 화면` (patterns.md §2)
   - 컴포넌트: `IPhoneFrame`, `StatusBar`, `DynamicIsland`, `HomeIndicator`, `ScreenHeader.with-icon-button-fab`, `ChatBubble.me`, `ChatBubble.ai`, `ChatBubble.typing`, `Avatar`, `Chip`, `Composer`, `IconCircleButton.outline`, `IconCircleButton.accent-ring`, `IconCircleButton.floating` (「맨 아래로」), `TabBar`, `TabBarItem` (active=채팅, idle=나머지), `Disclaimer`
   - 토큰: 영역=AI 채팅 (tokens.md §1.3) — `--paper #FAFAF7`, `--ink #1C2624`, `--sage #5E8B73`, 보조 `--clay #B65A3C`
+
+## screen-chat-topics.html
+- **시각화 대상**:
+  - 여정: `JRN-chat-topic-queue` (`user-journeys/JRN-chat-topic-queue.md`)
+  - 가치: V5 (자연어 대화 기반 작업 처리)
+  - PRD/AC (보조): PRD-1 / AC17 (주제별로 보고 쓴다), AC18 (등록·메모·사전 조사), AC19 (순서·전환), AC20 (작업 연결)
+- **사용 디자인 시스템**:
+  - 패턴: `채팅 화면` (patterns.md §2)
+  - 컴포넌트: `IPhoneFrame`, `StatusBar`, `DynamicIsland`, `HomeIndicator`, `ChatBubble.me`, `ChatBubble.ai`, `Avatar`, `Chip`, `Composer`, `TabBar`
+  - 토큰: 영역=AI 채팅 (tokens.md §1.3)
+- **남은 일**: 카피 대조(`_copy-map.md`)·구조 대조(`_structure-map.md`)와 다크 변형, 넓은 화면 분할은 아직 하지 않았다
 
 ## screen-chat-voice.html
 - **시각화 대상**:
@@ -354,7 +365,7 @@ last_updated: 2026-11-06
 | V2 한·영 혼용 STT | screen-chat-voice, screen-shortcut-capture, screen-keyboard-extension |
 | V3 영역 분리 작업 관리 | screen-scratchpad, screen-todo-personal, screen-todo-work, screen-widget (PRD-8 AC9) |
 | V4 의도된 반복 노출 | screen-affirmations, screen-affirmations-priority-edit, screen-widget |
-| V5 자연어 대화 작업 처리 | screen-chat-text, screen-chat-voice, screen-keyboard-extension, screen-sessions |
+| V5 자연어 대화 작업 처리 | screen-chat-text, screen-chat-topics, screen-chat-voice, screen-keyboard-extension, screen-sessions |
 | V6 일상 정보 통합 시야 | screen-widget |
 | V7 시스템 전역 글쓰기 보조 | screen-keyboard-extension |
 | V8 일상 루틴 구조화 | screen-routines |
@@ -366,7 +377,7 @@ last_updated: 2026-11-06
 
 | PRD | 시각화하는 mockup | 비고 |
 |-----|---------|------|
-| PRD-1 AI 채팅 | screen-chat-text, screen-chat-voice | 텍스트/음성 두 모드 |
+| PRD-1 AI 채팅 | screen-chat-text, screen-chat-topics, screen-chat-voice | 텍스트/음성 두 모드 |
 | PRD-2 루틴 | screen-routines | |
 | PRD-3 Todo | screen-todo-personal, screen-todo-work | 영역 분리 |
 | PRD-4 Scratchpad | screen-scratchpad | |
