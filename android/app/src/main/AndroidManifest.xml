@@ -15,6 +15,12 @@
     <!-- The camera is a convenience, not a requirement: a device without one
          still runs everything else in the app. -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- PRD-6 숏컷 음성 모드 — 빠른 설정 타일이 마이크를 잡아 녹음한다.
+         마이크 권한은 앱 화면(임시공간)에서 최초 1회 받고, 타일은 권한 요청
+         대화상자를 띄우지 못하므로 실패만 알린다. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
 
     <application
         android:name=".PocketAideApplication"
@@ -61,6 +67,24 @@
                 android:name="android.view.im"
                 android:resource="@xml/pocket_aide_input_method" />
         </service>
+
+        <!-- PRD-6 AC1 — 안드로이드 진입점은 빠른 설정 타일이다. -->
+        <service
+            android:name=".shortcut.ShortcutTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_notification"
+            android:label="@string/shortcut_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- PRD-6 AC2 — 녹음은 타일 입력 뒤에도 살아 있어야 하므로 포그라운드로 돈다. -->
+        <service
+            android:name=".shortcut.ShortcutCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
 
         <receiver
             android:name=".approvals.ApprovalActionReceiver"

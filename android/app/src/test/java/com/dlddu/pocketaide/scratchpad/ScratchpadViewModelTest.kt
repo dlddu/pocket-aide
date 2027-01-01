@@ -5,6 +5,7 @@ import com.dlddu.pocketaide.affirmations.AffirmationPriority
 import com.dlddu.pocketaide.api.ApiClient
 import com.dlddu.pocketaide.auth.InMemoryTokenStore
 import com.dlddu.pocketaide.auth.TokenBundle
+import com.dlddu.pocketaide.shortcut.ShortcutCaptureContract
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -13,6 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
+import java.time.Instant
 
 class ScratchpadViewModelTest {
     private val server = MockWebServer()
@@ -42,6 +44,25 @@ class ScratchpadViewModelTest {
         assertEquals(2, vm.unclassifiedCount.value)
     }
 
+    @Test
+    fun denialRecordPostsShortcutSource() = runTest {
+        val vm = viewModel()
+        server.enqueue(MockResponse().setBody("""{"items":[${itemJson(1)}]}"""))
+        vm.reload()
+        server.takeRequest()
+        server.enqueue(MockResponse().setBody("""{"id":2,"text":"거부","source":"shortcut","captured_at":1700000002,"created_at":1}"""))
+        val text = ShortcutCaptureContract.denialRecordText(Instant.parse("2026-12-28T04:12:33Z"))
+
+        vm.performAdd(text, ScratchpadSource.SHORTCUT)
+
+        val post = server.takeRequest()
+        assertEquals("POST", post.method)
+        assertEquals("/api/scratchpad", post.path)
+        assertEquals(
+            """{"text":"${text}","source":"shortcut"}""",
+            post.body.readUtf8(),
+        )
+    }
     @Test
     fun addPostsTextSourceAndPrepends() = runTest {
         val vm = viewModel()

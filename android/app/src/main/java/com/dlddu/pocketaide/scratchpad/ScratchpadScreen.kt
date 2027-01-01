@@ -52,6 +52,7 @@ import com.dlddu.pocketaide.designsystem.Area
 import com.dlddu.pocketaide.designsystem.DesignTokens
 import com.dlddu.pocketaide.designsystem.components.ScreenHeader
 import com.dlddu.pocketaide.designsystem.components.SwipeToDelete
+import com.dlddu.pocketaide.shortcut.ShortcutPermissionNotice
 
 private val AREA = Area.Scratchpad
 private val TITLE_SIZE = 26.sp
@@ -135,6 +136,9 @@ fun ScratchpadScreen(viewModel: ScratchpadViewModel) {
                                     .testTag("scratchpad.error"),
                             )
                         }
+                    }
+                    item(key = "shortcut.permission") {
+                        ShortcutPermissionNotice(onDenied = viewModel::recordMicrophoneDenial)
                     }
                     if (state.items.isEmpty()) {
                         item(key = "empty") {
