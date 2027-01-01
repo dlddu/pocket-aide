@@ -633,15 +633,24 @@ func (e *Engine) queueInTopic(
 	// to end instead of turning it. So does one sent while an investigation is
 	// answered, or a turn the session started for a topic by itself. A topic's
 	// message names the turn it is for: a turn the session starts in between is
-	// then refused to it. Without a receipt to name, it waits.
+	// then refused to it. Without a receipt to name, it waits. A general
+	// message does the same, except on a platform that never gave one: there it
+	// goes to whichever turn is running, as it always has.
 	running := e.Pending(userID)
-	sameTopic := running == nil && topicID == 0 || running != nil && running.TopicID == topicID &&
-		running.origin.kind == "" && (topicID == 0 || running.origin.ok && running.origin.ticket != "")
-	if conv.PlatformSessionID != "" && len(attachments) == 0 && sameTopic {
-		ticket := ""
-		if topicID != 0 {
-			ticket = running.origin.ticket
+	offer, ticket := running == nil || running.TopicID == topicID && running.origin.kind == "", ""
+	if offer && running != nil && running.origin.ok {
+		ticket = running.origin.ticket
+	}
+	if offer && ticket == "" {
+		receipts := true
+		if topicID == 0 {
+			if receipts, err = e.store.hasReceipts(ctx, conv.ID); err != nil {
+				return Message{}, nil, err
+			}
 		}
+		offer = !receipts
+	}
+	if conv.PlatformSessionID != "" && len(attachments) == 0 && offer {
 		if sent, held, err := e.steerOnce(ctx, userID, conv, q, ticket); err != nil || held != nil || sent.ID != 0 {
 			return sent, held, err
 		}

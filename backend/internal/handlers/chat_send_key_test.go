@@ -350,6 +350,7 @@ func TestChatSendKey_ConcurrentTriesSendOnce(t *testing.T) {
 			s.ServeHTTP(rec, authedRequest(http.MethodPost, "/api/chat/messages", []byte(`{"client_key":"k1","content":"hello"}`), 1))
 			var v sendView
 			_ = json.Unmarshal(rec.Body.Bytes(), &v)
+			codes[i] = fmt.Sprint(rec.Code, " ", strings.TrimSpace(rec.Body.String()))
 			if v.Message != nil {
 				codes[i] = fmt.Sprint(rec.Code, v.Message.ID, v.state())
 			}
@@ -357,7 +358,7 @@ func TestChatSendKey_ConcurrentTriesSendOnce(t *testing.T) {
 	}
 	wg.Wait()
 	for _, c := range codes {
-		if c == "" || c != codes[0] {
+		if !strings.HasPrefix(c, "202") || strings.Contains(c, "{") || c != codes[0] {
 			t.Fatalf("answers = %q, want the same message", codes)
 		}
 	}
@@ -578,9 +579,17 @@ func TestChatSteer_AppliedOnce(t *testing.T) {
 		t.Fatalf("repeat = %+v", v)
 	}
 	p.wantRan(t, 1, 1)
-	// The same words meant twice reach the turn twice.
-	s.send(t, 1, 202, say("k2", "second"))
-	p.wantRan(t, 1, 2)
+	// The same words meant twice are not lost to the platform's own replay:
+	// they wait and go out as a turn of their own.
+	if v := s.send(t, 1, 202, say("k2", "second")); v.Queued == nil {
+		t.Fatalf("meant again = %+v", v)
+	}
+	p.finish()
+	s.engine.Wait()
+	p.wantRan(t, 2, 1)
+	if prompts, _ := p.ran(); prompts[1] != "second" {
+		t.Fatalf("turns = %q", prompts)
+	}
 }
 
 // An acceptance that arrives after the reply was stored is stored after it: the

@@ -558,6 +558,60 @@ func TestChatSteer_TurnChangesOnTheWay(t *testing.T) {
 	})
 }
 
+// A general message is for the reply the person sees being written. It waits out
+// a turn the session started by itself, already up or coming in between.
+func TestChatSteer_GeneralMessageKeepsOutOfTheSessionsOwnTurn(t *testing.T) {
+	t.Run("coming in between", func(t *testing.T) {
+		s, p, _ := newSendTest(t)
+		p.held, p.steer = true, "apply"
+		s.send(t, 1, 202, obj{"content": "g1"})
+		p.set(func() { p.onSteer = p.swapTurn(func() { p.start("loop") }) })
+		if v := s.send(t, 1, 202, obj{"content": "g2"}); v.Queued == nil {
+			t.Fatalf("g2 = %+v", v)
+		}
+		p.finish()
+		s.engine.Wait()
+		for range 3 {
+			getChat(t, s, 1)
+			s.engine.Wait()
+		}
+		if prompts, steered := p.ran(); len(prompts) != 3 || len(steered) != 0 || prompts[2] != "g2" {
+			t.Fatalf("turns = %q, steered %q", prompts, steered)
+		}
+	})
+	t.Run("already up", func(t *testing.T) {
+		s, p, _ := newSendTest(t)
+		s.send(t, 1, 202, obj{"content": "g1"})
+		s.engine.Wait()
+		p.set(func() { p.held, p.steer = true, "apply"; p.start("loop") })
+		if v := s.send(t, 1, 202, obj{"content": "g2"}); v.Queued == nil {
+			t.Fatalf("g2 = %+v", v)
+		}
+		// Seen being followed, it still is not the person's.
+		if v := getChat(t, s, 1); v.Queued == nil {
+			t.Fatalf("chat = %+v", v)
+		}
+		p.finish()
+		s.engine.Wait()
+		for range 3 {
+			getChat(t, s, 1)
+			s.engine.Wait()
+		}
+		if prompts, steered := p.ran(); len(prompts) != 3 || len(steered) != 0 || prompts[2] != "g2" {
+			t.Fatalf("turns = %q, steered %q", prompts, steered)
+		}
+	})
+	t.Run("its own turn", func(t *testing.T) {
+		s, p, _ := newSendTest(t)
+		p.held, p.steer = true, "apply"
+		s.send(t, 1, 202, obj{"content": "g1"})
+		if v := s.send(t, 1, 202, obj{"content": "g2"}); v.Message == nil {
+			t.Fatalf("g2 = %+v", v)
+		}
+		p.wantRan(t, 1, 1)
+	})
+}
+
 // With its own turn still up a topic's message goes in, and one that repeats
 // the words on purpose is not lost to the platform's own replay.
 func TestChatSteer_IntoItsOwnTopic(t *testing.T) {

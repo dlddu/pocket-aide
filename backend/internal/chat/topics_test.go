@@ -232,6 +232,107 @@ func TestTopics_MessageCarriesNotesAndReplyIsAttributed(t *testing.T) {
 	}
 }
 
+// The session that had the topic's talk is gone: the next message of the topic
+// tells the new one what it came to, once, whichever message opened it. Nothing
+// of a topic that has not started goes along.
+func TestTopics_NewSessionIsToldTheActiveTopic(t *testing.T) {
+	for name, first := range map[string]string{"opened by the topic": "", "opened by a general message": "일반"} {
+		t.Run(name, func(t *testing.T) {
+			store, engine, platform := newEngine(t)
+			platform.receipts = true
+			ctx := context.Background()
+			topic := addTopic(t, store, 1, chat.NewTopic{Title: "주제", Note: "시작한 주제의 메모"})
+			held := addTopic(t, store, 1, chat.NewTopic{Title: "보류", Note: "보류 메모"})
+			addTopic(t, store, 1, chat.NewTopic{Title: "대기", Note: "대기 메모"})
+			if _, err := store.SetTopicState(ctx, 1, held.ID, chat.TopicHeld); err != nil {
+				t.Fatal(err)
+			}
+			platform.answer = func(prompt string) string {
+				return "답" + report(topic.ID, `,"summary":{"agreed":"합의함","open":"남음"}`)
+			}
+			say := func(topicID int64, text string) {
+				t.Helper()
+				if _, _, err := engine.QueueInTopic(ctx, 1, topicID, text); err != nil {
+					t.Fatal(err)
+				}
+				engine.Wait()
+			}
+			activate(t, store, topic.ID, 0, "")
+			say(topic.ID, "하나")
+			say(topic.ID, "둘")
+			if got := platform.session("cx1").prompts[1]; strings.Contains(got, "합의함") {
+				t.Fatalf("the same session was told again: %q", got)
+			}
+
+			platform.mu.Lock()
+			delete(platform.sessions, "cx1")
+			platform.mu.Unlock()
+			if first != "" {
+				say(0, first)
+			}
+			say(topic.ID, "셋")
+			say(topic.ID, "넷")
+			prompts := platform.session("cx2").prompts
+			if first != "" {
+				if prompts[0] != first {
+					t.Fatalf("a general message was changed: %q", prompts[0])
+				}
+				prompts = prompts[1:]
+			}
+			if len(prompts) != 2 || strings.Count(prompts[0], "- 합의: 합의함") != 1 || !strings.HasSuffix(prompts[0], "셋") {
+				t.Fatalf("prompts = %q, want the summary with the first", prompts)
+			}
+			if strings.Contains(prompts[1], "합의함") {
+				t.Fatalf("the summary went twice: %q", prompts[1])
+			}
+			for _, p := range prompts {
+				if strings.Contains(p, "메모: ") {
+					t.Fatalf("a note went along: %q", p)
+				}
+			}
+			for _, id := range []int64{held.ID, held.ID + 1} {
+				if other, err := store.Topic(ctx, 1, id); err != nil || other.PendingNotes != 1 {
+					t.Fatalf("topic %d has %d notes waiting, %v", id, other.PendingNotes, err)
+				}
+			}
+		})
+	}
+}
+
+// The write to the new session is lost: written again under its key it is the
+// same prompt, summary and all.
+func TestTopics_NewSessionIsToldOnceWhenTheWriteIsLost(t *testing.T) {
+	store, engine, platform := newEngine(t)
+	platform.receipts = true
+	ctx := context.Background()
+	topic := addTopic(t, store, 1, chat.NewTopic{Title: "주제"})
+	platform.answer = func(string) string { return "답" + report(topic.ID, `,"summary":{"agreed":"합의함"}`) }
+	activate(t, store, topic.ID, 0, "")
+	if _, _, err := engine.QueueInTopic(ctx, 1, topic.ID, "하나"); err != nil {
+		t.Fatal(err)
+	}
+	engine.Wait()
+	platform.mu.Lock()
+	delete(platform.sessions, "cx1")
+	platform.dropWrites = 1
+	platform.mu.Unlock()
+	if _, _, err := engine.QueueInTopic(ctx, 1, topic.ID, "둘"); err == nil {
+		t.Fatal("the lost write was answered")
+	}
+	if _, _, err := engine.QueueInTopic(ctx, 1, topic.ID, "둘"); err != nil {
+		t.Fatal(err)
+	}
+	engine.Wait()
+	if prompts := platform.session("cx2").prompts; len(prompts) != 1 || strings.Count(prompts[0], "- 합의: 합의함") != 1 {
+		t.Fatalf("prompts = %q", prompts)
+	}
+	platform.mu.Lock()
+	defer platform.mu.Unlock()
+	if len(platform.keys) != 2 {
+		t.Fatalf("%d turn keys, want the repeat under its first", len(platform.keys))
+	}
+}
+
 // PRD-AI채팅 AC20: switching topics while a reply is being written, and a
 // message that waited behind it, both keep the topic they were sent in. This
 // holds with and without the platform's turn numbers.

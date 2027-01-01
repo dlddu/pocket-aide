@@ -180,7 +180,10 @@ func (e *Engine) post(ctx context.Context, userID, convID int64, s openSend, fre
 		}
 	}
 	open := func() (err error) {
-		if s.sessionID, s.offset, err = e.openSession(ctx, userID, convID); err != nil || (s.req.Queued == nil && !s.keyed) {
+		if s.sessionID, s.offset, err = e.openSession(ctx, userID, convID); err != nil {
+			return err
+		}
+		if s.req.Text, err = e.withContext(ctx, userID, s.req); err != nil || (s.req.Queued == nil && !s.keyed) {
 			return err
 		}
 		if answer, err := e.askSend(ctx, s); err == nil {
@@ -260,7 +263,7 @@ func (e *Engine) recordSend(ctx context.Context, userID, convID int64, s openSen
 		return Message{}, err
 	}
 	if s.req.TopicID != 0 && s.req.Kind != topicKindInvestigation {
-		if mErr := e.store.markTopicDelivered(ctx, s.req.TopicID, s.req.Notes, true); mErr != nil {
+		if mErr := e.store.markTopicDelivered(ctx, s.req.TopicID, s.req.Notes, s.sessionID); mErr != nil {
 			e.logger.Error("chat: mark topic delivered", "user", userID, "topic", s.req.TopicID, "err", mErr)
 		}
 	}
@@ -411,6 +414,7 @@ func (s *Store) saveSend(ctx context.Context, userID, convID int64, o openSend, 
 			`INSERT INTO chat_sends (turn_key, user_id, session_id, platform_session_id, epoch, request, created_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT (turn_key) DO UPDATE SET platform_session_id = excluded.platform_session_id,
+			        request = json_set(request, '$.text', json_extract(excluded.request, '$.text')),
 			        epoch = excluded.epoch, created_at = excluded.created_at, state = 'sent', attempts = attempts + ?`,
 			o.key, userID, convID, o.sessionID, o.epoch, string(raw), o.createdAt, take); err != nil {
 			return fmt.Errorf("save chat send: %w", err)

@@ -116,10 +116,19 @@ func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 // one, from before the chat tab became a single conversation — creating it
 // on first use.
 func (s *Store) Conversation(ctx context.Context, userID int64) (Session, error) {
-	out, err := scanSession(s.db.QueryRowContext(ctx,
-		`SELECT `+sessionColumns+` FROM chat_sessions WHERE user_id = ? ORDER BY updated_at DESC, id DESC LIMIT 1`, userID))
+	read := func() (Session, error) {
+		return scanSession(s.db.QueryRowContext(ctx,
+			`SELECT `+sessionColumns+` FROM chat_sessions WHERE user_id = ? ORDER BY updated_at DESC, id DESC LIMIT 1`, userID))
+	}
+	out, err := read()
 	if errors.Is(err, sql.ErrNoRows) {
-		return s.CreateSession(ctx, userID)
+		// Requests arriving together for a person's first conversation share
+		// one: what each keeps apart by conversation would not meet otherwise.
+		if _, err := s.db.ExecContext(ctx,
+			`INSERT INTO chat_sessions (user_id) SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM chat_sessions WHERE user_id = ?1)`, userID); err != nil {
+			return Session{}, fmt.Errorf("insert chat session: %w", err)
+		}
+		out, err = read()
 	}
 	if err != nil {
 		return Session{}, fmt.Errorf("get chat conversation: %w", err)
@@ -142,16 +151,36 @@ func (s *Store) SetAbandoned(ctx context.Context, userID, id int64, platformSess
 }
 
 func (s *Store) setPlatform(ctx context.Context, userID, id int64, platformSessionID string, offset, delivered int64) error {
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE chat_sessions SET platform_session_id = ?, transcript_offset = ?, transcript_delivered = ? WHERE id = ? AND user_id = ?`,
-		platformSessionID, offset, delivered, id, userID)
-	if err != nil {
-		return fmt.Errorf("update chat platform session: %w", err)
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		// Another session knows nothing of the topic under way, so its next
+		// message brings the summary along again.
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE chat_topics SET needs_context = 1 WHERE session_id = ? AND user_id = ? AND state = 'active'
+			   AND EXISTS (SELECT 1 FROM chat_sessions WHERE id = ? AND platform_session_id <> ?)`,
+			id, userID, id, platformSessionID); err != nil {
+			return fmt.Errorf("ask for chat topic context: %w", err)
+		}
+		res, err := tx.ExecContext(ctx,
+			`UPDATE chat_sessions SET platform_session_id = ?, transcript_offset = ?, transcript_delivered = ? WHERE id = ? AND user_id = ?`,
+			platformSessionID, offset, delivered, id, userID)
+		if err != nil {
+			return fmt.Errorf("update chat platform session: %w", err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
+// hasReceipts reports whether the platform ever named a turn of this
+// conversation, which is when one without a name is not the person's.
+func (s *Store) hasReceipts(ctx context.Context, convID int64) (has bool, err error) {
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM chat_messages WHERE session_id = ? AND role = 'user' AND platform_ticket <> '')`, convID).Scan(&has); err != nil {
+		return false, fmt.Errorf("look up chat receipts: %w", err)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return has, nil
 }
 
 // CreateSession starts an empty conversation.

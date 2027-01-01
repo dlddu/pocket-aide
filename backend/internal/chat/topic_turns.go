@@ -102,17 +102,7 @@ func (e *Engine) compose(ctx context.Context, userID int64, origin turnOrigin, c
 	var b strings.Builder
 	fmt.Fprintf(&b, "[PocketAide 주제 #%d: %s]\n", topic.ID, topic.Title)
 	if kind != topicKindInvestigation && topic.needsContext {
-		if s := topic.Summary; s != nil {
-			b.WriteString("이전까지의 요약\n")
-			for _, line := range [][2]string{{"합의", s.Agreed}, {"결과", s.Result}, {"미결", s.Open}, {"다음", s.Next}} {
-				if line[1] != "" {
-					fmt.Fprintf(&b, "- %s: %s\n", line[0], line[1])
-				}
-			}
-		}
-		if inv := topic.Investigation; inv != nil && inv.State == InvestigationDone && inv.Result != "" {
-			fmt.Fprintf(&b, "사전 조사 결과\n%s\n", inv.Result)
-		}
+		b.WriteString(topicContext(topic))
 	}
 	written := 0
 	for i, n := range notes {
@@ -155,6 +145,42 @@ func (e *Engine) compose(ctx context.Context, userID int64, origin turnOrigin, c
 	b.WriteString(content)
 	out.text = b.String()
 	return out, nil
+}
+
+// topicContext is what a session that was not there has to know of a topic.
+func topicContext(topic Topic) string {
+	var b strings.Builder
+	if s := topic.Summary; s != nil {
+		b.WriteString("이전까지의 요약\n")
+		for _, line := range [][2]string{{"합의", s.Agreed}, {"결과", s.Result}, {"미결", s.Open}, {"다음", s.Next}} {
+			if line[1] != "" {
+				fmt.Fprintf(&b, "- %s: %s\n", line[0], line[1])
+			}
+		}
+	}
+	if inv := topic.Investigation; inv != nil && inv.State == InvestigationDone && inv.Result != "" {
+		fmt.Fprintf(&b, "사전 조사 결과\n%s\n", inv.Result)
+	}
+	return b.String()
+}
+
+// withContext is the text of a message composed for one session as it goes to
+// another, which needs what the topic came to. Its notes stay the ones it was
+// composed with.
+func (e *Engine) withContext(ctx context.Context, userID int64, req sendRequest) (string, error) {
+	if req.TopicID == 0 || req.Kind == topicKindInvestigation {
+		return req.Text, nil
+	}
+	topic, err := e.store.Topic(ctx, userID, req.TopicID)
+	if err != nil {
+		return req.Text, err
+	}
+	known := topicContext(topic)
+	header, rest, found := strings.Cut(req.Text, "\n")
+	if known == "" || !found || strings.HasPrefix(rest, known) {
+		return req.Text, nil
+	}
+	return header + "\n" + known + rest, nil
 }
 
 // attachmentKept says whether a note's file can still be sent. One that is

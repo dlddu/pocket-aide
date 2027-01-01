@@ -838,7 +838,7 @@ func (s *Store) expireInvestigations(ctx context.Context, userID, now int64, res
 	return nil
 }
 
-func (s *Store) markTopicDelivered(ctx context.Context, topicID int64, notes []int64, context bool) error {
+func (s *Store) markTopicDelivered(ctx context.Context, topicID int64, notes []int64, sessionID string) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		for _, id := range notes {
 			if _, err := tx.ExecContext(ctx,
@@ -846,10 +846,13 @@ func (s *Store) markTopicDelivered(ctx context.Context, topicID int64, notes []i
 				return fmt.Errorf("mark chat topic note delivered: %w", err)
 			}
 		}
-		if context {
-			if _, err := tx.ExecContext(ctx, `UPDATE chat_topics SET needs_context = 0 WHERE id = ?`, topicID); err != nil {
-				return fmt.Errorf("mark chat topic context delivered: %w", err)
-			}
+		// Only what the session in use was told: a message settled late may have
+		// gone to the one before it.
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE chat_topics SET needs_context = 0 WHERE id = ?
+			   AND EXISTS (SELECT 1 FROM chat_sessions c WHERE c.id = chat_topics.session_id AND c.platform_session_id = ?)`,
+			topicID, sessionID); err != nil {
+			return fmt.Errorf("mark chat topic context delivered: %w", err)
 		}
 		return touchTopic(ctx, tx, topicID)
 	})
