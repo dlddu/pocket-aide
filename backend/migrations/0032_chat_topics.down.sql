@@ -1,3 +1,4 @@
+DROP TABLE IF EXISTS chat_sends;
 ALTER TABLE chat_sessions DROP COLUMN queued_topic_id;
 DROP INDEX IF EXISTS idx_chat_messages_topic;
 ALTER TABLE chat_messages DROP COLUMN topic_run;

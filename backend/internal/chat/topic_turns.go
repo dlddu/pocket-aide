@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -70,7 +69,6 @@ func hideTopicReport(text string) string {
 type outgoing struct {
 	text        string
 	attachments []Attachment
-	topic       *Topic
 	notes       []int64
 	origin      turnOrigin
 }
@@ -88,7 +86,6 @@ func (e *Engine) compose(ctx context.Context, userID int64, origin turnOrigin, c
 	if err != nil {
 		return outgoing{}, err
 	}
-	out.topic = &topic
 	notes, files, err := e.store.topicNotes(ctx, topicID, true)
 	if err != nil {
 		return outgoing{}, err
@@ -167,20 +164,6 @@ func (e *Engine) attachmentKept(a Attachment) bool {
 	return true
 }
 
-// delivered records a message the platform took, with the topic it was sent in.
-func (e *Engine) delivered(ctx context.Context, userID, convID int64, content string, body []byte, out outgoing) (Message, error) {
-	receipt := decodeWriteReceipt(body)
-	origin := out.origin
-	msg, err := e.store.appendMessage(ctx, userID, convID, RoleUser, content, false, receipt.Ticket, receipt.Seq, out.attachments, origin)
-	e.setOrigin(userID, origin, receipt.Seq == 0)
-	if out.topic != nil && origin.kind != topicKindInvestigation {
-		if mErr := e.store.markTopicDelivered(ctx, out.topic.ID, out.notes, true); mErr != nil {
-			e.logger.Error("chat: mark topic delivered", "user", userID, "topic", out.topic.ID, "err", mErr)
-		}
-	}
-	return msg, err
-}
-
 // setOrigin tells the reply in progress which topic it belongs to. unnumbered
 // is a turn the platform gave no number, whose reply can only be matched here.
 func (e *Engine) setOrigin(userID int64, origin turnOrigin, unnumbered bool) {
@@ -229,6 +212,14 @@ func (e *Engine) showOrigin(userID int64, origin turnOrigin) {
 func (e *Engine) turnOrigin(ctx context.Context, userID, convID int64, f *turnFollower, report *topicReport) turnOrigin {
 	origin := e.originOf(ctx, userID, convID, f.seq)
 	if origin.ok {
+		return origin
+	}
+	// It may be a send whose answer was lost: that one's record decides, and
+	// while it cannot be had nothing the turn holds stands in for it.
+	if !e.sendsKnown(ctx, userID, convID) {
+		return turnOrigin{}
+	}
+	if origin = e.originOf(ctx, userID, convID, f.seq); origin.ok {
 		return origin
 	}
 	taskID := eventTask(f.input)
@@ -505,26 +496,14 @@ func (e *Engine) sendInvestigation(ctx context.Context, userID, convID, topicID,
 	if err != nil {
 		return "", 0, err
 	}
-	sessionID, offset := conv.PlatformSessionID, conv.transcriptOffset
-	status, body := http.StatusNotFound, []byte(nil)
-	if sessionID != "" {
-		if status, body, err = e.writeWithAttachments(ctx, sessionID, out.text, out.attachments); err != nil {
-			return "", 0, err
-		}
+	id, err := randomID()
+	if err != nil {
+		return "", 0, err
 	}
-	if status == http.StatusNotFound {
-		if sessionID, offset, err = e.openSession(ctx, userID, convID); err != nil {
-			return "", 0, err
-		}
-		if status, body, err = e.writeWithAttachments(ctx, sessionID, out.text, out.attachments); err != nil {
-			return "", 0, err
-		}
+	o, _, err := e.post(ctx, userID, convID, openSend{key: queuedKey(id), sessionID: conv.PlatformSessionID,
+		offset: conv.transcriptOffset, req: newSendRequest(out, content, nil)}, true)
+	if err != nil {
+		return "", 0, err
 	}
-	if status != http.StatusOK && status != http.StatusAccepted {
-		return "", 0, platformError("write", status, body)
-	}
-	if _, err := e.delivered(ctx, userID, convID, content, body, out); err != nil {
-		e.logger.Error("chat: save investigation request", "user", userID, "topic", topicID, "err", err)
-	}
-	return sessionID, offset, nil
+	return o.sessionID, o.offset, nil
 }

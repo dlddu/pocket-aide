@@ -342,42 +342,29 @@ func (e *Engine) send(ctx context.Context, userID, topicID int64, content string
 			return Message{}, err
 		}
 	}
-	if sessionID == "" {
-		if sessionID, offset, err = e.openSession(ctx, userID, conv.ID); err != nil {
-			return Message{}, err
-		}
-	}
 	e.setOrigin(userID, turnOrigin{topicID: topicID, ok: true}, false)
 	out, err := e.compose(ctx, userID, turnOrigin{topicID: topicID}, content, attachments)
 	if err != nil {
 		return Message{}, err
 	}
-	status, body, err := e.writeWithAttachments(ctx, sessionID, out.text, out.attachments)
-	if err == nil && status == http.StatusNotFound {
-		// The platform session is gone (deleted or reclaimed): start a new one.
-		// The photos went to the old pod, so they are uploaded again to the new
-		// one before the write that names them — content addressing on the
-		// platform side makes a repeat upload the same file (AC-J5).
-		if sessionID, offset, err = e.openSession(ctx, userID, conv.ID); err != nil {
-			return Message{}, err
-		}
-		status, body, err = e.writeWithAttachments(ctx, sessionID, out.text, out.attachments)
-	}
+	req := newSendRequest(out, content, attachments)
+	o, again, err := e.resend(ctx, userID, conv.ID, sessionID, req)
 	if err != nil {
 		return Message{}, err
 	}
-	if status != http.StatusOK && status != http.StatusAccepted {
-		return Message{}, platformError("write", status, body)
+	if !again {
+		id, err := randomID()
+		if err != nil {
+			return Message{}, err
+		}
+		o = openSend{key: queuedKey(id), sessionID: sessionID, req: req}
 	}
-	// Stored only once the platform took it, so a failed send leaves no
-	// message without a reply; and stored even if the client went away. The
-	// receipt is stored with it, because the row is what a later intent names
-	// and a receipt kept only in memory would be gone after a restart while
-	// the turn it names is still running.
-	msg, err := e.delivered(context.WithoutCancel(ctx), userID, conv.ID, content, body, out)
+	o.offset = offset
+	o, msg, err := e.post(ctx, userID, conv.ID, o, !again)
 	if err != nil {
-		e.logger.Error("chat: save sent message", "user", userID, "err", err)
+		return Message{}, err
 	}
+	sessionID, offset = o.sessionID, o.offset
 	started = true
 	e.running.Add(1)
 	go func() {
@@ -650,7 +637,7 @@ func (e *Engine) CancelQueued(ctx context.Context, userID int64, id string) erro
 		return ErrNoQueuedMessage
 	}
 	e.forgetRetry(userID)
-	return nil
+	return e.store.cancelSend(ctx, userID, id)
 }
 
 // ResumeQueued dispatches a message left waiting with no turn running behind
@@ -730,59 +717,73 @@ func (e *Engine) drainQueued(ctx context.Context, userID, convID int64) {
 		e.keepQueued(ctx, userID, convID, queued)
 		return
 	}
-	sessionID, offset := conv.PlatformSessionID, conv.transcriptOffset
-	if sessionID == "" {
-		if sessionID, offset, err = e.openSession(ctx, userID, convID); err != nil {
-			e.logger.Error("chat: dequeue open session", "user", userID, "err", err)
+	o, again, err := e.queuedSend(ctx, userID, convID, conv, queued)
+	if err != nil {
+		e.logger.Error("chat: prepare dequeued message", "user", userID, "err", err)
+		e.keepQueued(ctx, userID, convID, queued)
+		return
+	}
+	if again {
+		// It went out before and the answer was lost. Only the platform having
+		// no turn for it lets it go out again.
+		fate, receipt, askErr := e.askSend(ctx, o)
+		switch fate {
+		case fateTaken:
+			// Its turn is read like one the session ran by itself, by the next
+			// catch-up: it may have ended long ago.
+			e.forgetRetry(userID)
+			if _, err := e.recordSend(ctx, userID, convID, o, receipt); err != nil {
+				e.logger.Error("chat: save dequeued message", "user", userID, "err", err)
+			}
+			return
+		case fateUnknown:
+			e.logger.Error("chat: dequeued message may have gone out; holding it", "user", userID, "session", o.sessionID, "err", askErr)
 			e.keepQueued(ctx, userID, convID, queued)
 			return
 		}
-	}
-	// The photos this message was queued with are resolved again here rather
-	// than carried in memory: the turn that queued them may have died with the
-	// process, and the ids in the row are what survived (attachments.go).
-	attachments, aErr := e.queuedAttachments(ctx, userID, convID, queued)
-	if aErr != nil {
-		e.logger.Error("chat: dequeued message attachments", "user", userID, "err", aErr)
-		e.keepQueued(ctx, userID, convID, queued)
-		return
+		o.sessionID, o.offset = conv.PlatformSessionID, conv.transcriptOffset
 	}
 	e.setOrigin(userID, turnOrigin{topicID: queued.TopicID, ok: true}, false)
-	out, err := e.compose(ctx, userID, turnOrigin{topicID: queued.TopicID}, queued.Content, attachments)
-	if err != nil {
-		e.logger.Error("chat: dequeued message topic", "user", userID, "err", err)
-		e.keepQueued(ctx, userID, convID, queued)
-		return
-	}
-	status, body, err := e.writeWithAttachments(ctx, sessionID, out.text, out.attachments)
-	if err == nil && status == http.StatusNotFound {
-		if sessionID, offset, err = e.openSession(ctx, userID, convID); err != nil {
-			e.logger.Error("chat: dequeue reopen session", "user", userID, "err", err)
-			e.keepQueued(ctx, userID, convID, queued)
-			return
-		}
-		status, body, err = e.writeWithAttachments(ctx, sessionID, out.text, out.attachments)
-	}
-	if err != nil {
-		e.logger.Error("chat: dequeued message write failed", "user", userID, "err", err)
-		e.keepQueued(ctx, userID, convID, queued)
-		return
-	}
-	if status != http.StatusOK && status != http.StatusAccepted {
-		e.logger.Error("chat: dequeued message refused", "user", userID, "status", status, "body", string(body))
-		e.keepQueued(ctx, userID, convID, queued)
-		return
-	}
-	e.forgetRetry(userID)
 	// A dequeued message is its own turn, so it gets its own receipt and can
 	// be named as its own request — the same as one sent straight away.
 	// The photos resolved for this dispatch are recorded with it: a message
 	// that waited behind a turn is no less the sender's for having waited, and
 	// a re-open has to name what it carried the same way.
-	if _, saveErr := e.delivered(ctx, userID, convID, queued.Content, body, out); saveErr != nil {
-		e.logger.Error("chat: save dequeued message", "user", userID, "err", saveErr)
+	if o, _, err = e.post(ctx, userID, convID, o, !again); err != nil {
+		e.logger.Error("chat: dequeued message write failed", "user", userID, "err", err)
+		e.keepQueued(ctx, userID, convID, queued)
+		return
 	}
-	e.finishTurn(ctx, userID, convID, sessionID, offset, 0)
+	e.forgetRetry(userID)
+	e.finishTurn(ctx, userID, convID, o.sessionID, o.offset, 0)
+}
+
+// queuedSend is the request a waiting message goes out as. again is one that
+// was written before: it goes out exactly as it did then.
+func (e *Engine) queuedSend(ctx context.Context, userID, convID int64, conv Session, queued *QueuedMessage) (o openSend, again bool, err error) {
+	open, err := e.store.openSends(ctx, userID, convID)
+	if err != nil {
+		return openSend{}, false, err
+	}
+	for _, o := range open {
+		if o.key == queuedKey(queued.ID) {
+			return o, true, nil
+		}
+	}
+	// The photos this message was queued with are resolved again here rather
+	// than carried in memory: the turn that queued them may have died with the
+	// process, and the ids in the row are what survived (attachments.go).
+	attachments, err := e.queuedAttachments(ctx, userID, convID, queued)
+	if err != nil {
+		return openSend{}, false, err
+	}
+	out, err := e.compose(ctx, userID, turnOrigin{topicID: queued.TopicID}, queued.Content, attachments)
+	if err != nil {
+		return openSend{}, false, err
+	}
+	req := newSendRequest(out, queued.Content, attachments)
+	req.Queued = queued
+	return openSend{key: queuedKey(queued.ID), sessionID: conv.PlatformSessionID, offset: conv.transcriptOffset, req: req}, false, nil
 }
 
 // CatchUp brings into the history the turns the session ran without a send
@@ -870,6 +871,10 @@ func (e *Engine) readable(ctx context.Context, sessionID string) bool {
 // transcriptDelivered: output before it is already stored and is not stored
 // again.
 func (e *Engine) catchUp(ctx context.Context, userID, convID int64, sessionID string, offset, delivered int64) (int64, error) {
+	// A send whose answer was lost may be one of the turns about to be read.
+	if _, err := e.settleSends(ctx, userID, convID); err != nil {
+		return offset, err
+	}
 	payload, _, status, err := e.read(ctx, sessionID, offset)
 	if err != nil {
 		return offset, err
@@ -1033,29 +1038,32 @@ func (e *Engine) queuedAttachments(ctx context.Context, userID, convID int64, qu
 // binds a photo to a turn, so a photo has to be in the pod before the write
 // that names it. An upload that fails fails the whole send, which is what puts
 // the message back in the queue with its photos still attached rather than
-// delivering the words without the picture.
-func (e *Engine) writeWithAttachments(ctx context.Context, sessionID, content string, attachments []Attachment) (int, []byte, error) {
+// delivering the words without the picture. sent is whether the write itself was
+// attempted: before it the platform cannot have taken the message.
+func (e *Engine) writeWithAttachments(ctx context.Context, sessionID, key, content string, attachments []Attachment) (sent bool, status int, body []byte, err error) {
 	if len(attachments) == 0 {
-		return e.write(ctx, sessionID, content)
+		status, body, err = e.write(ctx, sessionID, key, content)
+		return true, status, body, err
 	}
 	if e.attachments == nil {
-		return 0, nil, errors.New("chat attachments are not configured")
+		return false, 0, nil, errors.New("chat attachments are not configured")
 	}
 	digests := make([]string, 0, len(attachments))
 	for _, att := range attachments {
 		digest, status, body, err := e.uploadAttachment(ctx, sessionID, att)
 		if err != nil {
-			return 0, nil, err
+			return false, 0, nil, err
 		}
 		if status != http.StatusOK {
 			// 404 is answered by the caller, which opens a new session and tries
 			// the whole upload-then-write again; everything else is the sender's
 			// or the platform's and is relayed as it stands.
-			return status, body, nil
+			return false, status, body, nil
 		}
 		digests = append(digests, digest)
 	}
-	return e.writeNamingAttachments(ctx, sessionID, content, digests)
+	status, body, err = e.writeNamingAttachments(ctx, sessionID, key, content, digests)
+	return true, status, body, err
 }
 
 // uploadAttachment streams one stored photo to the session's pod and returns
@@ -1098,13 +1106,13 @@ func (e *Engine) uploadAttachment(ctx context.Context, sessionID string, att Att
 }
 
 // writeNamingAttachments is the write that shows the turn its photos.
-func (e *Engine) writeNamingAttachments(ctx context.Context, sessionID, content string, digests []string) (int, []byte, error) {
-	body, _ := json.Marshal(map[string]any{"payload": content, "attachments": digests})
+func (e *Engine) writeNamingAttachments(ctx context.Context, sessionID, key, content string, digests []string) (int, []byte, error) {
+	body, _ := json.Marshal(map[string]any{"payload": content, "turnKey": key, "attachments": digests})
 	return e.platform.Do(ctx, http.MethodPost, "/sessions/"+url.PathEscape(sessionID)+"/write", body)
 }
 
-func (e *Engine) write(ctx context.Context, sessionID, content string) (int, []byte, error) {
-	body, _ := json.Marshal(map[string]string{"payload": content})
+func (e *Engine) write(ctx context.Context, sessionID, key, content string) (int, []byte, error) {
+	body, _ := json.Marshal(map[string]string{"payload": content, "turnKey": key})
 	return e.platform.Do(ctx, http.MethodPost, "/sessions/"+url.PathEscape(sessionID)+"/write", body)
 }
 

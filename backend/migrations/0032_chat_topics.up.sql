@@ -80,3 +80,17 @@ ALTER TABLE chat_messages ADD COLUMN topic_run INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS idx_chat_messages_topic ON chat_messages(topic_id, id) WHERE topic_id IS NOT NULL;
 
 ALTER TABLE chat_sessions ADD COLUMN queued_topic_id INTEGER;
+
+-- A request written down before it goes to the platform, until its receipt is
+-- recorded with its message. turn_key is the platform's name for the turn.
+CREATE TABLE IF NOT EXISTS chat_sends (
+    turn_key TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    session_id INTEGER NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+    platform_session_id TEXT NOT NULL,
+    transcript_offset INTEGER NOT NULL,
+    request TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_sends_session ON chat_sends(session_id, created_at);

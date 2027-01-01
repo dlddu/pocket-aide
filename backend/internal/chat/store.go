@@ -492,6 +492,14 @@ func (s *Store) appendMessage(
 	ctx context.Context, userID, sessionID int64, role Role, content string, interrupted bool,
 	ticket string, seq int, attachments []Attachment, origin turnOrigin,
 ) (Message, error) {
+	return s.appendMessageWith(ctx, userID, sessionID, role, content, interrupted, ticket, seq, attachments, origin, nil)
+}
+
+// appendMessageWith also runs also, when set, in the message's transaction.
+func (s *Store) appendMessageWith(
+	ctx context.Context, userID, sessionID int64, role Role, content string, interrupted bool,
+	ticket string, seq int, attachments []Attachment, origin turnOrigin, also func(*sql.Tx) error,
+) (Message, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Message{}, fmt.Errorf("begin: %w", err)
@@ -506,6 +514,11 @@ func (s *Store) appendMessage(
 	}
 	if err != nil {
 		return Message{}, fmt.Errorf("lookup chat session: %w", err)
+	}
+	if also != nil {
+		if err := also(tx); err != nil {
+			return Message{}, err
+		}
 	}
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO chat_messages (session_id, role, content, interrupted, platform_ticket, platform_seq, topic_id, topic_kind, topic_run)

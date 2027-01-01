@@ -864,7 +864,7 @@ func (s *Store) interruptedOrigin(ctx context.Context, sessionID int64, seq stri
 // newest one whose receipt carries that number and whose turn has no reply yet,
 // save the part of one being picked up again. A pod restart starts the numbers
 // over, so a number already answered does not count, nor does one that a later
-// message's receipt went back behind.
+// message's receipt, from another run, went back behind.
 func (s *Store) turnOriginBySeq(ctx context.Context, sessionID int64, seq int) (turnOrigin, error) {
 	var out turnOrigin
 	var topic sql.NullInt64
@@ -873,7 +873,8 @@ func (s *Store) turnOriginBySeq(ctx context.Context, sessionID int64, seq int) (
 		 WHERE m.id = (SELECT MAX(id) FROM chat_messages
 		               WHERE session_id = ? AND role = 'user' AND platform_ticket <> '' AND platform_seq = ?)
 		   AND NOT EXISTS (SELECT 1 FROM chat_messages l WHERE l.session_id = m.session_id AND l.id > m.id
-		                   AND l.role = 'user' AND l.platform_ticket <> '' AND l.platform_seq <= m.platform_seq)
+		                   AND l.role = 'user' AND l.platform_ticket <> '' AND l.platform_seq <= m.platform_seq
+		                   AND rtrim(l.platform_ticket, '0123456789') <> rtrim(m.platform_ticket, '0123456789'))
 		   AND NOT EXISTS (SELECT 1 FROM chat_messages r JOIN chat_sessions c ON c.id = r.session_id
 		                   WHERE r.session_id = m.session_id AND r.id > m.id
 		                   AND r.role = 'assistant' AND r.platform_seq = m.platform_seq
