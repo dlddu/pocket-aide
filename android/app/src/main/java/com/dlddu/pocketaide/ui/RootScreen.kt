@@ -57,6 +57,7 @@ import com.dlddu.pocketaide.notifications.ExternalNotificationsScreen
 import com.dlddu.pocketaide.prmonitor.PrMonitorScreen
 import com.dlddu.pocketaide.push.PushDeepLink
 import com.dlddu.pocketaide.routines.RoutinesScreen
+import com.dlddu.pocketaide.mail.MailScreen
 import com.dlddu.pocketaide.weather.WeatherScreen
 import com.dlddu.pocketaide.auth.AuthBrowser
 import com.dlddu.pocketaide.designsystem.Area
@@ -106,6 +107,7 @@ private fun SignedInRoot(auth: AuthViewModel, pushDenied: Boolean) {
     var openedNotificationId by rememberSaveable { mutableStateOf<Long?>(null) }
     var notificationsReloadToken by remember { mutableIntStateOf(0) }
     var showsWeather by rememberSaveable { mutableStateOf(false) }
+    var showsMail by rememberSaveable { mutableStateOf(false) }
     var highlightedEventId by rememberSaveable { mutableStateOf<Long?>(null) }
 
     val pendingLink by container.deepLinks.pending.collectAsStateWithLifecycle()
@@ -131,10 +133,18 @@ private fun SignedInRoot(auth: AuthViewModel, pushDenied: Boolean) {
             container.deepLinks.consumeWeather()
         }
     }
+    val mailLink by container.deepLinks.mail.collectAsStateWithLifecycle()
+    LaunchedEffect(mailLink) {
+        if (mailLink) {
+            showsMail = true
+            container.deepLinks.consumeMail()
+        }
+    }
     val tabLink by container.deepLinks.tab.collectAsStateWithLifecycle()
     LaunchedEffect(tabLink) {
         tabLink?.let {
             showsWeather = false
+            showsMail = false
             if (it == RootTab.Notifications) notificationsReloadToken += 1
             selected = it
             container.deepLinks.consumeTab(it)
@@ -211,6 +221,9 @@ private fun SignedInRoot(auth: AuthViewModel, pushDenied: Boolean) {
         }
         if (showsWeather) {
             WeatherScreen(onClose = { showsWeather = false })
+        }
+        if (showsMail) {
+            MailScreen(api = auth.api, onClose = { showsMail = false })
         }
     }
 }

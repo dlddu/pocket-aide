@@ -28,6 +28,17 @@ class DeepLinkRouter {
         _weather.value = false
     }
 
+    private val _mail = MutableStateFlow(false)
+    val mail: StateFlow<Boolean> = _mail.asStateFlow()
+
+    fun openMail() {
+        _mail.value = true
+    }
+
+    fun consumeMail() {
+        _mail.value = false
+    }
+
     private val _tab = MutableStateFlow<RootTab?>(null)
     val tab: StateFlow<RootTab?> = _tab.asStateFlow()
 
