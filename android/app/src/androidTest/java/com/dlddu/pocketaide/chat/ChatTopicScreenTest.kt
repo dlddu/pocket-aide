@@ -8,8 +8,10 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -25,6 +27,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.dlddu.pocketaide.api.ApiClient
 import com.dlddu.pocketaide.auth.InMemoryTokenStore
@@ -49,6 +52,9 @@ class ChatTopicScreenTest {
 
     private var type by mutableFloatStateOf(1f)
     private var height by mutableStateOf(Dp.Unspecified)
+
+    // 0 이면 에뮬레이터의 폭 그대로다.
+    private var width by mutableFloatStateOf(0f)
 
     private val asked = CopyOnWriteArrayList<String>()
 
@@ -87,7 +93,8 @@ class ChatTopicScreenTest {
         }.build()
         val api = ApiClient("http://127.0.0.1:1", InMemoryTokenStore(TokenBundle("access", null, Long.MAX_VALUE)), http)
         compose.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, type)) {
+            val zoom = if (width == 0f) 1f else LocalConfiguration.current.screenWidthDp / width
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density * zoom, type)) {
                 Box(Modifier.height(height)) { ChatScreen(api = api) }
             }
         }
@@ -130,6 +137,50 @@ class ChatTopicScreenTest {
         seesTheMessageAndEveryAction()
     }
 
+    @Test
+    fun theLargestTypeLeavesRoomForTheMessagesAndEveryAction() {
+        openTheActiveTopic()
+        val before = titleHeight()
+        type = 2f
+        assertTrue("글씨가 두 배가 아니다: $before → ${titleHeight()}", titleHeight() > before * 1.8f)
+        seesTheMessageAndEveryAction()
+        compose.onNodeWithTag("chat.composer.topic").performClick()
+        compose.onNodeWithTag("chat.register.cancel").performScrollTo().performClick()
+        compose.onNodeWithTag("chat.composer.field").performTextInput("이어서")
+        compose.onNodeWithTag("chat.composer.send").assertIsEnabled()
+    }
+
+    @Test
+    fun theTopicDetailOpensInTheLargestType() {
+        openTheActiveTopic()
+        type = 2f
+        compose.onNodeWithTag("chat.topic.detail").performScrollTo().performClick()
+        compose.onNodeWithTag("chat.topic.rename").assertIsDisplayed()
+    }
+
+    // 흔한 폭의 폰에 키보드가 올라온 높이를 흉내 낸다. 실제 키보드는 아니다.
+    @Test
+    fun theLargestTypeInAShortWindowLeavesRoomForTheMessagesAndEveryAction() {
+        openTheActiveTopic()
+        width = 411f
+        height = 500.dp
+        type = 2f
+        seesTheMessageAndEveryAction()
+    }
+
+    // 가장 작은 화면에 둘이 겹치면 대화까지 보일 높이는 없다. 쓰고 보내는 것은 남아야 한다.
+    @Test
+    fun theLargestTypeInTheShortestWindowStillLetsOneWriteAndSend() {
+        openTheActiveTopic()
+        height = 360.dp
+        type = 2f
+        sees(ACTIONS - "chat.topic.detail")
+        compose.onNodeWithTag("chat.composer.field").performTextInput("이어서")
+        compose.onNodeWithTag("chat.composer.send").assertIsEnabled()
+    }
+
+    private fun titleHeight() = compose.onNodeWithTag("chat.topic.title").getUnclippedBoundsInRoot().height
+
     private fun openTheActiveTopic() {
         compose.onNodeWithTag("chat.topic.list").performClick()
         compose.onNodeWithTag("chat.topic.row.1").performClick()
@@ -138,17 +189,24 @@ class ChatTopicScreenTest {
 
     private fun seesTheMessageAndEveryAction() {
         compose.onNodeWithTag("chat.topic.detail").performScrollTo()
-        val sizes = listOf("chat.screen", "chat.topic.bar", "chat.messages", "chat.composer.field").joinToString { tag ->
+        sees(ACTIONS + MESSAGE)
+    }
+
+    private fun sees(parts: List<String>) {
+        val sizes = "type=$type height=$height width=$width " + AREAS.joinToString { tag ->
             tag + "=" + compose.onNodeWithTag(tag).getUnclippedBoundsInRoot()
         }
-        val parts = listOf("chat.topic.detail", "chat.composer.topic", "chat.composer.field", "chat.composer.send")
-            .associateWith { compose.onNodeWithTag(it) } + ("주제 말" to compose.onNodeWithText("주제 말"))
-        parts.forEach { (name, node) ->
-            runCatching { node.assertIsDisplayed() }.onFailure { throw AssertionError("$name: $sizes", it) }
+        println("ChatTopicScreenTest $sizes")
+        parts.forEach { part ->
+            val node = if (part == MESSAGE) compose.onNodeWithText(part) else compose.onNodeWithTag(part)
+            runCatching { node.assertIsDisplayed() }.onFailure { throw AssertionError("$part: $sizes", it) }
         }
     }
 
     private companion object {
         const val WAIT = 10_000L
+        const val MESSAGE = "주제 말"
+        val ACTIONS = listOf("chat.topic.detail", "chat.composer.topic", "chat.composer.field", "chat.composer.send")
+        val AREAS = listOf("chat.screen", "chat.topic.bar", "chat.messages", "chat.composer.field", "chat.composer.send")
     }
 }
