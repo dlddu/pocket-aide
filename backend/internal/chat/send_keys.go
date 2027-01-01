@@ -32,8 +32,8 @@ const (
 )
 
 var (
-	// ErrSendKeyReused is a key used again for a different message.
-	ErrSendKeyReused = errors.New("this client_key was used for a different message")
+	// ErrSendKeyReused is a key used again for a different request.
+	ErrSendKeyReused = errors.New("this client_key was used for a different request")
 	// errSendKnown is a send already made, whose state the store has.
 	errSendKnown = errors.New("this message was already sent")
 )
@@ -48,7 +48,13 @@ type SendInput struct {
 }
 
 func (in SendInput) digest() string {
-	raw, _ := json.Marshal([]any{in.Key, in.TopicID, in.Content, append([]string{}, in.AttachmentIDs...)})
+	return KeyDigest(in.Key, in.TopicID, in.Content, append([]string{}, in.AttachmentIDs...))
+}
+
+// KeyDigest is what is kept of a request to tell a repeat of its key from
+// another use of it.
+func KeyDigest(key string, request ...any) string {
+	raw, _ := json.Marshal(append([]any{key}, request...))
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
@@ -179,6 +185,11 @@ func (e *Engine) lockSending(ctx context.Context, name string) (unlock func(), e
 	}
 }
 
+// steerLock is held while a message is offered to the turn in progress, and
+// while a turn of this server's starts, so the turn it was meant for is the one
+// that is up.
+func steerLock(userID int64) string { return "steer/" + strconv.FormatInt(userID, 10) }
+
 // keyedSend is the send named sendID if it was written before and certainly did
 // not run, to be written again under its turnKey. errSendKnown is one that was
 // recorded, or may still run.
@@ -209,15 +220,15 @@ func (e *Engine) keyedSend(ctx context.Context, userID, convID int64, sendID str
 // turn took it, and q held as unconfirmed when nobody can say whether it did:
 // the platform keeps no key for a mid-turn message, and gives a repeat a new id
 // of its own, so a second try could reach the turn twice. Neither is a turn
-// that did not take it.
-func (e *Engine) steerOnce(ctx context.Context, userID int64, conv Session, q QueuedMessage) (Message, *QueuedMessage, error) {
+// that did not take it. ticket, when given, is the only turn it may reach.
+func (e *Engine) steerOnce(ctx context.Context, userID int64, conv Session, q QueuedMessage, ticket string) (Message, *QueuedMessage, error) {
 	o := openSend{key: queuedKey(q.ID), sessionID: conv.PlatformSessionID, createdAt: e.now().Unix(),
 		req: sendRequest{Content: q.Content, Text: q.Content, TopicID: q.TopicID, Queued: &q, Steer: true}}
 	save := context.WithoutCancel(ctx)
 	if err := e.store.openSteer(save, userID, conv.ID, o); err != nil {
 		return Message{}, nil, err
 	}
-	applied, err := e.steer(ctx, conv.PlatformSessionID, q.Content)
+	applied, err := e.steer(ctx, conv.PlatformSessionID, q.Content, ticket)
 	switch {
 	case err != nil:
 		e.logger.Warn("chat: mid-turn delivery left unanswered; holding it", "user", userID, "err", err)

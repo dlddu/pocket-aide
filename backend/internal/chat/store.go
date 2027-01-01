@@ -432,6 +432,7 @@ func loadMessageAttachments(ctx context.Context, q queryer, m *Message) error {
 // same code serves a read and the read-back inside an append's transaction.
 type queryer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
 func scanMessages(rows *sql.Rows, err error) ([]Message, error) {

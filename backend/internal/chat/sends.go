@@ -193,6 +193,13 @@ func (e *Engine) post(ctx context.Context, userID, convID int64, s openSend, fre
 			return s, Message{}, err
 		}
 	}
+	// Not while a message is being offered to the turn in progress: it would
+	// reach this one instead.
+	unlock, err := e.lockSending(ctx, steerLock(userID))
+	if err != nil {
+		return s, Message{}, err
+	}
+	defer unlock()
 	s.createdAt = e.now().Unix()
 	if err := e.store.saveSend(save, userID, convID, s, s.req.Queued != nil); err != nil {
 		return s, Message{}, err
@@ -235,7 +242,9 @@ func (e *Engine) post(ctx context.Context, userID, convID int64, s openSend, fre
 	// receipt is stored with it, because the row is what a later intent names
 	// and a receipt kept only in memory would be gone after a restart while
 	// the turn it names is still running.
-	e.setOrigin(userID, s.req.origin(), receipt.Seq == 0)
+	origin := s.req.origin()
+	origin.ticket = receipt.Ticket
+	e.setOrigin(userID, origin, receipt.Seq == 0)
 	msg, err := e.recordSend(save, userID, convID, s, receipt)
 	if err != nil {
 		e.logger.Error("chat: save sent message", "user", userID, "err", err)

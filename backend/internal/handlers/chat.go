@@ -297,8 +297,7 @@ func SendChatMessage(store *chat.Store, engine *chat.Engine) http.HandlerFunc {
 			http.Error(w, "content too long", http.StatusRequestEntityTooLarge)
 			return
 		}
-		if body.ClientKey != "" && !sendKeyPattern.MatchString(body.ClientKey) {
-			http.Error(w, "client_key must be 1 to 128 letters, digits, _ or -", http.StatusBadRequest)
+		if !validClientKey(w, body.ClientKey) {
 			return
 		}
 		var filesErr error
@@ -457,8 +456,6 @@ func writeChatError(w http.ResponseWriter, err error) {
 	case writeTopicError(w, err):
 	case errors.Is(err, chat.ErrQueueFull):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "a message is already queued", "code": "queue_full"})
-	case errors.Is(err, chat.ErrSendKeyReused):
-		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "client_key_reused"})
 	case errors.Is(err, chat.ErrNoQueuedMessage):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no message queued"})
 	case errors.Is(err, chat.ErrBusy):

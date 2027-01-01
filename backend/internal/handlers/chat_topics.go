@@ -13,7 +13,29 @@ import (
 	"github.com/dlddu/pocket-aide/backend/internal/chat"
 )
 
-const maxTopicKeyBytes = 128
+// ChatTopicRoutes registers the topic queue on r.
+func ChatTopicRoutes(r chi.Router, store *chat.Store, engine *chat.Engine) {
+	r.Get("/api/chat/topics", GetChatTopics(store))
+	r.Post("/api/chat/topics", PostChatTopic(store, engine))
+	r.Put("/api/chat/topics/order", PutChatTopicOrder(store))
+	r.Get("/api/chat/topics/{topicID}", GetChatTopic(store))
+	r.Patch("/api/chat/topics/{topicID}", PatchChatTopic(store))
+	r.Get("/api/chat/topics/{topicID}/messages", GetChatTopicMessages(store))
+	r.Post("/api/chat/topics/{topicID}/notes", PostChatTopicNote(store, engine))
+	r.Post("/api/chat/topics/{topicID}/activate", ActivateChatTopic(store))
+	r.Post("/api/chat/topics/{topicID}/investigate", InvestigateChatTopic(engine))
+	r.Put("/api/chat/topics/{topicID}/tasks/{taskID}", PutChatTopicTask(engine))
+	r.Delete("/api/chat/topics/{topicID}/tasks/{taskID}", DeleteChatTopicTask(store))
+}
+
+// validClientKey accepts no key at all, as from a caller that has none.
+func validClientKey(w http.ResponseWriter, key string) bool {
+	if key != "" && !sendKeyPattern.MatchString(key) {
+		http.Error(w, "client_key must be 1 to 128 letters, digits, _ or -", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
 
 // topicRoute runs fn for the signed in user and the topic the path names.
 func topicRoute(fn func(w http.ResponseWriter, r *http.Request, userID, topicID int64)) http.HandlerFunc {
@@ -61,6 +83,8 @@ func writeTopicError(w http.ResponseWriter, err error) bool {
 		code = "topic_order_changed"
 	case errors.Is(err, chat.ErrTopicState):
 		code = "topic_state"
+	case errors.Is(err, chat.ErrSendKeyReused):
+		code = "client_key_reused"
 	case errors.Is(err, chat.ErrInvestigationActive):
 		code = "topic_investigation_active"
 	default:
@@ -120,12 +144,21 @@ func PostChatTopic(store *chat.Store, engine *chat.Engine) http.HandlerFunc {
 			return
 		}
 		ids, err := decodeAttachmentIDs(body.AttachmentIDs)
-		if err != nil || len(body.ClientKey) > maxTopicKeyBytes {
+		if err != nil {
 			http.Error(w, "invalid body", http.StatusBadRequest)
+			return
+		}
+		if !validClientKey(w, body.ClientKey) {
 			return
 		}
 		if len(body.Note) > maxChatMessageBytes {
 			http.Error(w, "note too long", http.StatusRequestEntityTooLarge)
+			return
+		}
+		// A repeat is answered before its files are looked for: they may be gone.
+		digest := chat.KeyDigest(body.ClientKey, body.Title, body.Note, ids, body.Front, body.Investigate)
+		if topic, made, err := store.RepeatedTopic(r.Context(), u.ID, body.ClientKey, digest); err != nil || made {
+			answerTopic(w, http.StatusCreated, topic, err)
 			return
 		}
 		files, err := resolveSendAttachments(r.Context(), store, engine, u.ID, ids)
@@ -140,7 +173,7 @@ func PostChatTopic(store *chat.Store, engine *chat.Engine) http.HandlerFunc {
 		}
 		topic, err := store.CreateTopic(r.Context(), u.ID, conv.ID, chat.NewTopic{
 			Title: body.Title, Note: body.Note, Attachments: files,
-			Front: body.Front, Investigate: body.Investigate, ClientKey: body.ClientKey,
+			Front: body.Front, Investigate: body.Investigate, ClientKey: body.ClientKey, ClientDigest: digest,
 		})
 		if err == nil && body.Investigate {
 			engine.ResumeInvestigations(r.Context(), u.ID)
@@ -219,12 +252,20 @@ func PostChatTopicNote(store *chat.Store, engine *chat.Engine) http.HandlerFunc 
 			return
 		}
 		ids, err := decodeAttachmentIDs(body.AttachmentIDs)
-		if err != nil || len(body.ClientKey) > maxTopicKeyBytes {
+		if err != nil {
 			http.Error(w, "invalid body", http.StatusBadRequest)
+			return
+		}
+		if !validClientKey(w, body.ClientKey) {
 			return
 		}
 		if len(body.Content) > maxChatMessageBytes {
 			http.Error(w, "note too long", http.StatusRequestEntityTooLarge)
+			return
+		}
+		digest := chat.KeyDigest(body.ClientKey, body.Content, ids)
+		if topic, made, err := store.RepeatedNote(r.Context(), userID, topicID, body.ClientKey, digest); err != nil || made {
+			answerTopic(w, http.StatusCreated, topic, err)
 			return
 		}
 		files, err := resolveSendAttachments(r.Context(), store, engine, userID, ids)
@@ -232,7 +273,8 @@ func PostChatTopicNote(store *chat.Store, engine *chat.Engine) http.HandlerFunc 
 			writeAttachmentError(w, err)
 			return
 		}
-		topic, err := store.AddTopicNote(r.Context(), userID, topicID, body.Content, body.ClientKey, files)
+		topic, err := store.AddTopicNote(r.Context(), userID, topicID,
+			chat.NewNote{Content: body.Content, Attachments: files, ClientKey: body.ClientKey, ClientDigest: digest})
 		answerTopic(w, http.StatusCreated, topic, err)
 	})
 }
@@ -259,6 +301,10 @@ func InvestigateChatTopic(engine *chat.Engine) http.HandlerFunc {
 			Question string `json:"question"`
 		}
 		if !decodeTopicBody(w, r, &body) {
+			return
+		}
+		if len(body.Question) > maxChatMessageBytes {
+			http.Error(w, "question too long", http.StatusRequestEntityTooLarge)
 			return
 		}
 		topic, err := engine.Investigate(r.Context(), userID, topicID, body.Question)

@@ -73,6 +73,10 @@ type outgoing struct {
 	origin      turnOrigin
 }
 
+// maxNotesBytes bounds the notes of one message, well inside what the platform
+// takes as a prompt (MaxClaudePromptBytes, 1 MiB).
+const maxNotesBytes = 512 << 10
+
 // compose puts the header of origin's topic in front of content. No topic is a general
 // message, which goes out exactly as it was written.
 func (e *Engine) compose(ctx context.Context, userID int64, origin turnOrigin, content string, attachments []Attachment) (outgoing, error) {
@@ -110,6 +114,7 @@ func (e *Engine) compose(ctx context.Context, userID int64, origin turnOrigin, c
 			fmt.Fprintf(&b, "사전 조사 결과\n%s\n", inv.Result)
 		}
 	}
+	written := 0
 	for i, n := range notes {
 		// What does not fit this message stays undelivered and goes with the
 		// topic's next one.
@@ -117,10 +122,12 @@ func (e *Engine) compose(ctx context.Context, userID int64, origin turnOrigin, c
 		for _, a := range files[i] {
 			size += a.Bytes
 		}
-		if len(out.attachments)+len(files[i]) > MaxAttachmentsPerMessage || size > MaxMessageAttachmentBytes {
+		if len(out.attachments)+len(files[i]) > MaxAttachmentsPerMessage || size > MaxMessageAttachmentBytes ||
+			written+len(n.Content) > maxNotesBytes {
 			break
 		}
 		total = size
+		written += len(n.Content)
 		out.notes = append(out.notes, n.ID)
 		fmt.Fprintf(&b, "등록해 둔 메모: %s\n", n.Content)
 		for _, a := range files[i] {

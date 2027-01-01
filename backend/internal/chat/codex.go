@@ -456,17 +456,19 @@ func (e *Engine) finishTurn(ctx context.Context, userID, convID int64, sessionID
 // steer offers content to the turn in progress so it can change where that
 // turn is going (session-platform AC-J9). applied is true only when the
 // platform says the running turn took it, and false when it says it did not.
-// An error is not knowing: the turn may have it.
-func (e *Engine) steer(ctx context.Context, sessionID, content string) (applied bool, err error) {
+// An error is not knowing: the turn may have it. With a ticket only that turn
+// takes it, and an identical message it already has is not given to it twice:
+// that one was not taken either.
+func (e *Engine) steer(ctx context.Context, sessionID, content, ticket string) (applied bool, err error) {
 	// A caller that goes away must not cut the answer off: the platform then
 	// forgets a delivery its turn may have taken.
-	answer, status, err := e.steerPlatform(context.WithoutCancel(ctx), sessionID, content, "", 0, "")
+	answer, status, err := e.steerPlatform(context.WithoutCancel(ctx), sessionID, content, ticket, 0, "")
 	if err != nil {
 		return false, err
 	}
 	switch {
 	case status == http.StatusOK && answer.Status == steerApplied:
-		return true, nil
+		return !answer.Replayed, nil
 	case status == http.StatusConflict && steerAnswerLost(answer.Reason):
 		return false, fmt.Errorf("session platform steer: %s", answer.Reason)
 	case status >= 400 && status < 500 && status != http.StatusRequestTimeout:
@@ -620,19 +622,27 @@ func (e *Engine) queueInTopic(
 	// offered to it at all. The platform refuses such a steer itself (422,
 	// session-platform AC-J5), and this skips the round trip that would only be
 	// refused: the message goes to the queue with its photos still attached.
-	// A reply belongs to one topic, so a message from another one waits for it
-	// to end instead of turning it. So does one sent while an investigation is
-	// answered, or a turn the session started for a topic by itself.
-	running := e.Pending(userID)
-	sameTopic := running == nil && topicID == 0 || running != nil && running.TopicID == topicID &&
-		running.origin.kind == "" && (running.origin.ok || topicID == 0)
-	if conv.PlatformSessionID != "" && len(attachments) == 0 && sameTopic {
-		unlock, err := e.lockSending(ctx, "steer/"+strconv.FormatInt(userID, 10))
+	if conv.PlatformSessionID != "" && len(attachments) == 0 {
+		unlock, err := e.lockSending(ctx, steerLock(userID))
 		if err != nil {
 			return Message{}, nil, err
 		}
 		defer unlock()
-		if sent, held, err := e.steerOnce(ctx, userID, conv, q); err != nil || held != nil || sent.ID != 0 {
+	}
+	// A reply belongs to one topic, so a message from another one waits for it
+	// to end instead of turning it. So does one sent while an investigation is
+	// answered, or a turn the session started for a topic by itself. A topic's
+	// message names the turn it is for: a turn the session starts in between is
+	// then refused to it. Without a receipt to name, it waits.
+	running := e.Pending(userID)
+	sameTopic := running == nil && topicID == 0 || running != nil && running.TopicID == topicID &&
+		running.origin.kind == "" && (topicID == 0 || running.origin.ok && running.origin.ticket != "")
+	if conv.PlatformSessionID != "" && len(attachments) == 0 && sameTopic {
+		ticket := ""
+		if topicID != 0 {
+			ticket = running.origin.ticket
+		}
+		if sent, held, err := e.steerOnce(ctx, userID, conv, q, ticket); err != nil || held != nil || sent.ID != 0 {
 			return sent, held, err
 		}
 	}

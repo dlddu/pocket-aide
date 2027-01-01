@@ -21,7 +21,9 @@ CREATE TABLE IF NOT EXISTS chat_topics (
     investigation_question TEXT NOT NULL DEFAULT '',
     investigation_result TEXT NOT NULL DEFAULT '',
     investigation_at INTEGER NOT NULL DEFAULT 0,
+    -- The app's key for the request that made it, and a digest of that request.
     client_key TEXT NOT NULL DEFAULT '',
+    client_digest TEXT NOT NULL DEFAULT '',
     rev INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL DEFAULT (unixepoch()),
     updated_at INTEGER NOT NULL DEFAULT (unixepoch())
@@ -40,6 +42,7 @@ CREATE TABLE IF NOT EXISTS chat_topic_notes (
     content TEXT NOT NULL,
     delivered INTEGER NOT NULL DEFAULT 0,
     client_key TEXT NOT NULL DEFAULT '',
+    client_digest TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL DEFAULT (unixepoch())
 );
 

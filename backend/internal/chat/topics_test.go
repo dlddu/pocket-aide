@@ -149,7 +149,7 @@ func TestTopics_AreTheOwners(t *testing.T) {
 	_, checks["rename"] = store.RenameTopic(ctx, 2, mine.ID, "x")
 	_, checks["state"] = store.SetTopicState(ctx, 2, mine.ID, chat.TopicDone)
 	_, checks["activate"] = store.ActivateTopic(ctx, 2, mine.ID, 0, "")
-	_, checks["note"] = store.AddTopicNote(ctx, 2, mine.ID, "x", "", nil)
+	_, checks["note"] = store.AddTopicNote(ctx, 2, mine.ID, chat.NewNote{Content: "x"})
 	_, checks["messages"] = store.TopicMessages(ctx, 2, mine.ID, 0, 0)
 	_, checks["investigate"] = engine.Investigate(ctx, 2, mine.ID, "")
 	_, _, checks["send"] = engine.QueueInTopic(ctx, 2, mine.ID, "x")

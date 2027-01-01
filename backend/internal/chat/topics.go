@@ -112,7 +112,15 @@ type NewTopic struct {
 	Attachments []Attachment
 	Front       bool
 	Investigate bool
-	ClientKey   string
+	// ClientKey names the request, so a repeat of it answers the topic the
+	// first one made. ClientDigest is the KeyDigest of what was asked.
+	ClientKey, ClientDigest string
+}
+
+type NewNote struct {
+	Content                 string
+	Attachments             []Attachment
+	ClientKey, ClientDigest string
 }
 
 const topicSelect = `SELECT t.id, t.title, t.title_source, t.state, t.position, t.needs_context,
@@ -308,31 +316,24 @@ func (s *Store) CreateTopic(ctx context.Context, userID, sessionID int64, in New
 	if title == "" {
 		return Topic{}, ErrTopicEmpty
 	}
-	if in.ClientKey != "" {
-		var id int64
-		err := s.db.QueryRowContext(ctx,
-			`SELECT id FROM chat_topics WHERE user_id = ? AND client_key = ?`, userID, in.ClientKey).Scan(&id)
-		if err == nil {
-			return s.Topic(ctx, userID, id)
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return Topic{}, fmt.Errorf("lookup chat topic key: %w", err)
-		}
-	}
 	investigation := ""
 	if in.Investigate {
 		investigation = InvestigationQueued
 	}
 	var id int64
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		if id, err = topicOfKey(ctx, tx, userID, in.ClientKey, in.ClientDigest); err != nil || id != 0 {
+			return err
+		}
 		position, err := waitingPosition(ctx, tx, userID, in.Front)
 		if err != nil {
 			return err
 		}
 		res, err := tx.ExecContext(ctx,
-			`INSERT INTO chat_topics (user_id, session_id, title, title_source, position, investigation_state, investigation_run, client_key)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			userID, sessionID, title, source, position, investigation, in.Investigate, in.ClientKey)
+			`INSERT INTO chat_topics (user_id, session_id, title, title_source, position, investigation_state, investigation_run, client_key, client_digest)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			userID, sessionID, title, source, position, investigation, in.Investigate, in.ClientKey, in.ClientDigest)
 		if err != nil {
 			return fmt.Errorf("insert chat topic: %w", err)
 		}
@@ -342,12 +343,62 @@ func (s *Store) CreateTopic(ctx context.Context, userID, sessionID int64, in New
 		if note == "" && len(in.Attachments) == 0 {
 			return nil
 		}
-		return insertTopicNote(ctx, tx, id, note, "", in.Attachments)
+		return insertTopicNote(ctx, tx, id, NewNote{Content: note, Attachments: in.Attachments})
 	})
 	if err != nil {
 		return Topic{}, err
 	}
 	return s.Topic(ctx, userID, id)
+}
+
+// keyed finds what an earlier request with key made; 0 is nothing. The same key
+// with another digest is ErrSendKeyReused: answering it with the first one's
+// result would lose what this one says.
+func keyed(ctx context.Context, q queryer, key, digest, query string, args ...any) (int64, error) {
+	if key == "" {
+		return 0, nil
+	}
+	var id int64
+	var was string
+	err := q.QueryRowContext(ctx, query, append(args, key)...).Scan(&id, &was)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("look up client key: %w", err)
+	}
+	if was != digest {
+		return 0, ErrSendKeyReused
+	}
+	return id, nil
+}
+
+func topicOfKey(ctx context.Context, q queryer, userID int64, key, digest string) (int64, error) {
+	return keyed(ctx, q, key, digest, `SELECT id, client_digest FROM chat_topics WHERE user_id = ? AND client_key = ?`, userID)
+}
+
+func noteOfKey(ctx context.Context, q queryer, topicID int64, key, digest string) (int64, error) {
+	return keyed(ctx, q, key, digest, `SELECT id, client_digest FROM chat_topic_notes WHERE topic_id = ? AND client_key = ?`, topicID)
+}
+
+// RepeatedTopic is the topic an earlier request with key made, if any.
+func (s *Store) RepeatedTopic(ctx context.Context, userID int64, key, digest string) (Topic, bool, error) {
+	id, err := topicOfKey(ctx, s.db, userID, key, digest)
+	if err != nil || id == 0 {
+		return Topic{}, false, err
+	}
+	t, err := s.Topic(ctx, userID, id)
+	return t, true, err
+}
+
+// RepeatedNote is topicID if an earlier request with key added its note.
+func (s *Store) RepeatedNote(ctx context.Context, userID, topicID int64, key, digest string) (Topic, bool, error) {
+	t, err := s.Topic(ctx, userID, topicID)
+	if err != nil {
+		return Topic{}, false, err
+	}
+	id, err := noteOfKey(ctx, s.db, topicID, key, digest)
+	return t, id != 0, err
 }
 
 func (s *Store) inTx(ctx context.Context, fn func(*sql.Tx) error) error {
@@ -378,9 +429,10 @@ func waitingPosition(ctx context.Context, tx *sql.Tx, userID int64, front bool) 
 	return last + 1, nil
 }
 
-func insertTopicNote(ctx context.Context, tx *sql.Tx, topicID int64, content, key string, files []Attachment) error {
+func insertTopicNote(ctx context.Context, tx *sql.Tx, topicID int64, in NewNote) error {
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO chat_topic_notes (topic_id, content, client_key) VALUES (?, ?, ?)`, topicID, content, key)
+		`INSERT INTO chat_topic_notes (topic_id, content, client_key, client_digest) VALUES (?, ?, ?, ?)`,
+		topicID, in.Content, in.ClientKey, in.ClientDigest)
 	if err != nil {
 		return fmt.Errorf("insert chat topic note: %w", err)
 	}
@@ -388,7 +440,7 @@ func insertTopicNote(ctx context.Context, tx *sql.Tx, topicID int64, content, ke
 	if err != nil {
 		return err
 	}
-	for i, a := range files {
+	for i, a := range in.Attachments {
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO chat_topic_note_attachments (note_id, position, attachment_id, filename, kind, bytes, sha256)
 			 VALUES (?, ?, ?, ?, ?, ?, ?)`, noteID, i, a.ID, a.Filename, string(a.Kind), a.Bytes, a.SHA256); err != nil {
@@ -400,9 +452,9 @@ func insertTopicNote(ctx context.Context, tx *sql.Tx, topicID int64, content, ke
 
 // AddTopicNote adds a note to a topic that is not finished. It reaches the
 // session with the topic's next message, never on its own.
-func (s *Store) AddTopicNote(ctx context.Context, userID, topicID int64, content, key string, files []Attachment) (Topic, error) {
-	content = strings.TrimSpace(content)
-	if content == "" && len(files) == 0 {
+func (s *Store) AddTopicNote(ctx context.Context, userID, topicID int64, in NewNote) (Topic, error) {
+	in.Content = strings.TrimSpace(in.Content)
+	if in.Content == "" && len(in.Attachments) == 0 {
 		return Topic{}, ErrTopicEmpty
 	}
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
@@ -410,20 +462,13 @@ func (s *Store) AddTopicNote(ctx context.Context, userID, topicID int64, content
 		if err != nil {
 			return err
 		}
-		if key != "" {
-			var n int
-			if err := tx.QueryRowContext(ctx,
-				`SELECT COUNT(*) FROM chat_topic_notes WHERE topic_id = ? AND client_key = ?`, topicID, key).Scan(&n); err != nil {
-				return fmt.Errorf("lookup chat topic note key: %w", err)
-			}
-			if n > 0 {
-				return nil
-			}
+		if id, err := noteOfKey(ctx, tx, topicID, in.ClientKey, in.ClientDigest); err != nil || id != 0 {
+			return err
 		}
 		if state == TopicDone {
 			return ErrTopicState
 		}
-		if err := insertTopicNote(ctx, tx, topicID, content, key, files); err != nil {
+		if err := insertTopicNote(ctx, tx, topicID, in); err != nil {
 			return err
 		}
 		return touchTopic(ctx, tx, topicID)
@@ -819,7 +864,9 @@ type turnOrigin struct {
 	kind    string
 	// run is which investigation of the topic it is, for that kind only.
 	run int64
-	ok  bool
+	// ticket is the receipt of the turn, when the platform gave one.
+	ticket string
+	ok     bool
 	// undecided is a turn that may answer a send whose receipt is not known.
 	// held is what its reply said, kept until it is.
 	undecided bool
@@ -873,7 +920,7 @@ func (s *Store) turnOriginBySeq(ctx context.Context, sessionID int64, seq int) (
 	var out turnOrigin
 	var topic sql.NullInt64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT m.topic_id, m.topic_kind, m.topic_run FROM chat_messages m
+		`SELECT m.topic_id, m.topic_kind, m.topic_run, m.platform_ticket FROM chat_messages m
 		 WHERE m.id = (SELECT MAX(id) FROM chat_messages
 		               WHERE session_id = ? AND role = 'user' AND platform_ticket <> '' AND platform_seq = ?)
 		   AND NOT EXISTS (SELECT 1 FROM chat_messages l WHERE l.session_id = m.session_id AND l.id > m.id
@@ -883,7 +930,7 @@ func (s *Store) turnOriginBySeq(ctx context.Context, sessionID int64, seq int) (
 		                   WHERE r.session_id = m.session_id AND r.id > m.id
 		                   AND r.role = 'assistant' AND r.platform_seq = m.platform_seq
 		                   AND (r.interrupted = 0 OR c.transcript_delivered = 0))`,
-		sessionID, seq).Scan(&topic, &out.kind, &out.run)
+		sessionID, seq).Scan(&topic, &out.kind, &out.run, &out.ticket)
 	if errors.Is(err, sql.ErrNoRows) {
 		return turnOrigin{}, nil
 	}
