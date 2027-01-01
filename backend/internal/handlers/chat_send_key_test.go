@@ -30,8 +30,11 @@ type sendPlatform struct {
 	keys       map[string]int // turnKey → turn number
 	prompts    []string       // every turn that ran
 	steered    []string       // every message a running turn took
-	running    int            // the turn that is up; 0 is none
-	held       bool
+	applied    map[string]bool
+	// steeredInto is the turn each of them reached.
+	steeredInto []int
+	running     int // the turn that is up; 0 is none
+	held        bool
 
 	loseWrites int // the next writes run but are not answered
 	dropWrites int // the next writes neither run nor are answered
@@ -43,12 +46,30 @@ type sendPlatform struct {
 	// empty for a refusal.
 	steer string
 	late  chan struct{} // when set, a mid-turn message is answered after it
+	// onSteer runs when a mid-turn message arrives, before the turn it meets
+	// is looked at, without the lock.
+	onSteer func()
+	tasks   string // the work records, as the platform lists them
+	// reply, when set, is a turn's answer to its prompt.
+	reply func(prompt string) string
+	calls []string // every call that is not a read
 	epoch string
 }
 
 func (p *sendPlatform) end(seq int) {
-	p.transcript += fmt.Sprintf("\x1esession-platform output seq=%d\nre: %s\n\x1esession-platform end seq=%d status=ok\n", seq, p.prompts[seq-1], seq)
+	reply := "re: " + p.prompts[seq-1]
+	if p.reply != nil {
+		reply = p.reply(p.prompts[seq-1])
+	}
+	p.transcript += fmt.Sprintf("\x1esession-platform output seq=%d\n%s\n\x1esession-platform end seq=%d status=ok\n", seq, reply, seq)
 	p.running = 0
+}
+
+func (p *sendPlatform) start(prompt string) int {
+	p.prompts = append(p.prompts, prompt)
+	p.running = len(p.prompts)
+	p.transcript += fmt.Sprintf("\x1esession-platform input seq=%d\n%s\n", p.running, prompt)
+	return p.running
 }
 
 // finish ends the turn that is up and lets later ones end by themselves.
@@ -78,6 +99,9 @@ func (p *sendPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1")
+	if r.Method != http.MethodGet && !strings.HasSuffix(path, "/read") {
+		p.calls = append(p.calls, r.Method+" "+path)
+	}
 	answer := func(status int, v any) {
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(v)
@@ -91,6 +115,7 @@ func (p *sendPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		TurnKey string `json:"turnKey"`
 		Offset  int    `json:"offset"`
 		Text    string `json:"text"`
+		Ticket  string `json:"ticket"`
 	}
 	_ = json.Unmarshal(raw, &body)
 	switch {
@@ -107,11 +132,8 @@ func (p *sendPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		seq, replayed := p.keys[body.TurnKey]
 		if !replayed {
-			p.prompts = append(p.prompts, body.Payload)
-			seq = len(p.prompts)
+			seq = p.start(body.Payload)
 			p.keys[body.TurnKey] = seq
-			p.transcript += fmt.Sprintf("\x1esession-platform input seq=%d\n%s\n", seq, body.Payload)
-			p.running = seq
 			if !p.held {
 				p.end(seq)
 			}
@@ -142,11 +164,25 @@ func (p *sendPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		answer(200, page)
 	case strings.HasSuffix(path, "/steer"):
-		if p.running == 0 || p.steer == "" {
+		if p.onSteer != nil {
+			p.mu.Unlock()
+			p.onSteer()
+			p.mu.Lock()
+		}
+		if p.running == 0 || p.steer == "" || (body.Ticket != "" && body.Ticket != fmt.Sprintf("r-%d", p.running)) {
 			answer(409, map[string]string{"status": "rejected", "reason": "no turn is running"})
 			return
 		}
+		if body.Ticket != "" && p.applied[body.Ticket+body.Text] {
+			answer(200, map[string]any{"status": "applied", "replayed": true})
+			return
+		}
 		p.steered = append(p.steered, body.Text)
+		p.steeredInto = append(p.steeredInto, p.running)
+		if p.applied == nil {
+			p.applied = map[string]bool{}
+		}
+		p.applied[body.Ticket+body.Text] = true
 		if p.late != nil {
 			p.mu.Unlock()
 			<-p.late
@@ -160,6 +196,12 @@ func (p *sendPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 			answer(200, map[string]string{"status": "applied"})
 		}
+	case strings.HasSuffix(path, "/work/tasks"):
+		if p.tasks == "" {
+			answer(409, map[string]string{"error": "no pod"})
+			return
+		}
+		_, _ = w.Write([]byte(p.tasks))
 	case r.Method == http.MethodGet:
 		answer(200, map[string]any{"id": "cx1", "state": "active"})
 	default:
@@ -195,9 +237,7 @@ func newSendServer(t *testing.T, path string, p *sendPlatform) sendServer {
 	r.Post("/api/chat/messages", handlers.SendChatMessage(store, engine))
 	r.Delete("/api/chat/queue", handlers.CancelQueuedChatMessage(engine))
 	r.Post("/api/chat/attachments", handlers.PostChatAttachment(store, engine))
-	r.Post("/api/chat/topics", handlers.PostChatTopic(store, engine))
-	r.Post("/api/chat/topics/{topicID}/activate", handlers.ActivateChatTopic(store))
-	r.Post("/api/chat/topics/{topicID}/investigate", handlers.InvestigateChatTopic(engine))
+	handlers.ChatTopicRoutes(r, store, engine)
 	return sendServer{Handler: r, conn: conn, engine: engine}
 }
 
