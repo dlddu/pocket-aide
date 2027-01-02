@@ -18,9 +18,9 @@ import (
 // binds a photo to a turn, and it does not exist while the bytes are arriving —
 // the same split session-platform AC-J5 makes on its own side.
 //
-// Nothing here reads a photo back out. The upload answers with a name, a size,
-// a format and a digest; the only other thing that opens the file is the send,
-// which streams it to the session's pod.
+// The upload answers with a name, a size, a format and a digest, never the
+// content. Reading a file back is GetSentAttachmentContent's, which names it by
+// the message that carried it rather than by the upload's id.
 
 // maxAttachmentUploadBytes is one byte past the per-file ceiling, so the store
 // can tell "exactly at the limit" from "over it" while this bounds the body.

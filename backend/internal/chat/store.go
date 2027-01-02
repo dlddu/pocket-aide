@@ -352,6 +352,31 @@ type MessageAttachment struct {
 	Kind     AttachmentKind `json:"kind"`
 	Bytes    int64          `json:"bytes"`
 	SHA256   string         `json:"sha256"`
+
+	// Original says whether the file itself can still be read back, and
+	// OriginalUntil (unix seconds) when an available one stops being so. Both
+	// are computed per read by Attachments.MarkOriginals, never stored: the
+	// sweep deletes the copy without touching this record.
+	Original      OriginalState `json:"original,omitempty"`
+	OriginalUntil int64         `json:"original_until,omitempty"`
+}
+
+// SentAttachment returns one file of one sent message, by the message's id and
+// the file's place in it, together with when the message was sent. A message
+// outside this user's conversation answers ErrNotFound, the same as one that
+// does not exist.
+func (s *Store) SentAttachment(ctx context.Context, userID, sessionID, messageID int64, position int) (MessageAttachment, int64, error) {
+	msg, err := s.Request(ctx, userID, sessionID, messageID)
+	if err != nil {
+		return MessageAttachment{}, 0, err
+	}
+	if err := loadMessageAttachments(ctx, s.db, &msg); err != nil {
+		return MessageAttachment{}, 0, err
+	}
+	if position < 0 || position >= len(msg.Attachments) {
+		return MessageAttachment{}, 0, ErrNotFound
+	}
+	return msg.Attachments[position], msg.CreatedAt, nil
 }
 
 // loadAttachments fills in what each of these messages carried, in one query

@@ -1,7 +1,9 @@
+// swiftlint:disable file_length
 import Foundation
 import PocketAideAPI
 
 @MainActor
+// swiftlint:disable:next type_body_length
 final class ChatViewModel: ObservableObject {
     @Published private(set) var conversation: ChatConversation?
     @Published private(set) var messages: [ChatMessage] = []
@@ -52,6 +54,7 @@ final class ChatViewModel: ObservableObject {
     /// (PRD-AI채팅.AC1, 2026-11-28 개정). The backend caps it at 200.
     static let pageSize = 30
 
+    private let photos = SentPhotoCache()
     private var api: APIClient?
     // The newest message id a read has delivered — not one appended by send(),
     // which could be newer than a reply the polls have not fetched yet.
@@ -121,22 +124,7 @@ final class ChatViewModel: ObservableObject {
         readSeq += 1
         let mine = readSeq
         do {
-            if let cursor, let known = conversation?.id {
-                switch try await api.chat(after: cursor, ifNoneMatch: etag) {
-                // Nothing changed, so nothing is applied — in particular the
-                // messages on screen are not replaced by the empty body.
-                case .notModified:
-                    break
-                case .fresh(let view, let tag) where view.conversation.id == known:
-                    guard mine == readSeq else { return }
-                    applyView(view, merging: true)
-                    etag = tag
-                case .fresh:
-                    try await loadFirstPage(api, mine)
-                }
-            } else {
-                try await loadFirstPage(api, mine)
-            }
+            try await loadNewer(api, mine)
             guard mine == readSeq else { return }
             hasLoaded = true
             if error == .unreachable { error = nil }
@@ -147,6 +135,25 @@ final class ChatViewModel: ObservableObject {
             guard mine == readSeq else { return }
             hasLoaded = true
             self.error = ChatError(error)
+        }
+    }
+
+    private func loadNewer(_ api: APIClient, _ mine: Int64) async throws {
+        guard let cursor, let known = conversation?.id else {
+            try await loadFirstPage(api, mine)
+            return
+        }
+        switch try await api.chat(after: cursor, ifNoneMatch: etag) {
+        // Nothing changed, so nothing is applied — in particular the
+        // messages on screen are not replaced by the empty body.
+        case .notModified:
+            break
+        case .fresh(let view, let tag) where view.conversation.id == known:
+            guard mine == readSeq else { return }
+            applyView(view, merging: true)
+            etag = tag
+        case .fresh:
+            try await loadFirstPage(api, mine)
         }
     }
 
@@ -435,6 +442,15 @@ final class ChatViewModel: ObservableObject {
         defer { isSyncing = false }
         await load()
         return true
+    }
+
+    /// The bytes of one sent file, while the server still has them.
+    func original(_ key: SentOriginalKey, attachment: SentAttachment) async throws -> Data {
+        guard let api else { throw SentOriginalError.failed }
+        guard attachment.isPhoto else { return try await api.chatSentOriginal(key, attachment: attachment) }
+        return try await photos.read(key, attachment: attachment) {
+            try await api.chatSentOriginal(key, attachment: attachment)
+        }
     }
 
     /// Drops the message waiting for after the reply in progress. A 404

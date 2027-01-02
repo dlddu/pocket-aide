@@ -4,11 +4,13 @@ import com.dlddu.pocketaide.auth.TokenRefresher
 import com.dlddu.pocketaide.auth.TokenStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.serializer
+import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -16,6 +18,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.IOException
 
 sealed class ApiException(message: String, cause: Throwable? = null) : Exception(message, cause) {
@@ -82,6 +85,12 @@ class ApiClient(
         val reply = perform("GET", path, null, authenticated, retriedAfterRefresh = false, ifNoneMatch = etag)
         if (reply.status == 304) return Conditional.NotModified
         return Conditional.Fresh(decode(response, reply.text), reply.etag)
+    }
+
+    /** A GET whose answer is a file. Cancelling the caller drops the connection. */
+    suspend fun getBytes(path: String): ByteArray {
+        refreshIfExpired()
+        return perform("GET", path, null, authenticated = true, retriedAfterRefresh = false, binary = true).bytes
     }
 
     suspend fun <I, O> post(
@@ -168,7 +177,20 @@ class ApiClient(
         return perform(method, path, body, authenticated, retriedAfterRefresh = false).text
     }
 
-    private class Reply(val status: Int, val text: String, val etag: String?)
+    private class Reply(val status: Int, val text: String, val etag: String?, val bytes: ByteArray = ByteArray(0))
+
+    private fun read(response: Response, binary: Boolean): Reply = response.use {
+        if (binary && it.isSuccessful) {
+            Reply(it.code, "", null, it.body?.bytes() ?: ByteArray(0))
+        } else {
+            Reply(it.code, it.body?.string() ?: "", it.header("ETag"))
+        }
+    }
+
+    private suspend fun Call.executeCancellable(binary: Boolean): Reply = suspendCancellableCoroutine { waiting ->
+        waiting.invokeOnCancellation { cancel() }
+        waiting.resumeWith(runCatching { read(execute(), binary) })
+    }
 
     private suspend fun perform(
         method: String,
@@ -177,6 +199,7 @@ class ApiClient(
         authenticated: Boolean,
         retriedAfterRefresh: Boolean,
         ifNoneMatch: String? = null,
+        binary: Boolean = false,
     ): Reply {
         val builder = Request.Builder().url(url(path)).method(method, body)
         if (authenticated) {
@@ -185,9 +208,8 @@ class ApiClient(
         ifNoneMatch?.let { builder.header("If-None-Match", it) }
         val reply = withContext(Dispatchers.IO) {
             try {
-                http.newCall(builder.build()).execute().use {
-                    Reply(it.code, it.body?.string() ?: "", it.header("ETag"))
-                }
+                val call = http.newCall(builder.build())
+                if (binary) call.executeCancellable(binary = true) else read(call.execute(), binary = false)
             } catch (e: IOException) {
                 throw ApiException.Transport(e)
             }
@@ -204,7 +226,10 @@ class ApiClient(
                 if (e !is CancellationException) reportUnauthorized(method, path, text)
                 throw ApiException.BadStatus(status, text, cause = e)
             }
-            return perform(method, path, body, authenticated, retriedAfterRefresh = true, ifNoneMatch = ifNoneMatch)
+            return perform(
+                method, path, body, authenticated,
+                retriedAfterRefresh = true, ifNoneMatch = ifNoneMatch, binary = binary,
+            )
         }
         if (authenticated && status == 401) reportUnauthorized(method, path, text)
         if (ifNoneMatch != null && status == 304) return reply

@@ -21,6 +21,7 @@ struct SessionDetailView: View {
             statusStrip
             if let error = viewModel.error {
                 SessionErrorBanner(error: error, area: area) {
+                    viewModel.error = nil
                     Task { await viewModel.tick() }
                 }
                 .padding(.horizontal, DesignTokens.Spacing.lg)
@@ -93,6 +94,7 @@ struct SessionDetailView: View {
                         .foregroundStyle(DesignTokens.Color.ink(area).opacity(0.75))
                         .lineLimit(1)
                 }
+                .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("sessions.detail.phase")
             }
         }

@@ -41,8 +41,9 @@ func newPagedChatRouter(t *testing.T, messages int) (http.Handler, *chat.Store, 
 	}
 	store := chat.New(conn)
 	r := chi.NewRouter()
-	r.Get("/api/chat", handlers.GetChat(store, chat.NewEngine(store, nil, nil), chat.NewPresence()))
-	r.Get("/api/chat/messages", handlers.GetChatMessages(store))
+	engine := chat.NewEngine(store, nil, nil)
+	r.Get("/api/chat", handlers.GetChat(store, engine, chat.NewPresence()))
+	r.Get("/api/chat/messages", handlers.GetChatMessages(store, engine))
 	return r, store, seedConversation(t, conn, store, 1, messages)
 }
 

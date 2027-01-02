@@ -31,9 +31,9 @@ data class ChatConversation(
  *
  * Not the same thing as [ChatAttachment], which is a file on the composer
  * waiting to be sent and can still be removed. This one is a record: the send
- * already happened, the transfer copy is gone or going, and what is left says
- * *which* file it was. There is no id because there is nothing left to name —
- * the bytes are deleted twenty-four hours after the upload.
+ * already happened, and what is left says *which* file it was. The bytes are
+ * deleted twenty-four hours after the upload; [original] says whether they can
+ * still be read, and is empty from a backend that cannot serve them.
  */
 @Serializable
 data class SentAttachment(
@@ -41,6 +41,8 @@ data class SentAttachment(
     val kind: String = "",
     val bytes: Long = 0,
     val sha256: String = "",
+    val original: String = "",
+    @SerialName("original_until") val originalUntil: Long = 0,
 )
 
 @Serializable

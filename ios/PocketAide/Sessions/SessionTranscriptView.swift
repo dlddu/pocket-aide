@@ -116,6 +116,9 @@ struct SessionTurnSection: View {
             .accessibilityLabel("\(title) \(isExpanded ? "접기" : "펼치기")")
             .accessibilityValue(preview.isEmpty ? placeholder : preview)
             .accessibilityIdentifier("\(identifier).toggle")
+            // The selectable text right below takes touches past its own edge, so
+            // without this an expanded section does not fold.
+            .zIndex(1)
             if isExpanded {
                 Text(full.isEmpty ? placeholder : full)
                     .font(.system(size: DesignTokens.Typography.bodySm, design: .monospaced))

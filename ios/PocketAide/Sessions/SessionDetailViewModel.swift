@@ -25,6 +25,9 @@ final class SessionDetailViewModel: ObservableObject {
     private var lastPollAt: Date?
     private var catalogChecked = false
     private var awaitingThrough: Int?
+    // A poll clears only what polls reported. Clearing every error let the next
+    // read, two seconds later, wipe a refusal nobody had read yet.
+    private var pollError: AgentSessionError?
 
     init(session: AgentSession, type: AgentSessionWorkloadType?, api: APIClient?) {
         self.session = session
@@ -68,7 +71,7 @@ final class SessionDetailViewModel: ObservableObject {
         do {
             session = try await api.agentSession(id: session.id)
         } catch {
-            self.error = AgentSessionError(error)
+            reportPollFailure(AgentSessionError(error))
         }
     }
 
@@ -98,14 +101,24 @@ final class SessionDetailViewModel: ObservableObject {
                     ?? phase.next(outputGrew: grew, secondsSinceLastOutput: Date().timeIntervalSince(lastOutputAt))
             }
             hasLoadedOutput = true
-            error = nil
+            clearPollFailure()
         } catch {
             let category = AgentSessionError(error)
-            self.error = category
+            reportPollFailure(category)
             if category == .snapshotted || category == .notFound {
                 await refreshState()
             }
         }
+    }
+
+    private func reportPollFailure(_ category: AgentSessionError) {
+        pollError = category
+        error = category
+    }
+
+    private func clearPollFailure() {
+        if error == pollError || error == .unreachable { error = nil }
+        pollError = nil
     }
 
     func send(_ prompt: String) async -> Bool {

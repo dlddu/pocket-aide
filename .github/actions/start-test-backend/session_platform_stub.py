@@ -191,7 +191,10 @@ class Handler(BaseHTTPRequestHandler):
             s["lastAccess"] = now()
             if REPLY is not None and REPLY["chunks"]:
                 seq = TURNS[sid] = TURNS.get(sid, 0) + 1
-                OUTPUTS[sid] += (marker("input", seq, at=stamp()) if REPLY["markers"] else "") + data + "\n"
+                # Echoing the prompt without markers would read as the reply starting, so the app
+                # would leave 「응답 대기 중」 before the delay a test asked for.
+                if REPLY["markers"]:
+                    OUTPUTS[sid] += marker("input", seq, at=stamp()) + data + "\n"
                 threading.Thread(target=stream_reply, args=(sid, seq, GENERATION, dict(REPLY)), daemon=True).start()
                 return self.send_json(200, {"session": public(s), "path": "/sessions/%s/input" % sid})
             OUTPUTS[sid] += data + "\n"

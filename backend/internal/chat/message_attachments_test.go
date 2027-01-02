@@ -3,6 +3,7 @@ package chat_test
 import (
 	"bytes"
 	"context"
+	"io"
 	"testing"
 
 	"github.com/dlddu/pocket-aide/backend/internal/chat"
@@ -274,6 +275,28 @@ func TestAQueuedFileOnlyMessageIsSentAndRemembered(t *testing.T) {
 	engine.Wait()
 	if digests := platform.lastWriteAttachments(); len(digests) != 2 {
 		t.Fatalf("the dequeued write named %v, want both files", digests)
+	}
+	sent := latest(t, store, convID)
+	if err := attachments.MarkOriginals(ctx, 1, convID, sent); err != nil {
+		t.Fatal(err)
+	}
+	var read []string
+	for _, m := range sent {
+		for _, a := range m.Attachments {
+			f, err := attachments.OpenOriginal(ctx, 1, convID, a, m.CreatedAt)
+			if err != nil || a.Original != chat.OriginalAvailable {
+				t.Fatalf("a dequeued file is %q, err %v; want it readable", a.Original, err)
+			}
+			body, err := io.ReadAll(f)
+			_ = f.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			read = append(read, sha256Hex(body))
+		}
+	}
+	if len(read) != 2 || read[0] != one.SHA256 || read[1] != two.SHA256 {
+		t.Fatalf("the dequeued files read back as %v, want what was uploaded", read)
 	}
 	for _, a := range []chat.Attachment{one, two} {
 		if err := attachments.Delete(ctx, 1, convID, a.ID); err != nil {

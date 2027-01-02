@@ -99,6 +99,10 @@ func GetChat(store *chat.Store, engine *chat.Engine, presence *chat.Presence) ht
 			http.Error(w, "get failed", http.StatusInternalServerError)
 			return
 		}
+		if err := engine.Attachments().MarkOriginals(r.Context(), u.ID, conv.ID, page.Messages); err != nil {
+			http.Error(w, "get failed", http.StatusInternalServerError)
+			return
+		}
 		queued, err := store.GetQueued(r.Context(), u.ID, conv.ID)
 		if err != nil {
 			http.Error(w, "get failed", http.StatusInternalServerError)
@@ -139,7 +143,7 @@ func GetChat(store *chat.Store, engine *chat.Engine, presence *chat.Presence) ht
 // by `before=<id>` cannot contain one — the work would change nothing.
 //
 // The conversation is the caller's own, so no reader can name someone else's.
-func GetChatMessages(store *chat.Store) http.HandlerFunc {
+func GetChatMessages(store *chat.Store, engine *chat.Engine) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		u, ok := auth.FromContext(r.Context())
 		if !ok {
@@ -163,6 +167,10 @@ func GetChatMessages(store *chat.Store) http.HandlerFunc {
 		}
 		page, err := store.MessagesBefore(r.Context(), u.ID, conv.ID, before, limit)
 		if err != nil {
+			http.Error(w, "get failed", http.StatusInternalServerError)
+			return
+		}
+		if err := engine.Attachments().MarkOriginals(r.Context(), u.ID, conv.ID, page.Messages); err != nil {
 			http.Error(w, "get failed", http.StatusInternalServerError)
 			return
 		}
@@ -289,7 +297,13 @@ func SendChatMessage(store *chat.Store, engine *chat.Engine) http.HandlerFunc {
 			writeJSON(w, http.StatusAccepted, map[string]any{"queued": queued})
 			return
 		}
-		writeJSON(w, http.StatusAccepted, map[string]any{"message": msg})
+		// The message has gone out, so a failure here must not answer as a
+		// failed send — the sender would send it twice. The next read says it.
+		sent := []chat.Message{msg}
+		if conv, err := store.Conversation(r.Context(), u.ID); err == nil {
+			_ = engine.Attachments().MarkOriginals(r.Context(), u.ID, conv.ID, sent)
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{"message": sent[0]})
 	}
 }
 

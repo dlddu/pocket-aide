@@ -266,6 +266,7 @@ fun ChatScreen(api: ApiClient, onManualApprovalDecided: () -> Unit = {}) {
     CompositionLocalProvider(
         LocalChatDiagnostics provides diagnostics,
         LocalChatBubbleZones provides bubbleZones,
+        LocalSentOriginals provides viewModel.originals,
         LocalUriHandler provides RecordingUriHandler(LocalUriHandler.current, diagnostics),
     ) {
     ChatPanes(
@@ -1228,6 +1229,7 @@ internal fun Messages(
         }
         return
     }
+    val sentActions = rememberSentAttachmentActions(state.messages)
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val width = maxWidth
         // The viewport the bubbles are measured against, so a diagnostic event
@@ -1258,7 +1260,7 @@ internal fun Messages(
             }
             items(state.messages, key = { it.id }) { message ->
                 if (message.isMine) {
-                    MyMessage(message, Modifier.widthIn(max = width * ME_MAX_FRACTION))
+                    MyMessage(message, sentActions, Modifier.widthIn(max = width * ME_MAX_FRACTION))
                 } else {
                     AiBubble(message.content, pending = false, Modifier.widthIn(max = width * AI_MAX_FRACTION))
                 }
@@ -1409,7 +1411,7 @@ private fun MyBubble(text: String, modifier: Modifier) {
  * showing.
  */
 @Composable
-private fun MyMessage(message: ChatMessage, modifier: Modifier) {
+private fun MyMessage(message: ChatMessage, actions: SentAttachmentActions?, modifier: Modifier) {
     if (message.attachments.isEmpty()) {
         MyBubble(message.content, modifier)
         return
@@ -1422,20 +1424,15 @@ private fun MyMessage(message: ChatMessage, modifier: Modifier) {
         if (message.content.isNotBlank()) {
             MyBubble(message.content, modifier)
         }
-        message.attachments.forEach { SentAttachmentChip(it) }
+        message.attachments.forEachIndexed { position, attachment ->
+            SentAttachmentItem(SentOriginalKey(message.id, position), attachment, actions)
+        }
     }
 }
 
-/**
- * What one sent file was, under the message that carried it.
- *
- * It looks like the composer's chip and does none of its things: no remove, no
- * tap. The photo itself is not here to show — the transfer copy is deleted a
- * day after the send — so the chip says the name, the format and the size,
- * which is what tells the sender which file this was.
- */
+/** Which file it was. It outlives the file itself, so it stays when the original is gone. */
 @Composable
-private fun SentAttachmentChip(attachment: SentAttachment) {
+internal fun SentAttachmentChip(attachment: SentAttachment) {
     val shape = RoundedCornerShape(DesignTokens.Radius.chip)
     val label = attachment.filename + " · " + attachment.kind.uppercase() +
         " · " + formatAttachmentSize(attachment.bytes)
@@ -1649,7 +1646,7 @@ private fun Typing() {
 }
 
 @Composable
-private fun Chip(
+internal fun Chip(
     label: String,
     tag: String = "chat.message.copy",
     modifier: Modifier = Modifier,
