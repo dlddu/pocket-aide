@@ -1,6 +1,6 @@
 ---
 type: mockup-copy-map
-last_updated: 2026-12-13
+last_updated: 2026-12-24
 ---
 
 # 카피 ↔ 구현 대응표
@@ -44,11 +44,11 @@ last_updated: 2026-12-13
 |---|---|---|
 | A | 일치 | 212 |
 | A | 데이터 | 13 |
-| A | 비표시 | 46 |
+| A | 비표시 | 47 |
 | A | 기준 4 | 5 |
 | A | 구현 대기 | 5 |
 | A | 목업 대기 | 22 |
-| B | 일치 | 279 |
+| B | 일치 | 280 |
 | B | 외부 | 131 |
 | B | 예시 데이터 | 202 |
 | B | 목업 전용 | 172 |
@@ -56,7 +56,7 @@ last_updated: 2026-12-13
 | B | 기준 4 | 4 |
 | B | 구현 대기 | 23 |
 
-## 표 A — 정방향 (구현 리터럴 → 목업) · 303행
+## 표 A — 정방향 (구현 리터럴 → 목업) · 304행
 
 | 구현 파일 | 리터럴 | 판정 | 근거 |
 |---|---|---|---|
@@ -173,6 +173,7 @@ last_updated: 2026-12-13
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `ChatGPT 계정의 Codex가 답해요` | 목업 대기 | 입력창 아래 안내 줄 — 목업의 음성 안내 자리(`_deviations.md` S11) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `stop-` | 비표시 | 그만두기 의사의 멱등 키 접두사(`newStopIntentKey()`) — 화면에 글자로 그려지지 않는다(PRD-1 AC12 「같은 의사를 두 번 전하지 않는다」) |
 | `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `진행 중인 요청 그만두기` | 비표시 | 헤더 정지 버튼의 접근성 설명(`description =`) — 글자로 그려지지 않는다(헤더 원형 버튼 개수 차이는 `_deviations.md` S13) |
+| `android/app/src/main/java/com/dlddu/pocketaide/chat/ChatScreen.kt` | `맨 아래로` | 비표시 | 떠 있는 「맨 아래로」 버튼의 `contentDescription` — 글자로 그려지지 않는다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationDetailSheet.kt` | `닫기` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationDetailSheet.kt` | `보낸 호출자` | 일치 | `screen-external-notifications` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/notifications/ExternalNotificationDetailSheet.kt` | `caller` | 비표시 | `MetaRow`·`CallerChip` 의 태그 인자 — 테스트 식별자 접미사 |
@@ -364,7 +365,7 @@ last_updated: 2026-12-13
 | `android/app/src/main/java/com/dlddu/pocketaide/widget/PocketAideWidget.kt` | `${UpcomingEvents.startLabel(event, entry.date)} ${event.title}` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/widget/WidgetHeaderLayout.kt` | `${UpcomingEvents.startLabel(event, now)} ${event.title}` | 데이터 | 보간·서식만 있는 리터럴(정적 문구 없음) — 런타임 값의 서식이라 대조할 카피가 없다 |
 
-## 표 B — 역방향 (목업 텍스트 → 구현) · 819행
+## 표 B — 역방향 (목업 텍스트 → 구현) · 824행
 
 | 목업 | 텍스트 | 판정 | 근거 |
 |---|---|---|---|
@@ -591,6 +592,7 @@ last_updated: 2026-12-13
 | `screen-chat-text` | `복사` | 일치 | `ChatScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
 | `screen-chat-text` | `좋아. KPI는 retention하고 ARR 두 개로 좁혀줘` | 예시 데이터 | 대화 내용 |
 | `screen-chat-text` | `입력 중` | 일치 | `ChatScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 |
+| `screen-chat-text` | `맨 아래로` | 일치 | `ChatScreen.kt` 리터럴(또는 보간으로 나뉜 정적 조각)과 같다 — 떠 있는 「맨 아래로」 버튼의 `aria-label` |
 | `screen-chat-text` | `메시지를 입력하거나…` | 미구현 영역 | 「…거나」 는 음성 입력을 함께 가리킨다 — 음성 모드(AC2)가 아직 없다(`_deviations.md` S11) |
 | `screen-chat-text` | `음성 모드로 전환` | 미구현 영역 | 음성 모드(AC2)가 아직 없다 — 그 자리는 보내기 버튼(`_deviations.md` S11) |
 | `screen-chat-text` | `음성 버튼을 눌러 핸즈프리 대화 모드로 전환` | 미구현 영역 | 음성 모드(AC2)가 아직 없다(`_deviations.md` S11) |
