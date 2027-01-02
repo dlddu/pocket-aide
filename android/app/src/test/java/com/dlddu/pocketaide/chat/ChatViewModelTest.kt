@@ -1268,4 +1268,83 @@ class ChatViewModelTest {
         assertEquals(1, archives.get())
         assertFalse(vm.state.value.isArchiving)
     }
+
+    // PRD-1 AC17: 세션만 지운다 — 대화·대기 메시지·초안은 그대로다.
+    @Test
+    fun deleteSessionKeepsTheConversationAndTheWaitingMessage() = runTest {
+        val vm = ChatViewModel(api())
+        val waiting = """{"id":"q1","content":"대기","queued_at":1}"""
+        server.enqueue(MockResponse().setBody(chatJson(message(1, "user", "질문"), queued = waiting)))
+        vm.load()
+        server.takeRequest()
+        vm.editDraft("쓰던 말")
+        assertTrue(vm.state.value.canDeleteSession)
+
+        server.enqueue(MockResponse().setBody("""{"session_id":"cx1","already_gone":false}"""))
+        server.enqueue(MockResponse().setBody(chatJson(queued = waiting, sessionId = "")))
+        assertTrue(vm.performDeleteSession("cx1"))
+
+        val request = server.takeRequest()
+        assertEquals("/api/chat/delete-session", request.path)
+        assertEquals("""{"session_id":"cx1"}""", request.body.readUtf8())
+        assertEquals("/api/chat?after=1", server.takeRequest().path)
+        val state = vm.state.value
+        assertEquals(listOf("질문"), state.messages.map { it.content })
+        assertEquals("대기", state.queued?.content)
+        assertEquals("쓰던 말", vm.draft.value.text)
+        assertEquals(ChatViewModel.SESSION_DELETED_NOTICE, state.notice)
+        assertEquals("", state.sessionId)
+        assertFalse(state.isDeletingSession)
+        // 맡은 세션이 없으니 다시 누를 수 없다.
+        assertFalse(state.canDeleteSession)
+        assertFalse(vm.performDeleteSession("cx1"))
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun deleteSessionIsHeldWhileAReplyIsInProgress() = runTest {
+        val vm = ChatViewModel(api())
+        server.enqueue(MockResponse().setBody(chatJson(pending = """{"content":"쓰는 중","started_at":1}""")))
+        vm.load()
+        assertFalse(vm.state.value.canDeleteSession)
+        assertFalse(vm.performDeleteSession("cx1"))
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun deleteSessionRefusalsAreToldApartAndKeepTheConversation() = runTest {
+        val cases = listOf(
+            Triple(409, """{"code":"chat_delete_session_none"}""", ChatDeleteSessionError.NO_SESSION),
+            Triple(409, """{"code":"chat_delete_session_changed"}""", ChatDeleteSessionError.SESSION_CHANGED),
+            Triple(409, """{"code":"chat_delete_session_busy"}""", ChatDeleteSessionError.BUSY),
+            Triple(502, """{"error":"down"}""", ChatDeleteSessionError.UNREACHABLE),
+            Triple(500, """{"error":"nope"}""", ChatDeleteSessionError.FAILED),
+        )
+        for ((status, body, want) in cases) {
+            val vm = ChatViewModel(api())
+            server.enqueue(MockResponse().setBody(chatJson(message(1, "user", "질문"))))
+            vm.load()
+            server.enqueue(MockResponse().setResponseCode(status).setBody(body))
+            if (want.rereadsConversation) server.enqueue(MockResponse().setBody(chatJson(sessionId = "cx2")))
+
+            assertFalse(vm.performDeleteSession("cx1"))
+            assertEquals(want, vm.state.value.deleteSessionError)
+            assertEquals(listOf("질문"), vm.state.value.messages.map { it.content })
+            assertNull(vm.state.value.notice)
+            if (want.rereadsConversation) assertEquals("cx2", vm.state.value.sessionId)
+            vm.dismissDeleteSessionError()
+            assertNull(vm.state.value.deleteSessionError)
+        }
+    }
+
+    @Test
+    fun deleteSessionSaysWhenItWasAlreadyGone() = runTest {
+        val vm = ChatViewModel(api())
+        server.enqueue(MockResponse().setBody(chatJson(message(1, "user", "질문"))))
+        vm.load()
+        server.enqueue(MockResponse().setBody("""{"session_id":"cx1","already_gone":true}"""))
+        server.enqueue(MockResponse().setBody(chatJson(sessionId = "")))
+        assertTrue(vm.performDeleteSession("cx1"))
+        assertEquals(ChatViewModel.SESSION_GONE_NOTICE, vm.state.value.notice)
+    }
 }

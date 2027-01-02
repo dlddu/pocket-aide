@@ -5,9 +5,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 // docs/mockups/screen-chat-text.html — header, bubbles, composer. The header's
-// three actions sync the conversation on demand, refresh plugin skills (one
-// conversation, no "new chat") and archive the session answering it, and the
-// composer's round button sends (voice mode is not built yet).
+// actions sync the conversation on demand, refresh plugin skills (one
+// conversation, no "new chat") and archive or delete the session answering it,
+// and the composer's round button sends (voice mode is not built yet).
 struct ChatTab: View {
     @EnvironmentObject private var auth: AppAuthCoordinator
     @Environment(\.scenePhase) private var scenePhase
@@ -28,6 +28,7 @@ struct ChatTab: View {
     // steps, and if another session took over the conversation in between the
     // server must refuse rather than archive the one that took over (AC15).
     @State private var archiveTarget: String?
+    @State private var deleteTarget: String?
     @State private var showsListEnd = false
 
     private let area: DesignTokens.Area = .aiChat
@@ -52,6 +53,7 @@ struct ChatTab: View {
                     syncButton
                     refreshButton
                     archiveButton
+                    deleteSessionButton
                 }
             }
             Rectangle().fill(DesignTokens.Color.rule(area)).frame(height: 1)
@@ -73,6 +75,10 @@ struct ChatTab: View {
                     identifier: "chat.archive.error"
                 )
                 .onTapGesture { viewModel.archiveError = nil }
+            }
+            if let deleteError = viewModel.deleteSessionError {
+                banner(deleteError.message, color: DesignTokens.StatusColor.failure, identifier: "chat.session.delete.error")
+                    .onTapGesture { viewModel.deleteSessionError = nil }
             }
             messageList
             composer
@@ -98,6 +104,23 @@ struct ChatTab: View {
                 .accessibilityIdentifier("chat.archive.cancel")
         } message: {
             Text("환경을 반납하고 작업 내용은 보관해요. 대화 기록은 그대로이고, 다음 메시지를 보내면 이 세션이 복원되어 이어져요.")
+        }
+        // Says what goes for good and that the conversation does not (AC17).
+        .confirmationDialog(
+            "이 대화를 맡은 세션을 삭제할까요?",
+            isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("삭제", role: .destructive) {
+                guard let target = deleteTarget else { return }
+                deleteTarget = nil
+                Task { await viewModel.deleteSession(sessionID: target) }
+            }
+            .accessibilityIdentifier("chat.session.delete.confirm")
+            Button("취소", role: .cancel) { deleteTarget = nil }
+                .accessibilityIdentifier("chat.session.delete.cancel")
+        } message: {
+            Text("세션과 그 안의 작업 목록·모니터·파일이 사라지고 되돌릴 수 없어요. 저장된 대화와 기다리는 메시지는 그대로 남아요. 다음 메시지나 기다리던 메시지는 새 세션이 받고, 새 세션은 이전 맥락을 모르고 시작해요.")
         }
         .task(id: scenePhase) {
             viewModel.replaceAPI(auth.api)
@@ -146,6 +169,20 @@ struct ChatTab: View {
             let session = viewModel.sessionID
             guard !session.isEmpty else { return }
             archiveTarget = session
+        }
+    }
+
+    private var deleteSessionButton: some View {
+        headerIconButton(
+            systemImage: "trash",
+            isLoading: viewModel.isDeletingSession,
+            enabled: viewModel.canDeleteSession,
+            accessibilityLabel: "이 대화를 맡은 세션 삭제",
+            accessibilityIdentifier: "chat.session.delete.button"
+        ) {
+            let session = viewModel.sessionID
+            guard !session.isEmpty else { return }
+            deleteTarget = session
         }
     }
 

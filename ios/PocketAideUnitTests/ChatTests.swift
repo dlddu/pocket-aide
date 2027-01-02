@@ -269,4 +269,27 @@ final class ChatLinkTests: XCTestCase {
         let raw = try JSONEncoder().encode(ChatArchivePayload(sessionID: "cx1"))
         XCTAssertEqual(String(data: raw, encoding: .utf8), #"{"session_id":"cx1"}"#)
     }
+
+    func testDeleteSessionResultSaysTheConversationStays() throws {
+        for gone in [false, true] {
+            let json = #"{"session_id":"cx1","already_gone":\#(gone)}"#
+            let result = try JSONDecoder().decode(ChatDeleteSessionResult.self, from: Data(json.utf8))
+            XCTAssertEqual(result.sessionID, "cx1")
+            XCTAssertEqual(result.alreadyGone, gone)
+            XCTAssertTrue(result.notice.contains("저장된 대화는 그대로"))
+        }
+    }
+
+    func testDeleteSessionRefusalsAreToldApartByCode() {
+        let cases: [(Int, String, ChatDeleteSessionError)] = [
+            (409, #"{"code":"chat_delete_session_none"}"#, .noSession),
+            (409, #"{"code":"chat_delete_session_changed"}"#, .sessionChanged),
+            (409, #"{"code":"chat_delete_session_busy"}"#, .busy),
+            (502, #"{"error":"down"}"#, .unreachable),
+            (500, #"{"error":"nope"}"#, .failed),
+        ]
+        for (status, body, want) in cases {
+            XCTAssertEqual(ChatDeleteSessionError(APIError.badStatus(status, body)), want, "\(status) \(body)")
+        }
+    }
 }
