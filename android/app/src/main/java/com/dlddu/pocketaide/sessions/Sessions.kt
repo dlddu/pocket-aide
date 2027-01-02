@@ -10,6 +10,8 @@ import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
+import java.net.ConnectException
+import java.net.UnknownHostException
 import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -151,6 +153,8 @@ enum class AgentSessionError(val message: String) {
     QUOTA_FULL("세션 출력 한도가 찼어요. 기존 출력은 볼 수 있지만 새 프롬프트는 보낼 수 없어요."),
     UNREACHABLE("세션 플랫폼에 연결할 수 없어요. 네트워크를 확인하고 다시 시도해 주세요."),
     SLOTS_BUSY("로그인 슬롯이 모두 사용 중이에요. 다른 세션이 끝난 뒤 다시 시도해 주세요."),
+    RESTORE_FAILED("새 환경을 띄우지 못해 복원하지 못했어요. 아카이브는 그대로 있어요. 다시 시도해 주세요."),
+    RESTORE_UNCONFIRMED("복원이 끝났는지 아직 확인하지 못했어요. 계속 확인하고 있고, 다시 시도해도 진행 중인 복원은 끊기지 않아요."),
     UNKNOWN("세션 플랫폼에서 오류가 났어요. 잠시 후 다시 시도해 주세요.");
 
     companion object {
@@ -178,6 +182,23 @@ enum class AgentSessionError(val message: String) {
 
         fun forSnapshot(error: Throwable): AgentSessionError =
             if (error is ApiException.BadStatus && error.status == 503 && !error.isAuthPoolExhausted()) DISABLED else from(error)
+
+        fun forRestore(error: Throwable): AgentSessionError =
+            if (error is ApiException.BadStatus && error.status == 500) RESTORE_FAILED else from(error)
+
+        /**
+         * Whether a restore may be under way although its request failed.
+         *
+         * session-platform finishes a restore whose caller has gone, answers
+         * 409 to a second one meanwhile, and reports the session as a snapshot
+         * until the end. Only a refusal, or a request that never left the
+         * phone, says that nothing is running.
+         */
+        fun leavesRestoreRunning(error: Throwable): Boolean = when (error) {
+            is ApiException.BadStatus -> error.status in setOf(409, 502, 504)
+            is ApiException.Transport -> error.cause !is ConnectException && error.cause !is UnknownHostException
+            else -> true
+        }
     }
 }
 

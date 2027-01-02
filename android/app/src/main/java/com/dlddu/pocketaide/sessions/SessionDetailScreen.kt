@@ -86,9 +86,10 @@ fun SessionDetailScreen(
     type: AgentSessionWorkloadType?,
     api: ApiClient,
     onClose: () -> Unit,
+    onObserved: (AgentSession) -> Unit = {},
 ) {
     val viewModel: SessionDetailViewModel = viewModel(key = "sessions.detail.${session.id}") {
-        SessionDetailViewModel(session, type, api)
+        SessionDetailViewModel(session, type, api, onObserved = onObserved)
     }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -118,10 +119,10 @@ fun SessionDetailScreen(
             onDelete = { confirmsDelete = true },
         )
         StatusStrip(state)
-        state.error?.let { error ->
+        (state.restoreError ?: state.error)?.let { error ->
             SessionErrorBanner(
                 error = error,
-                onRetry = viewModel::retry,
+                onRetry = if (state.restoreError != null) viewModel::restore else viewModel::retry,
                 modifier = Modifier
                     .padding(horizontal = DesignTokens.Spacing.lg)
                     .padding(bottom = DesignTokens.Spacing.sm),
@@ -299,10 +300,10 @@ private fun StatusStrip(state: SessionDetailUiState) {
             }
         }
         Text(
-            if (state.isArchiving) {
-                "아카이브하는 중… 환경을 반납하고 작업 내용을 보관해요"
-            } else {
-                AgentSessionFormatting.stateDetail(state.session)
+            when {
+                state.isArchiving -> "아카이브하는 중… 환경을 반납하고 작업 내용을 보관해요"
+                state.isRestoring -> "복원하는 중… 새 환경을 띄우고 작업 내용을 되돌려요"
+                else -> AgentSessionFormatting.stateDetail(state.session)
             },
             style = DesignTokens.Typography.style(DesignTokens.Typography.captionXs),
             color = ink.copy(alpha = SessionStyle.MUTED_OPACITY),

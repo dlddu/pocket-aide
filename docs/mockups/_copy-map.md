@@ -305,6 +305,7 @@ last_updated: 2026-12-13
 | `android/app/src/main/java/com/dlddu/pocketaide/sessions/SessionDetailScreen.kt` | `지금 아카이브` | 일치 | `screen-sessions` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/sessions/SessionDetailScreen.kt` | `세션 삭제` | 일치 | `screen-sessions` 에 같은 텍스트 |
 | `android/app/src/main/java/com/dlddu/pocketaide/sessions/SessionDetailScreen.kt` | `아카이브하는 중… 환경을 반납하고 작업 내용을 보관해요` | 목업 대기 | 아카이브 진행 중 안내 — 목업은 「상세 — 아카이브됨」·「아카이브 꺼짐」 만 그리고 진행 중 상태가 없다 |
+| `android/app/src/main/java/com/dlddu/pocketaide/sessions/SessionDetailScreen.kt` | `복원하는 중… 새 환경을 띄우고 작업 내용을 되돌려요` | 목업 대기 | 복원 진행 중 상태 줄 — 목업은 「복원」 만 그리고 진행 중 상태가 없다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/sessions/SessionDetailScreen.kt` | `앞부분 출력은 생략했어요.` | 목업 대기 | 긴 출력 앞부분 생략 안내 — 목업에 해당 상태 프레임이 없다 |
 | `android/app/src/main/java/com/dlddu/pocketaide/sessions/SessionDetailScreen.kt` | `아직 출력이 없어요. 아래에 명령을 입력해 보세요.` | 구현 대기 | 출력 빈 상태 — 목업은 「아직 출력이 없어요. 아래에 프롬프트를 적어 에이전트에게 일을 맡겨 보세요.」(문구가 다르다, 표 B 같은 행) |
 | `android/app/src/main/java/com/dlddu/pocketaide/sessions/SessionDetailScreen.kt` | `아직 출력이 없어요. 아래에 프롬프트를 적어 에이전트에게 일을 맡겨 보세요.` | 일치 | `screen-sessions` 에 같은 텍스트 |

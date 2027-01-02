@@ -38,8 +38,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dlddu.pocketaide.api.ApiClient
 import com.dlddu.pocketaide.designsystem.DesignTokens
@@ -63,11 +64,11 @@ fun SessionsScreen(api: ApiClient) {
         openSessionId = session.id
     }
 
-    LaunchedEffect(viewModel, openSessionId) {
-        if (openSessionId == null) viewModel.load()
-    }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        if (openSessionId == null) viewModel.load()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(viewModel, lifecycleOwner, openSessionId) {
+        if (openSessionId == null) {
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { viewModel.pollWhileVisible() }
+        }
     }
 
     val openSession = openSessionId?.let { id ->
@@ -83,6 +84,7 @@ fun SessionsScreen(api: ApiClient) {
             type = state.workloadType(openSession),
             api = viewModel.api,
             onClose = { openSessionId = null },
+            onObserved = viewModel::observe,
         )
         return
     }
