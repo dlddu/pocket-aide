@@ -199,7 +199,6 @@ enum WebhookHistoryUI {
     }
 }
 
-
 enum PRMonitorNavigation {
     static func open(in app: XCUIApplication) -> Bool {
         let bar = app.tabBars.firstMatch

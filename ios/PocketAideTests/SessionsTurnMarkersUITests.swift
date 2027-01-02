@@ -45,7 +45,7 @@ final class SessionsTurnMarkersUITests: XCTestCase {
         output.tap()
         XCTAssertTrue(app.staticTexts["sessions.detail.turn.1.output.full"].waitForExistence(timeout: 10))
         input.tap()
-        XCTAssertFalse(app.staticTexts["sessions.detail.turn.1.input.full"].exists, "Tapping the header again folds it")
+        XCTAssertTrue(app.staticTexts["sessions.detail.turn.1.input.full"].waitForNonExistence(timeout: 10), "Tapping the header again folds it")
 
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.staticTexts["sessions.title"].waitForExistence(timeout: 15))

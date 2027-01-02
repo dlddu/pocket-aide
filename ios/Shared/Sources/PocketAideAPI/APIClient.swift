@@ -96,29 +96,6 @@ public final class APIClient: @unchecked Sendable {
         return APIClient(baseURL: url, tokenStore: tokenStore)
     }
 
-    public func health() async throws {
-        _ = try await get("/healthz", authenticated: false, decodeAs: HealthResponse.self)
-    }
-
-    public func authConfig() async throws -> AuthConfig {
-        try await get("/api/auth/config", authenticated: false, decodeAs: AuthConfig.self)
-    }
-
-    public func me() async throws -> MeResponse {
-        try await get("/api/me", authenticated: true, decodeAs: MeResponse.self)
-    }
-
-    public func registerDeviceToken(_ token: String, name: String? = nil) async throws {
-        _ = try await post(
-            "/api/device-tokens",
-            body: DeviceTokenRegistration(token: token, name: name),
-            authenticated: true,
-            decodeAs: EmptyResponse.self
-        )
-    }
-
-    private struct HealthResponse: Codable { let status: String }
-
     public func get<T: Decodable>(
         _ path: String,
         authenticated: Bool = true,
@@ -148,8 +125,7 @@ public final class APIClient: @unchecked Sendable {
             path: path,
             body: Optional<Empty>.none,
             authenticated: authenticated,
-            ifNoneMatch: etag,
-            didRetryAfterRefresh: false
+            ifNoneMatch: etag
         )
         if http.statusCode == 304 {
             return .notModified
@@ -220,9 +196,7 @@ public final class APIClient: @unchecked Sendable {
             method: method,
             path: path,
             body: body,
-            authenticated: authenticated,
-            ifNoneMatch: nil,
-            didRetryAfterRefresh: false
+            authenticated: authenticated
         ).0
     }
 
@@ -231,8 +205,8 @@ public final class APIClient: @unchecked Sendable {
         path: String,
         body: Input?,
         authenticated: Bool,
-        ifNoneMatch: String?,
-        didRetryAfterRefresh: Bool
+        ifNoneMatch: String? = nil,
+        didRetryAfterRefresh: Bool = false
     ) async throws -> (Data, HTTPURLResponse) {
         var req = URLRequest(url: APIClient.url(baseURL, path))
         req.httpMethod = method
@@ -369,4 +343,29 @@ public final class APIClient: @unchecked Sendable {
     public static let encoder: JSONEncoder = JSONEncoder()
 
     public static let decoder: JSONDecoder = JSONDecoder()
+}
+
+extension APIClient {
+    public func health() async throws {
+        _ = try await get("/healthz", authenticated: false, decodeAs: HealthResponse.self)
+    }
+
+    public func authConfig() async throws -> AuthConfig {
+        try await get("/api/auth/config", authenticated: false, decodeAs: AuthConfig.self)
+    }
+
+    public func me() async throws -> MeResponse {
+        try await get("/api/me", authenticated: true, decodeAs: MeResponse.self)
+    }
+
+    public func registerDeviceToken(_ token: String, name: String? = nil) async throws {
+        _ = try await post(
+            "/api/device-tokens",
+            body: DeviceTokenRegistration(token: token, name: name),
+            authenticated: true,
+            decodeAs: EmptyResponse.self
+        )
+    }
+
+    private struct HealthResponse: Codable { let status: String }
 }
