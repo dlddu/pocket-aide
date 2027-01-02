@@ -102,7 +102,7 @@ struct PocketAideApp: App {
         case "commit-status":
             showsWeather = false
             openedCommitStatusID = CommitStatusPushPayload.requestID(fromDeepLink: url)
-            selectedTab = .commitStatus
+            selectedTab = .approval
         case "notifications":
             showsWeather = false
             openedNotificationID = ExternalNotificationPushPayload.notificationID(fromDeepLink: url)

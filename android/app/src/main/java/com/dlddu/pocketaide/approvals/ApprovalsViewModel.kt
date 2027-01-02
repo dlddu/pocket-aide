@@ -3,6 +3,8 @@ package com.dlddu.pocketaide.approvals
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dlddu.pocketaide.api.ApiClient
+import com.dlddu.pocketaide.commitstatus.CommitStatusRequest
+import com.dlddu.pocketaide.commitstatus.commitStatusRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -10,11 +12,22 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+enum class ApprovalHistoryKind(val title: String) {
+    APPROVAL("승인 요청"),
+    COMMIT_STATUS("커밋 상태"),
+}
+
 sealed interface ApprovalDestination {
+    val back: ApprovalDestination get() = Pending
+
     data object Pending : ApprovalDestination
     data class Detail(val item: ApprovalRequest) : ApprovalDestination
+    data class CommitStatusDetail(
+        val item: CommitStatusRequest,
+        override val back: ApprovalDestination = Pending,
+    ) : ApprovalDestination
     data object Settings : ApprovalDestination
-    data object History : ApprovalDestination
+    data class History(val kind: ApprovalHistoryKind = ApprovalHistoryKind.APPROVAL) : ApprovalDestination
 }
 
 data class ApprovalsUiState(
@@ -66,6 +79,10 @@ class ApprovalsViewModel(val api: ApiClient) : ViewModel() {
         viewModelScope.launch { performOpen(approvalId) }
     }
 
+    fun openCommitStatus(requestId: String) {
+        viewModelScope.launch { performOpenCommitStatus(requestId) }
+    }
+
     internal suspend fun reload() {
         if (_state.value.isLoading) return
         _state.update { it.copy(isLoading = true) }
@@ -103,6 +120,17 @@ class ApprovalsViewModel(val api: ApiClient) : ViewModel() {
             return
         }
         navigate(ApprovalDestination.Detail(item))
+    }
+
+    internal suspend fun performOpenCommitStatus(requestId: String) {
+        val item = try {
+            api.commitStatusRequest(requestId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return
+        }
+        navigate(ApprovalDestination.CommitStatusDetail(item))
     }
 }
 

@@ -18,7 +18,6 @@ data class CommitStatusUiState(
     val isRefreshing: Boolean = false,
     val hasLoaded: Boolean = false,
     val errorMessage: String? = null,
-    val opened: CommitStatusRequest? = null,
 ) {
     val pendingCount: Int get() = items.size
 }
@@ -42,23 +41,6 @@ class CommitStatusViewModel(val api: ApiClient) : ViewModel() {
             } finally {
                 _state.update { it.copy(isRefreshing = false) }
             }
-        }
-    }
-
-    fun show(item: CommitStatusRequest?) {
-        _state.update { it.copy(opened = item) }
-    }
-
-    fun open(id: String) {
-        viewModelScope.launch {
-            val item = try {
-                api.commitStatusRequest(id)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                return@launch
-            }
-            show(item)
         }
     }
 

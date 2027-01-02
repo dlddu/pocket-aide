@@ -45,6 +45,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dlddu.pocketaide.commitstatus.CommitStatusDetailScreen
+import com.dlddu.pocketaide.commitstatus.CommitStatusFormatting
+import com.dlddu.pocketaide.commitstatus.CommitStatusRow
+import com.dlddu.pocketaide.commitstatus.CommitStatusUiState
+import com.dlddu.pocketaide.commitstatus.CommitStatusViewModel
 import com.dlddu.pocketaide.designsystem.DesignTokens
 import com.dlddu.pocketaide.designsystem.components.AreaLabel
 
@@ -53,21 +58,35 @@ private val HEADER_DOT_SIZE = 8.dp
 @Composable
 fun ApprovalsScreen(
     viewModel: ApprovalsViewModel,
+    commitStatuses: CommitStatusViewModel,
     openedApprovalId: String? = null,
     onOpenedApprovalConsumed: () -> Unit = {},
+    openedCommitStatusId: String? = null,
+    onOpenedCommitStatusConsumed: () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val commitState by commitStatuses.state.collectAsStateWithLifecycle()
     val destination = state.destination
     val onPending = destination == ApprovalDestination.Pending
 
-    LaunchedEffect(onPending) { if (onPending) viewModel.load() }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.load() }
+    fun loadAll() {
+        viewModel.load()
+        commitStatuses.load()
+    }
+
+    LaunchedEffect(onPending) { if (onPending) loadAll() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { loadAll() }
     LaunchedEffect(openedApprovalId) {
         val id = openedApprovalId ?: return@LaunchedEffect
         onOpenedApprovalConsumed()
         viewModel.open(id)
     }
-    BackHandler(enabled = !onPending) { viewModel.navigate(ApprovalDestination.Pending) }
+    LaunchedEffect(openedCommitStatusId) {
+        val id = openedCommitStatusId ?: return@LaunchedEffect
+        onOpenedCommitStatusConsumed()
+        viewModel.openCommitStatus(id)
+    }
+    BackHandler(enabled = !onPending) { viewModel.navigate(destination.back) }
 
     Box(
         Modifier
@@ -75,37 +94,70 @@ fun ApprovalsScreen(
             .background(DesignTokens.Colors.surface(APPROVAL_AREA)),
     ) {
         when (destination) {
-            ApprovalDestination.Pending -> PendingList(state = state, viewModel = viewModel)
+            ApprovalDestination.Pending -> PendingList(
+                state = state,
+                commitState = commitState,
+                actions = PendingListActions(
+                    onRefresh = {
+                        viewModel.refresh()
+                        commitStatuses.refresh()
+                    },
+                    onRetryApprovals = viewModel::load,
+                    onRetryCommitStatuses = commitStatuses::load,
+                    onTurnOffAutoResponse = viewModel::turnOffAutoResponse,
+                    onNavigate = viewModel::navigate,
+                ),
+            )
             is ApprovalDestination.Detail -> ApprovalDetailScreen(
                 item = destination.item,
                 api = viewModel.api,
                 onBack = { viewModel.navigate(ApprovalDestination.Pending) },
             )
+            is ApprovalDestination.CommitStatusDetail -> CommitStatusDetailScreen(
+                item = destination.item,
+                api = viewModel.api,
+                onBack = { viewModel.navigate(destination.back) },
+            )
             ApprovalDestination.Settings -> ApprovalKeysScreen(
                 api = viewModel.api,
                 onBack = { viewModel.navigate(ApprovalDestination.Pending) },
             )
-            ApprovalDestination.History -> ApprovalHistoryScreen(
+            is ApprovalDestination.History -> ApprovalHistoryScreen(
                 api = viewModel.api,
+                kind = destination.kind,
+                commitStatuses = commitStatuses,
+                onSelectKind = { viewModel.navigate(ApprovalDestination.History(it)) },
+                onOpenCommitStatus = { viewModel.navigate(ApprovalDestination.CommitStatusDetail(it, back = destination)) },
                 onBack = { viewModel.navigate(ApprovalDestination.Pending) },
             )
         }
     }
 }
 
+internal class PendingListActions(
+    val onRefresh: () -> Unit = {},
+    val onRetryApprovals: () -> Unit = {},
+    val onRetryCommitStatuses: () -> Unit = {},
+    val onTurnOffAutoResponse: () -> Unit = {},
+    val onNavigate: (ApprovalDestination) -> Unit = {},
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PendingList(state: ApprovalsUiState, viewModel: ApprovalsViewModel) {
+internal fun PendingList(state: ApprovalsUiState, commitState: CommitStatusUiState, actions: PendingListActions) {
     val now = rememberNowMillis()
+    val isRefreshing = state.isRefreshing || commitState.isRefreshing
+    val isEmpty = state.items.isEmpty() && commitState.items.isEmpty()
     Column(Modifier.fillMaxSize()) {
         PendingHeader(
             state = state,
-            onHistory = { viewModel.navigate(ApprovalDestination.History) },
-            onSettings = { viewModel.navigate(ApprovalDestination.Settings) },
+            pendingCount = state.pendingCount + commitState.pendingCount,
+            onHistory = { actions.onNavigate(ApprovalDestination.History()) },
+            onSettings = { actions.onNavigate(ApprovalDestination.Settings) },
         )
         PullToRefreshBox(
-            isRefreshing = state.isRefreshing,
-            onRefresh = viewModel::refresh,
+            isRefreshing = isRefreshing,
+            onRefresh = actions.onRefresh,
             modifier = Modifier.fillMaxSize(),
         ) {
             LazyColumn(
@@ -124,7 +176,18 @@ private fun PendingList(state: ApprovalsUiState, viewModel: ApprovalsViewModel) 
                             message = message,
                             bannerTag = "approvals.error.banner",
                             retryTag = "approvals.error.retry",
-                            onRetry = viewModel::load,
+                            onRetry = actions.onRetryApprovals,
+                        )
+                    }
+                }
+                commitState.errorMessage?.let { message ->
+                    item(key = "commitStatusError") {
+                        ApprovalErrorBanner(
+                            title = "커밋 상태 요청을 불러오지 못했습니다",
+                            message = message,
+                            bannerTag = "commitStatus.error.banner",
+                            retryTag = "commitStatus.error.retry",
+                            onRetry = actions.onRetryCommitStatuses,
                         )
                     }
                 }
@@ -133,19 +196,22 @@ private fun PendingList(state: ApprovalsUiState, viewModel: ApprovalsViewModel) 
                         ApprovalAutoResponseBanner(
                             title = title,
                             notice = state.autoResponse.outcomeNotice,
-                            onTurnOff = viewModel::turnOffAutoResponse,
+                            onTurnOff = actions.onTurnOffAutoResponse,
                         )
                     }
                 }
-                if (state.items.isEmpty()) {
+                if (isEmpty) {
                     item(key = "empty") {
                         ApprovalEmptyState(
-                            isLoading = state.isLoading || (!state.hasLoaded && state.errorMessage == null),
-                            showsMessage = state.errorMessage == null,
+                            isLoading = state.isLoading || commitState.isLoading ||
+                                (!state.hasLoaded && state.errorMessage == null) ||
+                                (!commitState.hasLoaded && commitState.errorMessage == null),
+                            showsMessage = state.errorMessage == null && commitState.errorMessage == null,
                             mode = state.autoResponse,
                         )
                     }
-                } else {
+                }
+                if (state.items.isNotEmpty()) {
                     item(key = "section") {
                         ApprovalSectionHeader(
                             title = ApprovalFormatting.pendingHeader(state.pendingCount),
@@ -157,12 +223,28 @@ private fun PendingList(state: ApprovalsUiState, viewModel: ApprovalsViewModel) 
                         ApprovalRowCard(
                             item = item,
                             nowMillis = now,
-                            onClick = { viewModel.navigate(ApprovalDestination.Detail(item)) },
+                            onClick = { actions.onNavigate(ApprovalDestination.Detail(item)) },
+                        )
+                    }
+                }
+                if (commitState.items.isNotEmpty()) {
+                    item(key = "commitStatusSection") {
+                        ApprovalSectionHeader(
+                            title = CommitStatusFormatting.pendingHeader(commitState.pendingCount),
+                            tint = DesignTokens.Colors.accent(APPROVAL_AREA),
+                            tag = "commitStatus.section.pending",
+                        )
+                    }
+                    items(commitState.items, key = { "commitStatus-${it.id}" }) { item ->
+                        CommitStatusRow(
+                            item = item,
+                            nowMillis = now,
+                            onClick = { actions.onNavigate(ApprovalDestination.CommitStatusDetail(item)) },
                         )
                     }
                 }
             }
-            if (state.isLoading && state.items.isNotEmpty() && !state.isRefreshing) {
+            if ((state.isLoading || commitState.isLoading) && !isEmpty && !isRefreshing) {
                 CircularProgressIndicator(
                     color = DesignTokens.Colors.accent(APPROVAL_AREA),
                     modifier = Modifier
@@ -177,7 +259,7 @@ private fun PendingList(state: ApprovalsUiState, viewModel: ApprovalsViewModel) 
 }
 
 @Composable
-private fun PendingHeader(state: ApprovalsUiState, onHistory: () -> Unit, onSettings: () -> Unit) {
+private fun PendingHeader(state: ApprovalsUiState, pendingCount: Int, onHistory: () -> Unit, onSettings: () -> Unit) {
     val area = APPROVAL_AREA
     Row(
         Modifier
@@ -201,7 +283,7 @@ private fun PendingHeader(state: ApprovalsUiState, onHistory: () -> Unit, onSett
             )
             ApprovalAutoResponseHeader(mode = state.autoResponse)
         }
-        CountBadge(count = state.pendingCount, label = "대기", countTag = "approvals.pending.count")
+        CountBadge(count = pendingCount, label = "대기", countTag = "approvals.pending.count")
         HeaderIconButton(Icons.Outlined.Schedule, "처리 이력", "approvals.history.button", onHistory)
         HeaderIconButton(Icons.Outlined.Settings, "승인 게이트 설정", "approvals.settings.button", onSettings)
     }

@@ -118,7 +118,7 @@ class ApprovalFormattingTest {
         assertNull(ApprovalAutoResponse.OFF.bannerTitle)
         assertEquals("자동 승인 모드가 켜져 있습니다.", ApprovalAutoResponse.AUTO_APPROVE.bannerTitle)
         assertEquals("없음 — 알림으로 받기", ApprovalAutoResponse.OFF.optionLabel)
-        assertEquals("새 요청은 알림 없이 바로 거절됩니다.", ApprovalAutoResponse.AUTO_REJECT.outcomeNotice)
+        assertEquals("새 승인 요청은 알림 없이 바로 거절됩니다. 커밋 상태는 직접 결정합니다.", ApprovalAutoResponse.AUTO_REJECT.outcomeNotice)
     }
 
     @Test
