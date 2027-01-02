@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 // Conveying an intent to wind down **one** request of this conversation
@@ -74,6 +76,10 @@ const (
 	// that ended days ago would be a platform read per row of history. What
 	// the bound left out is reported rather than silently trimmed.
 	stopCandidates = 6
+	// requestStateReads bounds how many of those reads one picker holds open
+	// against the session at a time, so opening it cannot crowd out the chat's
+	// own reads of the same session.
+	requestStateReads = 4
 	// stopOutcomesKept bounds the replay table below.
 	stopOutcomesKept = 256
 )
@@ -343,18 +349,36 @@ func (e *Engine) Requests(ctx context.Context, userID int64) (RequestList, error
 	if len(rows) > stopCandidates {
 		out.Truncated, rows = true, rows[:stopCandidates]
 	}
-	for _, row := range rows {
-		ticket, seq, ok := row.Receipt()
+	// The requests that actually run beside the parent's one turn: the ones
+	// already handed to the monitor. Asked about beside the parent's own rows,
+	// and abandoned when those turn out to be unreadable here.
+	var (
+		handed   []InFlightRequest
+		observed bool
+		hErr     error
+	)
+	monitorCtx, abandonMonitor := context.WithCancel(ctx)
+	defer abandonMonitor()
+	monitorRead := make(chan struct{})
+	go func() {
+		defer close(monitorRead)
+		handed, observed, hErr = e.monitorInFlight(monitorCtx, conv.PlatformSessionID)
+	}()
+	reads := e.readRequestStates(ctx, conv, rows)
+	for i, row := range rows {
+		_, seq, ok := row.Receipt()
 		if !ok {
 			// RequestsWithReceipt only answers rows that have one; a row
 			// without is not asked about and not shown as in flight.
 			continue
 		}
-		state, err := e.readRequestState(ctx, conv.PlatformSessionID, ticket, conv.transcriptOffset)
-		if errors.Is(err, ErrStopUnsupported) || errors.Is(err, ErrStopUnavailable) {
+		state, err := reads[i].state, reads[i].err
+		if receiptsUnreadable(err) {
 			// The session cannot be asked about receipts at all. Reporting
 			// this row as unknown would say "this request's state is unclear"
 			// when the truth is that no request's state can be read here.
+			abandonMonitor()
+			<-monitorRead
 			return RequestList{Requests: []InFlightRequest{}, Bound: stopCandidates}, err
 		}
 		if err != nil {
@@ -371,10 +395,7 @@ func (e *Engine) Requests(ctx context.Context, userID int64) (RequestList, error
 		item.Key, item.Lane = parentRequestKey(row.ID), RequestLaneParent
 		out.Requests = append(out.Requests, item)
 	}
-	// The requests that actually run beside the parent's one turn: the ones
-	// already handed to the monitor. Read from the view the panel already
-	// reads, so the merge costs no extra platform call.
-	handed, observed, hErr := e.monitorInFlight(ctx, conv.PlatformSessionID)
+	<-monitorRead
 	out.MonitorObserved = observed
 	if hErr != nil && !errors.Is(hErr, ErrTasksUnsupported) && !errors.Is(hErr, ErrTasksUnavailable) {
 		// A monitor this read could not ask about leaves the parent's rows
@@ -532,6 +553,55 @@ func (e *Engine) StopRequest(
 		e.rememberStop(intentKey, stopRecord{text: words, outcome: out})
 	}
 	return out, nil
+}
+
+// requestRead is what asking about one row's receipt answered.
+type requestRead struct {
+	state steerTarget
+	err   error
+}
+
+// receiptsUnreadable is whether a read's failure is about the session rather
+// than about the one receipt it asked for.
+func receiptsUnreadable(err error) bool {
+	return errors.Is(err, ErrStopUnsupported) || errors.Is(err, ErrStopUnavailable)
+}
+
+// readRequestStates asks about every row's receipt, requestStateReads at a
+// time, and answers in the order of rows.
+//
+// Reads start in row order and none starts after one has said the session
+// cannot be asked at all. Those already started are left to finish, so the
+// first such answer in row order is the one reading them in turn would reach.
+func (e *Engine) readRequestStates(ctx context.Context, conv Session, rows []Message) []requestRead {
+	out := make([]requestRead, len(rows))
+	slots := make(chan struct{}, requestStateReads)
+	var (
+		wg         sync.WaitGroup
+		unreadable atomic.Bool
+	)
+	for i, row := range rows {
+		ticket, _, ok := row.Receipt()
+		if !ok {
+			continue
+		}
+		slots <- struct{}{}
+		if unreadable.Load() {
+			break
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			state, err := e.readRequestState(ctx, conv.PlatformSessionID, ticket, conv.transcriptOffset)
+			out[i] = requestRead{state: state, err: err}
+			if receiptsUnreadable(err) {
+				unreadable.Store(true)
+			}
+		}()
+	}
+	wg.Wait()
+	return out
 }
 
 // readRequestState asks the session's own run where one receipt stands.

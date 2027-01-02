@@ -554,10 +554,10 @@
   4. A의 OIDC 토큰으로 같은 조회 경로를 부른다.
 - **기대 결과**:
   - 1단계: 화면은 달라지지 않는다 — 진단 계측이 보이는 흔적은 없다.
-  - 2단계: `events` 에 그 제스처 사건(어느 층이 포인터를 봤는지 · 버킷 · 사유)·`count`·`retention_seconds` 가 온다. 대화 본문·메시지는 없다. 승인 탭 대기 목록·알림 기록에는 아무것도 생기지 않고 A의 폰에 알림도 오지 않는다.
+  - 2단계: `events` 에 그 제스처 사건(어느 층이 포인터를 봤는지 · 누른 자리 · 버킷 · 사유)·`count`·`dropped`·`capacity`·`retention_seconds` 가 온다. 대화 본문·메시지는 없다. 승인 탭 대기 목록·알림 기록에는 아무것도 생기지 않고 A의 폰에 알림도 오지 않는다.
   - 3단계: B의 사건(A의 화면과 무관) — 호출자는 자기 등록자만 본다.
   - 4단계: 401.
-- **검증 AC**: AC23, PRD-AI채팅 AC18
-- **구현 상태**: 구현됨 — 서버: `chat.Diagnostics`(사용자별 메모리 버퍼 · 2시간 · 200건)가 `POST /api/chat/diagnostics` 로 받고 `GET /api/external/chat-diagnostics` 가 호출자 미들웨어 뒤에서 읽는다. 앱: 안드로이드 `chat/ChatDiagnostics.kt` 가 사건을 보낸다(iOS 는 이 계측이 없다).
+- **검증 AC**: AC23, PRD-AI채팅 AC21
+- **구현 상태**: 구현됨 — 서버: `chat.Diagnostics`(사용자별 메모리 버퍼 · 2시간 · 사용자당 1000건 · 한 묶음 100건)가 `POST /api/chat/diagnostics` 로 받고 `GET /api/external/chat-diagnostics` 가 호출자 미들웨어 뒤에서 읽는다. 앱: 안드로이드 `chat/ChatDiagnostics.kt` 가 사건을 보낸다(iOS 는 이 계측이 없다).
 - **관련 코드 테스트**: `backend/internal/handlers/chat_diagnostics_test.go` — `TestChatDiagnosticsFollowCallerOwnersRecords`·`TestChatDiagnosticsAccessIsLimited`·`TestChatDiagnosticsAcceptsServiceAccountCaller`, `backend/internal/chat/diagnostics_test.go` — `TestDiagnosticsAreScopedToOneUser`·`TestDiagnosticsAgeOut`
 

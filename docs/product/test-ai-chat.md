@@ -122,8 +122,8 @@ stateDiagram-v2
   안드로이드에서 관찰한다. 백엔드 경로(`GET /api/chat/tasks`)는 두 앱과 무관하게 돌아간다.
   아래에서 파일명만 적은 안드로이드 코드(`ChatTasks.kt`·`ChatTaskPanel.kt`·`ChatTaskDetail.kt`·`ChatViewModel.kt`)는
   모두 `android/app/src/main/java/com/dlddu/pocketaide/chat/` 아래에 있다.
-- **상태 값과 라벨은 실제 값이다** — `planned`·`running`·`review`·`completed`·`unknown` 과 「예정」·「진행」·
-  「검토」·「완료」·「알 수 없음」, 그리고 「…」로 인용한 화면 문구는 코드·계약에서 그대로 옮긴 것이다. 퇴역한
+- **상태 값과 라벨은 실제 값이다** — `planned`·`running`·`review`·`completed`·`cancelled`·`unknown` 과 「예정」·「진행」·
+  「검토」·「완료」·「취소」·「알 수 없음」, 그리고 「…」로 인용한 화면 문구는 코드·계약에서 그대로 옮긴 것이다. 퇴역한
   `blocked`·「차단」은 위 「현행 구현과 상위 계약 호환」에만 나온다.
   반면 작업 제목·ID(`예시-권한` …)와 건수는 시나리오를 돌리기 위한 **fixture** 이고 제품의 값이 아니다.
   fixture 는 **실 사용자의 대화나 운영 기록에 적용하지 않는다** — 읽는 사람이 상황을 재구성하기 위한 가정이다.
@@ -361,6 +361,10 @@ stateDiagram-v2
 판정 순서는 **불러오는 중 → 읽기 실패 → 빈 목록(세 가지) → 목록**이다(`ChatTaskPanel.kt`). 빈 목록 셋 중에서는
 「기록에 작업이 없음」이 먼저다 — 사용자가 칩을 골라 둔 채 기록이 비면 「아직 기록된 작업이 없어요.」가 보이고,
 되돌릴 칩을 권하지 않는다(되돌려도 보여 줄 것이 없다).
+
+「마지막 갱신 HH:MM」은 위 상태들과 **나란히 놓인 상태가 아니다** — 머리 영역에 붙는 줄이고, **행을 가져온 읽기가
+한 번이라도 있었는지**가 그릴 조건이다. 그래서 「불러오는 중」에는 없고, 목록·빈 목록 셋에는 있고, 읽기 실패 셋은
+목록을 비울 때 그 값도 함께 비우므로 없다(시나리오 14).
 
 ## 이 문서가 다루지 않는 것
 
@@ -687,9 +691,10 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   (`thePanelHasNoRequestListAndATurnOpensItsLog`), `backend/internal/chat/monitor_test.go`(`TestMonitor_ThePairedAnswerCarriesTheLaneAndNoQueue`).
 - **검증 AC**: AC11
 - **구현 상태**: **구현됨 (앱·백엔드)** — 플랫폼 읽기는 세션 플랫폼 AC-N16 이고, 그 PR 이 머지·배포된 뒤에
-  실세션에서 관측된다. 그 전까지 백엔드는 501 로 답하므로 화면은 「분리된 모니터를 두지 않아요」 경로를 보인다 —
-  이 시나리오의 1~9단계는 그 배포 뒤 관측 대상이다. 5단계의 「지금 실행에 없는 회차」는 모니터 재시작을
-  기다리지 않고 **없는 영수증으로 같은 404 경로**를 밟아 관측한다.
+  실세션에서 관측된다. 그 전까지 백엔드는 501 로 답하므로 화면은 **AC10 과 같은 경계 말**인 「이 대화의 세션은
+  작업 기록을 두지 않아요」 경로를 보인다 — 「분리된 모니터를 두지 않아요」는 `paired:false`(레인이 하나인
+  대화)의 말이지 501 의 말이 아니다. 이 시나리오의 1~9단계는 그 배포 뒤 관측 대상이다. 5단계의 「지금 실행에
+  없는 회차」는 모니터 재시작을 기다리지 않고 **없는 영수증으로 같은 404 경로**를 밟아 관측한다.
 - **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatMonitorTest.kt`,
   `backend/internal/chat/monitor_test.go`
 
@@ -787,7 +792,7 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   (`aFinishedTaskOffersNoRequestBox`, `aTaskNotInReviewOffersNoAnswerBox`)
 
 
-### 시나리오 13: 검토 작업의 PR 이 사람 승인에서 멈춰 있으면 그 커밋에 대한 승인을 **요청만** 한다
+### 시나리오 13: 검토 작업의 PR 이 사람 승인에서 멈춰 있으면 그 커밋에 대한 승인을 요청하고, 기다리는 요청을 그 자리에서 결정한다
 - **사전 조건**: 기록에 `예시-검토`(`review`)가 있고, 그 작업의 예전 턴이 `dlddu/pocket-aide#411`·`#412` 를 올렸다.
   두 PR 모두 열려 있고 기준 브랜치 `main` 의 ruleset 이 `review/manual-approval` 을 required 로 요구한다
   (`docs/review-policy.md`). `#411` 의 head 는 `H1`, `#412` 의 head 는 `H2` 이고 둘 다 그 context 의 status 가 없다.
@@ -801,15 +806,19 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   5. `#412` 에 새 커밋이 푸시돼 head 가 `H2` 에서 `H3` 로 바뀐 뒤, 사용자가 3단계에서 열어 둔 화면의 `#412` 버튼을 누른다.
   6. 승인함 소유자가 2단계의 요청을 승인한다. 다른 사용자가 같은 요청을 승인함에서 찾아 승인해 본다.
   7. `예시-자동` 과 `예시-진행` 의 상세를 차례로 연다.
+  8. (6단계 대신) 소유자가 상세의 `#411` 요청에서 「승인」을 누르고 확인을 취소한 뒤, 다시 눌러 확정한다.
+  9. `#412` 의 대기 요청에서 「거절」을 확정한다. 이어 이미 승인함에서 처리된 요청을 열어 둔 화면에서 승인해 본다.
+  10. head 가 바뀐 PR 의 요청을 열어 둔 화면에서 승인해 본다.
 - **기대 결과**:
   - 1단계: 「수동 승인」 칸이 **PR 마다 하나씩 둘** 있고, 각각 `dlddu/pocket-aide#411`·`#412`, 현재 head 의 **40자 전체
-    SHA**(`H1`·`H2`), 기준 브랜치 `main`, context `review/manual-approval` 을 적는다. 버튼 아래에 「승인함에 요청만
-    올려요. 승인·머지는 하지 않고, 승인하는 사람이 결정해요.」가 있다. 이력은 여전히 접혀 있다.
-  - 2단계: 첫 누름이 `H1` 에 대한 **대기 중** 요청 한 건을 접수하고 「승인 요청을 올렸어요 · 승인함에서 승인해야 이
+    SHA**(`H1`·`H2`), 기준 브랜치 `main`, context `review/manual-approval` 을 적는다. 아래에 「요청은 승인함에
+    올라가고, 승인·거절은 확인한 뒤에만 반영돼요. 머지와 작업 완료는 하지 않아요.」가 있고, 요청이 없는 칸은
+    「이 커밋에 올린 승인 요청이 승인함에 없어요.」라고 말한다. 이력은 여전히 접혀 있다.
+  - 2단계: 첫 누름이 `H1` 에 대한 **대기 중** 요청 한 건을 접수하고 「승인함에 요청을 올렸어요 · 승인해야 이
     커밋에 status 가 붙어요」로 말한다. **GitHub 에는 아무것도 쓰이지 않는다**(`H1` 의 statuses 는 그대로다). 두 번째
     누름은 **아무것도 보내지 않는다** — 앞선 요청이 나가 있는 동안 버튼이 막힌다. 접수된 요청은 끝내 **한 건**이다.
-  - 3단계: `#411` 칸에 버튼 대신 「이미 요청해 두었어요. 승인함에서 결정하면 반영돼요.」와 「대기 중인 요청 · `H1`
-    커밋」이 보인다. 다시 들어온 것만으로 **요청이 늘지 않는다**.
+  - 3단계: `#411` 칸에 버튼 대신 「이미 요청해 두었어요. 여기나 승인함에서 결정하면 반영돼요.」와 「승인 대기 중」
+    요청 한 줄이 「거절」·「승인」과 함께 보인다. 다시 들어온 것만으로 **요청이 늘지 않는다**.
   - 4단계: 첫 누름은 「PR 의 현재 head 를 읽지 못했어요. 다시 시도해요.」로 거절되고 **대기 요청을 남기지 않으며**,
     버튼은 「다시 요청」이 된다. 「다시 요청」이 `H2` 에 대한 요청 한 건을 접수한다. 이미 승인된 커밋의 거절과 달리
     이 거절은 **재시도할 수 있다고 구분해** 말한다.
@@ -823,6 +832,12 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   - 7단계: `예시-자동` 의 칸에는 버튼이 없고 「이 PR 은 사람 승인을 요구하지 않아요」가 있다. `예시-진행` 의 칸에는
     「검토 중인 작업에서만 요청할 수 있어요」가 있고, 열어 둔 화면에서 눌려도 서버가 409 `manual_approval_not_in_review`
     로 거절한다. 두 경우 모두 **대기 요청이 생기지 않는다**.
+  - 8단계: 확인에 `#411`·`H1` 전체·context·요청 번호가 적힌다. 취소하면 **아무것도 나가지 않는다**. 확정하면 `H1` 에
+    `success` 가 **한 번** 쓰이고 상세는 「승인됨」을, GitHub 에서 읽히기 전에는 「반영 확인 중」을 말한다. 승인함의
+    대기 수도 줄어든다. 작업은 여전히 `review` 이고 PR 은 머지되지 않는다.
+  - 9단계: 거절은 GitHub 에 아무것도 쓰지 않고 「거절됨」으로 남으며 다시 요청할 수 있다. 이미 처리된 요청은 409 와
+    함께 실제 결과(「이미 승인된 요청이에요」)를 말하고 두 번 쓰이지 않는다.
+  - 10단계: 「이 PR 의 head 가 바뀌어 결정하지 않았어요. 새 커밋을 확인해요.」로 거절되고 요청은 대기로 남는다.
 - **검증 AC**: AC10
 - **구현 상태**: 구현됨 (앱·백엔드) — 요청의 접수·승인·기록은 PRD-12 AC18~AC21 이 소유하고 이 시나리오는 그것을
   재사용하는 쪽만 고정한다. 사람의 실제 승인(6단계 앞부분)은 승인함 쪽 시나리오가 다룬다.
@@ -843,6 +858,14 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   `TestManualApprovalIsRefusedOnAClosedPullRequest`,
   `TestManualApprovalIsRefusedWhenTheRulePinsTheContextToAnotherApp`,
   `TestManualApprovalSaysItCannotTellWithoutAppCredentials`),
+  `backend/internal/handlers/chat_manual_approval_decision_test.go`
+  (`TestManualApprovalDecisionApprovesFromTheTaskThroughTheInbox`,
+  `TestManualApprovalDecisionRejectsWithoutWriting`,
+  `TestManualApprovalDecisionRefusesWhatWasNotConfirmed`,
+  `TestManualApprovalDecisionLandsOnceAgainstTheInbox`,
+  `TestManualApprovalDecisionKeepsAFailedWritePending`,
+  `TestManualApprovalTellsAForbiddenReadFromAFailedOne`),
+  `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskManualApprovalDecisionTest.kt`,
   `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTaskManualApprovalTest.kt`
   (`eachLinkedPullRequestCarriesItsOwnHeadAndRequiredContext`,
   `onePressFilesOneRequestForThatCommitAndTheScreenIsReadAgain`,
@@ -851,9 +874,44 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   `aMovedHeadIsRefusedAndTheEarlierCommitsRequestStaysWithThatCommit`,
   `aFailedPressCanBeRetriedAndTheRetryFilesTheRequest`,
   `nothingIsSentForATaskThatIsNotInReview`,
-  `reopeningTheSameTaskReadsNothingAndAsksForNothing`)
+  `reopeningTheSameTaskReadsNothingAndAsksForNothing`,
+  `aDecisionNamesWhatWasConfirmedAndReadsTheResultBack`,
+  `aLostAnswerIsReadBackAndNotCalledAFailure`, `aSecondTapWhileDecidingSendsNothing`,
+  `aRequestThatMovedUnderTheDialogIsNotDecided`)
 
-### 시나리오 26: 진단 계측은 화면을 바꾸지 않는다
+
+### 시나리오 14: 목록이 **언제 읽힌 것인지**를 화면이 말한다
+- **사전 조건**: 사용자가 넓은 창(600dp 이상)에서 패널을 열어 두었고, 기록에 작업이 1건 이상 있다. 패널은 보이는
+  동안 스스로 다시 읽는다(유휴 15초 · 답 대기 1.5초).
+- **실행 단계**:
+  1. 패널을 처음 열고, 첫 응답이 오기 전의 화면을 본다.
+  2. 목록이 그려진 뒤 칩 줄 아래를 본다.
+  3. 기기를 비행기 모드로 두거나 백엔드를 멈춰 다음 조회가 실패하게 하고, 다시 본다.
+  4. 연결을 되살려 다음 조회가 성공하면 다시 본다.
+- **기대 결과**:
+  - 1단계: 「마지막 갱신」 줄이 **없다**. 아직 읽어 온 것이 없으므로 말할 시각이 없고, 화면은 「불러오는 중」이다.
+  - 2단계: 「마지막 갱신 HH:MM」이 보인다. 그 시각은 **이 목록을 읽어 온 시각**이고 화면을 보는 지금 시각이
+    아니다 — 조회가 돌 때마다 그 값으로 바뀐다.
+  - 3단계: 실패는 보던 목록과 개수를 비우므로(시나리오 6) 「마지막 갱신」도 **함께 사라진다**. 오류 문구 위에
+    화면에 없는 행의 나이가 남지 않는다.
+  - 4단계: 다시 목록이 그려지고 「마지막 갱신」이 그 성공한 조회의 시각으로 돌아온다.
+  - 작업이 0건인 응답도 **읽기는 성공한 것**이므로 「아직 기록된 작업이 없어요.」와 「마지막 갱신」이 함께 보인다
+    — 빈 목록을 보는 사람이 가장 묻고 싶은 것이 「이게 지금 상태인가」다.
+- **검증 AC**: AC10
+- **구현 상태**: 구현됨(안드로이드만) — `ChatTasksUiState.lastRefreshedAt` 은 **행을 가져온 읽기**에서만 찍히고
+  (`ChatViewModel.loadTasks` 의 성공 분기), 겹친 읽기 중 진 쪽은 `taskReadSeq` 가드에서 되돌아가 시각을 건드리지
+  않으며, 실패 분기는 목록과 함께 그 값을 비운다. 패널은 값이 있을 때만 줄을 그린다(`ChatTaskPanel.kt`
+  `LastRefreshed`). 문구·형식은 「열린 PR」 시트의 「마지막 갱신 HH:MM」(PRD-10 AC5)과 같은 것을 쓴다. 패널이 없는
+  iOS 에는 이 화면이 없다. 시각은 **앱의 읽기 시각**이고 기록이 적어 둔 값이 아니다 — 턴 레코드에 「마지막으로
+  읽힌 때」라는 칸은 없고, 사람이 묻는 것은 화면이 최신인지다.
+- **관련 코드 테스트**: `android/app/src/test/java/com/dlddu/pocketaide/chat/ChatTasksTest.kt` —
+  `aReadThatDeliveredRowsStampsWhenTheListWasRead`, `anEmptyListIsStillAReadAndSaysWhen`,
+  `aFailedReadTakesTheTimeAwayWithTheList`, `aReadThatLostItsRaceStampsNothing`,
+  `android/app/src/androidTest/java/com/dlddu/pocketaide/chat/ChatTaskPanelInteractionTest.kt` —
+  `theTaskListSaysWhenItWasRead`, `beforeAnyReadThereIsNoTimeOnScreen`, `anUnreadableLedgerShowsNoTimeEither`,
+  `anEmptyListStillSaysWhenItWasRead`
+
+### 시나리오 19: 진단 계측은 화면을 바꾸지 않는다
 - **사전 조건**: 사용자 A가 AI 채팅 탭에 긴 말풍선이 있는 대화를 열어 둔 상태.
 - **실행 단계**:
   1. A가 그 긴 말풍선을 한 번 탭한다.
@@ -864,6 +922,6 @@ AC10 의 나머지 — 모니터가 쓴 **선택지**(`stale_choice` 거부·초
   - 2단계: 선택 툴바가 뜬다(전과 같다) — 계측이 선택을 대신하지 않는다.
   - 3단계: 링크와 복사 칩이 전과 같이 동작한다.
   - 어느 단계에서도 진단에 관한 UI·배지·알림·문구가 새로 생기지 않는다.
-- **검증 AC**: AC18
+- **검증 AC**: AC21
 - **구현 상태**: 구현됨 — 앱(안드로이드만): `chat/ChatDiagnostics.kt`(기록기·버킷 함수·`POST /api/chat/diagnostics` 호출) · `chat/ChatDiagnosticsProbes.kt`(포인터를 소비하지 않는 관찰 모디파이어·툴바·URI 핸들러 대행) · `chat/ChatScreen.kt`(배선). 서버: `internal/chat/diagnostics.go`(사용자별 버퍼) · `internal/handlers/chat_diagnostics.go`(쓰기·지우기·조회). iOS 에는 이 계측이 없다.
 - **관련 코드 테스트**: `backend/internal/chat/diagnostics_test.go` — `TestDiagnosticsAreScopedToOneUser`·`TestDiagnosticsAgeOut`·`TestDiagnosticsKeepTheNewestUpToTheCap`·`TestDiagnosticsRefuseAnythingButTheKnownVocabulary`, `backend/internal/handlers/chat_diagnostics_test.go` — `TestChatDiagnosticsFollowCallerOwnersRecords`·`TestChatDiagnosticsRefusesWordsOutsideTheVocabulary`·`TestChatDiagnosticsAccessIsLimited`·`TestChatDiagnosticsAcceptsServiceAccountCaller`·`TestChatDiagnosticsBoundsTheBatch`
