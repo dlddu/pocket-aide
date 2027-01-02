@@ -49,7 +49,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dlddu.pocketaide.PocketAideApplication
 import com.dlddu.pocketaide.affirmations.AffirmationsScreen
 import com.dlddu.pocketaide.chat.ChatScreen
-import com.dlddu.pocketaide.commitstatus.CommitStatusScreen
 import com.dlddu.pocketaide.commitstatus.CommitStatusViewModel
 import com.dlddu.pocketaide.approvals.ApprovalsScreen
 import com.dlddu.pocketaide.approvals.ApprovalsViewModel
@@ -164,8 +163,7 @@ private fun SignedInRoot(auth: AuthViewModel, pushDenied: Boolean) {
             bottomBar = {
                 RootNavigationBar(
                     selected = selected,
-                    approvalBadge = pendingApprovals,
-                    moreBadge = pendingCommitStatuses,
+                    approvalBadge = pendingApprovals + pendingCommitStatuses,
                     onSelect = { selected = it },
                 )
             },
@@ -173,7 +171,7 @@ private fun SignedInRoot(auth: AuthViewModel, pushDenied: Boolean) {
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 when (selected) {
                     RootTab.More -> MoreList(
-                        badges = mapOf(RootTab.Scratchpad to unclassified, RootTab.CommitStatus to pendingCommitStatuses),
+                        badges = mapOf(RootTab.Scratchpad to unclassified),
                         onSelect = { selected = it },
                     )
                     RootTab.Scratchpad -> ScratchpadScreen(viewModel = scratchpad)
@@ -183,8 +181,11 @@ private fun SignedInRoot(auth: AuthViewModel, pushDenied: Boolean) {
                     RootTab.Routines -> RoutinesScreen(api = auth.api)
                     RootTab.Approval -> ApprovalsScreen(
                         viewModel = approvals,
+                        commitStatuses = commitStatuses,
                         openedApprovalId = openedApprovalId,
                         onOpenedApprovalConsumed = { openedApprovalId = null },
+                        openedCommitStatusId = openedCommitStatusId,
+                        onOpenedCommitStatusConsumed = { openedCommitStatusId = null },
                     )
                     RootTab.Notifications -> ExternalNotificationsScreen(
                         api = auth.api,
@@ -200,11 +201,6 @@ private fun SignedInRoot(auth: AuthViewModel, pushDenied: Boolean) {
                         onSignOut = auth::signOut,
                     )
                     RootTab.Sessions -> SessionsScreen(api = auth.api)
-                    RootTab.CommitStatus -> CommitStatusScreen(
-                        viewModel = commitStatuses,
-                        openedRequestId = openedCommitStatusId,
-                        onOpenedRequestConsumed = { openedCommitStatusId = null },
-                    )
                     RootTab.Chat -> ChatScreen(api = auth.api, onManualApprovalDecided = commitStatuses::load)
                 }
             }
@@ -216,7 +212,7 @@ private fun SignedInRoot(auth: AuthViewModel, pushDenied: Boolean) {
 }
 
 @Composable
-private fun RootNavigationBar(selected: RootTab, approvalBadge: Int, moreBadge: Int, onSelect: (RootTab) -> Unit) {
+private fun RootNavigationBar(selected: RootTab, approvalBadge: Int, onSelect: (RootTab) -> Unit) {
     val activeTab = if (selected.isInMore) RootTab.More else selected
     val activeTint = when (selected) {
         RootTab.More -> DesignTokens.Colors.ink(Area.System)
@@ -229,11 +225,7 @@ private fun RootNavigationBar(selected: RootTab, approvalBadge: Int, moreBadge: 
                 selected = tab == activeTab,
                 onClick = { onSelect(tab) },
                 icon = {
-                    val badge = when (tab) {
-                        RootTab.Approval -> approvalBadge
-                        RootTab.More -> moreBadge
-                        else -> 0
-                    }
+                    val badge = if (tab == RootTab.Approval) approvalBadge else 0
                     if (badge > 0) {
                         BadgedBox(
                             badge = {

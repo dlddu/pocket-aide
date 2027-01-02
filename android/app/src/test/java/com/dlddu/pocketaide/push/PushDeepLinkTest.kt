@@ -31,13 +31,13 @@ class PushDeepLinkTest {
     }
 
     @Test
-    fun commitStatusRequestRoutesToCommitStatusTab() {
+    fun commitStatusRequestRoutesToApprovalTab() {
         val link = PushDeepLink.from(
             mapOf("kind" to "commit_status_request", "commit_status_request_id" to "csr_1", "category" to "COMMIT_STATUS_REQUEST"),
         )
 
         assertEquals(PushDeepLink.CommitStatusRequest("csr_1"), link)
-        assertEquals(RootTab.CommitStatus, RootTab.forDeepLink(link!!))
+        assertEquals(RootTab.Approval, RootTab.forDeepLink(link!!))
         assertNull(PushDeepLink.from(mapOf("kind" to "commit_status_request")))
         assertEquals(NotificationChannels.APPROVAL, NotificationChannels.forCategory("COMMIT_STATUS_REQUEST"))
     }

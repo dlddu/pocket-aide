@@ -33,7 +33,7 @@ final class CommitStatusRequestsTests: XCTestCase {
         XCTAssertEqual(CommitStatusFormatting.title(item), "review/manual-approval → success")
         XCTAssertEqual(CommitStatusFormatting.target(item), "dlddu/pocket-aide@0123456")
         XCTAssertEqual(CommitStatusFormatting.statusLabel(.approved), "승인됨 — 기록함")
-        XCTAssertEqual(CommitStatusFormatting.pendingHeader(2), "대기 · 2건")
+        XCTAssertEqual(CommitStatusFormatting.pendingHeader(2), "커밋 상태 · 2건")
         XCTAssertTrue(CommitStatusFormatting.confirmMessage(.approve, item: item).contains("dlddu/pocket-aide@0123456"))
         XCTAssertTrue(CommitStatusFormatting.confirmMessage(.reject, item: item).contains("아무것도 기록하지 않습니다"))
     }

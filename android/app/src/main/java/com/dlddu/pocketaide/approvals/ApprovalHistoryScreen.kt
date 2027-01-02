@@ -35,15 +35,125 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dlddu.pocketaide.api.ApiClient
+import com.dlddu.pocketaide.commitstatus.CommitStatusFormatting
+import com.dlddu.pocketaide.commitstatus.CommitStatusRequest
+import com.dlddu.pocketaide.commitstatus.CommitStatusRow
+import com.dlddu.pocketaide.commitstatus.CommitStatusViewModel
 import com.dlddu.pocketaide.designsystem.DesignTokens
+import com.dlddu.pocketaide.designsystem.components.FilterPills
 
 private val STATUS_DOT_SIZE = 10.dp
 private val STATUS_DOT_TOP = 6.dp
 private val HISTORY_TITLE_SIZE = DesignTokens.Typography.bodySm
 
+@Composable
+internal fun ApprovalHistoryScreen(
+    api: ApiClient,
+    kind: ApprovalHistoryKind,
+    commitStatuses: CommitStatusViewModel,
+    onSelectKind: (ApprovalHistoryKind) -> Unit,
+    onOpenCommitStatus: (CommitStatusRequest) -> Unit,
+    onBack: () -> Unit,
+) {
+    Column(Modifier.fillMaxSize()) {
+        ApprovalBackBar(onBack = onBack)
+        FilterPills(
+            area = APPROVAL_AREA,
+            options = ApprovalHistoryKind.entries,
+            selection = kind,
+            onSelect = onSelectKind,
+            optionTag = { "approvals.history.${it.name}" },
+            modifier = Modifier.padding(
+                start = DesignTokens.Spacing.xl,
+                end = DesignTokens.Spacing.xl,
+                bottom = DesignTokens.Spacing.md,
+            ),
+        ) { option, active ->
+            Text(
+                option.title,
+                style = DesignTokens.Typography.style(
+                    DesignTokens.Typography.captionSm,
+                    if (active) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+            )
+        }
+        when (kind) {
+            ApprovalHistoryKind.APPROVAL -> ApprovalHistoryList(api)
+            ApprovalHistoryKind.COMMIT_STATUS -> CommitStatusHistoryList(commitStatuses, onOpenCommitStatus)
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ApprovalHistoryScreen(api: ApiClient, onBack: () -> Unit) {
+private fun CommitStatusHistoryList(viewModel: CommitStatusViewModel, onOpen: (CommitStatusRequest) -> Unit) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val now = rememberNowMillis()
+    val ink = DesignTokens.Colors.ink(APPROVAL_AREA)
+
+    LaunchedEffect(viewModel) { viewModel.load() }
+
+    PullToRefreshBox(
+        isRefreshing = state.isRefreshing,
+        onRefresh = viewModel::refresh,
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = DesignTokens.Spacing.xl,
+                end = DesignTokens.Spacing.xl,
+                bottom = DesignTokens.Spacing.xxl,
+            ),
+            verticalArrangement = Arrangement.spacedBy(ApprovalMetrics.rowGap * 2),
+        ) {
+            item(key = "section") {
+                ApprovalSectionHeader(
+                    title = CommitStatusFormatting.HISTORY_HEADER,
+                    tint = ink.copy(alpha = ApprovalMetrics.FAINT_OPACITY),
+                    tag = "commitStatus.section.history",
+                )
+            }
+            state.errorMessage?.let { message ->
+                item(key = "error") {
+                    ApprovalErrorBanner(
+                        title = null,
+                        message = message,
+                        bannerTag = "commitStatus.history.error",
+                        retryTag = null,
+                        onRetry = viewModel::load,
+                        outlined = false,
+                    )
+                }
+            }
+            if (state.history.isEmpty() && state.errorMessage == null) {
+                item(key = "empty") {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        if (state.isLoading || !state.hasLoaded) {
+                            CircularProgressIndicator(color = DesignTokens.Colors.accent(APPROVAL_AREA))
+                        } else {
+                            Text(
+                                CommitStatusFormatting.EMPTY_HISTORY,
+                                style = DesignTokens.Typography.style(DesignTokens.Typography.body, FontWeight.SemiBold),
+                                color = ink.copy(alpha = ApprovalMetrics.SECONDARY_OPACITY),
+                                modifier = Modifier
+                                    .padding(top = DesignTokens.Spacing.xxl)
+                                    .testTag("commitStatus.history.empty"),
+                            )
+                        }
+                    }
+                }
+            }
+            items(state.history, key = { it.id }) { item ->
+                CommitStatusRow(item = item, nowMillis = now, onClick = { onOpen(item) })
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ApprovalHistoryList(api: ApiClient) {
     val viewModel: ApprovalHistoryViewModel = viewModel(key = "approval.history") { ApprovalHistoryViewModel(api) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val now = rememberNowMillis()
@@ -51,67 +161,64 @@ internal fun ApprovalHistoryScreen(api: ApiClient, onBack: () -> Unit) {
 
     LaunchedEffect(viewModel) { viewModel.load() }
 
-    Column(Modifier.fillMaxSize()) {
-        ApprovalBackBar(onBack = onBack)
-        PullToRefreshBox(
-            isRefreshing = state.isRefreshing,
-            onRefresh = viewModel::refresh,
-            modifier = Modifier.fillMaxSize(),
+    PullToRefreshBox(
+        isRefreshing = state.isRefreshing,
+        onRefresh = viewModel::refresh,
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = DesignTokens.Spacing.xl,
+                end = DesignTokens.Spacing.xl,
+                bottom = DesignTokens.Spacing.xxl,
+            ),
+            verticalArrangement = Arrangement.spacedBy(ApprovalMetrics.rowGap * 2),
         ) {
-            LazyColumn(
-                Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = DesignTokens.Spacing.xl,
-                    end = DesignTokens.Spacing.xl,
-                    bottom = DesignTokens.Spacing.xxl,
-                ),
-                verticalArrangement = Arrangement.spacedBy(ApprovalMetrics.rowGap * 2),
-            ) {
-                item(key = "section") {
-                    ApprovalSectionHeader(
-                        title = "처리 이력",
-                        tint = ink.copy(alpha = ApprovalMetrics.FAINT_OPACITY),
-                        tag = "approvals.history.title",
+            item(key = "section") {
+                ApprovalSectionHeader(
+                    title = "처리 이력",
+                    tint = ink.copy(alpha = ApprovalMetrics.FAINT_OPACITY),
+                    tag = "approvals.history.title",
+                )
+            }
+            state.errorMessage?.let { message ->
+                item(key = "error") {
+                    ApprovalErrorBanner(
+                        title = null,
+                        message = message,
+                        bannerTag = "approvals.history.error",
+                        retryTag = null,
+                        onRetry = viewModel::load,
+                        outlined = false,
                     )
                 }
-                state.errorMessage?.let { message ->
-                    item(key = "error") {
-                        ApprovalErrorBanner(
-                            title = null,
-                            message = message,
-                            bannerTag = "approvals.history.error",
-                            retryTag = null,
-                            onRetry = viewModel::load,
-                            outlined = false,
-                        )
+            }
+            if (state.items.isEmpty()) {
+                if (state.isLoading || (!state.hasLoaded && state.errorMessage == null)) {
+                    item(key = "loading") {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = DesignTokens.Colors.accent(APPROVAL_AREA))
+                        }
                     }
                 }
-                if (state.items.isEmpty()) {
-                    if (state.isLoading || (!state.hasLoaded && state.errorMessage == null)) {
-                        item(key = "loading") {
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(color = DesignTokens.Colors.accent(APPROVAL_AREA))
-                            }
-                        }
-                    }
-                } else {
-                    items(state.items, key = { it.id }) { item ->
-                        HistoryRowCard(item = item, nowMillis = now)
-                    }
-                    if (state.hasMore) {
-                        item(key = "loadingMore") {
-                            LaunchedEffect(state.nextCursor) { viewModel.loadMore() }
-                            Text(
-                                "이전 이력 불러오는 중…",
-                                style = monoStyle(ApprovalMetrics.loadingMoreSize),
-                                color = ink.copy(alpha = ApprovalMetrics.FAINT_OPACITY),
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = DesignTokens.Spacing.sm)
-                                    .testTag("approvals.history.loadingMore"),
-                            )
-                        }
+            } else {
+                items(state.items, key = { it.id }) { item ->
+                    HistoryRowCard(item = item, nowMillis = now)
+                }
+                if (state.hasMore) {
+                    item(key = "loadingMore") {
+                        LaunchedEffect(state.nextCursor) { viewModel.loadMore() }
+                        Text(
+                            "이전 이력 불러오는 중…",
+                            style = monoStyle(ApprovalMetrics.loadingMoreSize),
+                            color = ink.copy(alpha = ApprovalMetrics.FAINT_OPACITY),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = DesignTokens.Spacing.sm)
+                                .testTag("approvals.history.loadingMore"),
+                        )
                     }
                 }
             }

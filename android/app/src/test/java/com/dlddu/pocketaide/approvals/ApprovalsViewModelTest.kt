@@ -3,6 +3,7 @@ package com.dlddu.pocketaide.approvals
 import com.dlddu.pocketaide.api.ApiClient
 import com.dlddu.pocketaide.auth.InMemoryTokenStore
 import com.dlddu.pocketaide.auth.TokenBundle
+import com.dlddu.pocketaide.commitstatus.CommitStatusRequest
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -86,6 +87,33 @@ class ApprovalsViewModelTest {
         assertEquals("/api/approvals/apr_9", server.takeRequest().path)
         val destination = vm.state.value.destination as ApprovalDestination.Detail
         assertEquals("apr_9", destination.item.id)
+    }
+
+    private fun commitStatusJson(id: String) =
+        """{"id":"$id","status":"PENDING","owner":"dlddu","repo":"pocket-aide","sha":"0123456789abcdef0123456789abcdef01234567",""" +
+            """"state":"success","context":"review/manual-approval","created_at":1}"""
+
+    @Test
+    fun commitStatusPushReplacesTheApprovalDetailThatWasOpen() = runTest {
+        val vm = ApprovalsViewModel(api())
+        vm.navigate(ApprovalDestination.Detail(ApprovalsJson.decode(approvalJson("a"))))
+        server.enqueue(MockResponse().setBody(commitStatusJson("csr_1")))
+
+        vm.performOpenCommitStatus("csr_1")
+
+        assertEquals("/api/commit-status-requests/csr_1", server.takeRequest().path)
+        val destination = vm.state.value.destination as ApprovalDestination.CommitStatusDetail
+        assertEquals("csr_1", destination.item.id)
+        assertEquals(ApprovalDestination.Pending, destination.back)
+    }
+
+    @Test
+    fun commitStatusOpenedFromHistoryGoesBackToThatHistory() {
+        val item = CommitStatusRequest(id = "c", owner = "o", repo = "r", sha = "s", state = "success", context = "review/x", createdAt = 1)
+        val history = ApprovalDestination.History(ApprovalHistoryKind.COMMIT_STATUS)
+
+        assertEquals(history, ApprovalDestination.CommitStatusDetail(item, back = history).back)
+        assertEquals(ApprovalDestination.Pending, history.back)
     }
 
     @Test

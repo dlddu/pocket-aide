@@ -125,10 +125,11 @@ public enum CommitStatusFormatting {
     }
 
     public static func pendingHeader(_ count: Int) -> String {
-        "대기 · \(count)건"
+        "커밋 상태 · \(count)건"
     }
 
-    public static let historyHeader = "최근 처리"
+    public static let historyHeader = "최근 30건"
+    public static let emptyHistory = "처리한 커밋 상태가 없습니다"
 
     public static func confirmTitle(_ decision: ApprovalDecision) -> String {
         decision == .approve ? "커밋 상태를 기록할까요?" : "거절할까요?"

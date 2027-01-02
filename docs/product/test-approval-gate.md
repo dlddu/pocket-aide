@@ -19,7 +19,7 @@
 - AC16: 호출자의 단순 푸시 알림 (PRD-12)
 - AC17: 알림 기록 (PRD-12)
 - AC18: 호출자의 커밋 상태 요청 (PRD-12)
-- AC19: 커밋 상태 탭 (PRD-12)
+- AC19: 승인 탭의 커밋 상태 (PRD-12)
 - AC20: 승인하면 GitHub 에 기록하고, 거절하면 아무것도 쓰지 않는다 (PRD-12)
 - AC21: 신규 커밋 상태 요청 푸시와 알림 액션 (PRD-12)
 - AC22: 호출자의 채팅 접속 상태 조회 (PRD-12)
@@ -284,7 +284,7 @@
   - 5단계: 배너가 사라진다.
   - `자동 거절`도 같은 절차로 `REJECTED`·「자동 거절」이 된다.
 - **검증 AC**: AC9
-- **구현 상태**: 구현됨 — 1단계: 승인 탭 머리의 설정 버튼으로 연 「승인 게이트 설정」의 「자동 응답 모드」 섹션에서 「없음 — 알림으로 받기」·「자동 승인」·「자동 거절」 중 하나를 고르면 서버(`PATCH /api/approval-settings`, 사용자 단위 — 마이그레이션 `0013_approval_settings`)에 저장된다. 2단계: 자동 모드가 켜져 있으면 승인 탭 머리에 「자동 응답 <모드>」가, 대기 목록 위에 「자동 승인 모드가 켜져 있습니다. 새 요청은 알림 없이 바로 승인됩니다.」 배너와 「끄기」 버튼이 보인다. 모드 변경은 기존 `PENDING` 요청을 건드리지 않는다. 3단계: 자동 모드에서 호출자 키로 만든 요청은 생성 응답부터 `APPROVED`(자동 거절이면 `REJECTED`)이고, 푸시를 보내지 않는다. 4단계: 이력에 「자동 승인」「자동 거절」로 남는다(`decision_mode` `auto`). 5단계: 배너의 「끄기」나 설정의 「없음」으로 되돌리면 배너가 사라진다.
+- **구현 상태**: 구현됨 — 1단계: 승인 탭 머리의 설정 버튼으로 연 「승인 게이트 설정」의 「자동 응답 모드」 섹션에서 「없음 — 알림으로 받기」·「자동 승인」·「자동 거절」 중 하나를 고르면 서버(`PATCH /api/approval-settings`, 사용자 단위 — 마이그레이션 `0013_approval_settings`)에 저장된다. 2단계: 자동 모드가 켜져 있으면 승인 탭 머리에 「자동 응답 <모드>」가, 대기 목록 위에 「자동 승인 모드가 켜져 있습니다. 새 승인 요청은 알림 없이 바로 승인됩니다. 커밋 상태는 직접 결정합니다.」 배너와 「끄기」 버튼이 보인다. 모드 변경은 기존 `PENDING` 요청을 건드리지 않는다. 3단계: 자동 모드에서 호출자 키로 만든 요청은 생성 응답부터 `APPROVED`(자동 거절이면 `REJECTED`)이고, 푸시를 보내지 않는다. 4단계: 이력에 「자동 승인」「자동 거절」로 남는다(`decision_mode` `auto`). 5단계: 배너의 「끄기」나 설정의 「없음」으로 되돌리면 배너가 사라진다.
 - **관련 코드 테스트**: `android/app/src/androidTest/java/com/dlddu/pocketaide/e2e/ApprovalAutoResponseTest.kt`(CI E2E — 안드로이드 계측), `ios/PocketAideTests/ApprovalAutoResponseUITests.swift`, `ios/PocketAideUnitTests/ApprovalsTests.swift` — `testAutoResponseSettingsRoundTripAndCopy`, `backend/internal/handlers/approval_auto_response_test.go` — `TestApprovalSettingsDefaultUpdateAndValidation`, `TestApprovalAutoResponseProcessesNewRequestsWithoutPushOrRetroaction`
 
 
@@ -464,32 +464,32 @@
 - **기대 결과**:
   - 1단계: 응답이 결정을 기다리지 않고 201 `{id, status: "PENDING", createdAt}` 으로 돌아온다(자동 승인 모드여도 `PENDING`).
   - 2단계: `review/manual-approval` status 가 없다.
-  - 3단계: 모두 400, 커밋 상태 탭에 새 요청이 없고 푸시도 없다.
+  - 3단계: 모두 400, 승인 탭의 커밋 상태에 새 요청이 없고 푸시도 없다.
   - 4단계: 401.
 - **검증 AC**: AC18, AC2, AC13, AC15
 - **구현 상태**: 구현됨 — 서버: `POST /api/external/commit-status-requests`(호출자 미들웨어 뒤, `commitstatus.Validate` 로 GitHub 형식 검증 후 `commit_status_requests` 에 `PENDING` 저장 → 201, 자동 응답 모드 미적용).
 - **관련 코드 테스트**: `backend/internal/handlers/commit_status_requests_test.go` — `TestCommitStatusRequestIsStoredAndReturnsAtOnce`·`TestCommitStatusRequestRefusesWhatGitHubWouldRefuse`
 
 
-### 시나리오 23: 커밋 상태 탭에서 요청을 보고 승인하면 GitHub 에 그대로 기록된다
-- **사전 조건**: 시나리오 22 의 1단계 요청 R1 이 대기 중. 서버에 PocketAide GitHub App 이 설정돼 있고 `dlddu/pocket-aide` 에 설치돼 있다.
+### 시나리오 23: 승인 탭에서 커밋 상태 요청을 보고 승인하면 GitHub 에 그대로 기록된다
+- **사전 조건**: 시나리오 22 의 1단계 요청 R1 이 대기 중이고 승인 요청은 없다. 서버에 PocketAide GitHub App 이 설정돼 있고 `dlddu/pocket-aide` 에 설치돼 있다.
 - **실행 단계**:
-  1. 「더 보기」를 연다.
-  2. 「커밋 상태」를 열고 R1 행을 누른다.
+  1. 하단 탭 바와 「더 보기」를 본다.
+  2. 승인 탭을 열고 「커밋 상태 · 1건」 섹션의 R1 행을 누른다.
   3. 「승인」 → 확인 다이얼로그에서 「승인」.
   4. GitHub 에서 커밋 `H` 의 status 를 본다.
-  5. 목록으로 돌아간다.
-  6. 사용자 B로 로그인해 커밋 상태 탭을 연다.
+  5. 목록으로 돌아간 뒤 처리 이력에서 「커밋 상태」를 고르고, R1 행을 눌렀다가 뒤로 간다.
+  6. 사용자 B로 로그인해 승인 탭과 처리 이력의 「커밋 상태」를 연다.
 - **기대 결과**:
-  - 1단계: 「커밋 상태」 항목에 배지 1.
+  - 1단계: 승인 탭 배지 1. 「더 보기」에 「커밋 상태」 항목이 없다.
   - 2단계: 행에 「homelab-k3s-mcp」, 「review/manual-approval → success」, 「dlddu/pocket-aide@<H 앞 7자>」, 요청 주체가 보인다. 상세에 저장소·전체 SHA·context·state·설명·링크·「에이전트 설명 · 검증되지 않음」 섹션이 보인다.
   - 3단계: 상세 상태가 「승인됨 — 기록함」, GitHub status id 와 처리 시각이 보이고 결정 버튼이 사라진다.
   - 4단계: `review/manual-approval` = success, description 「수동 승인」, target_url 이 PR URL 이고 작성자가 PocketAide App 이다.
-  - 5단계: 대기 목록이 비어 「기록을 기다리는 커밋 상태가 없습니다」가 보이고 「최근 처리」에 R1 이 있다. 배지가 사라진다.
+  - 5단계: 대기 목록이 비어 「대기 중인 승인 요청이 없습니다」가 보이고 배지가 사라진다. 처리 이력의 「커밋 상태」에 R1 이 있고, R1 상세에서 뒤로 가면 그 이력으로 돌아온다.
   - 6단계: R1 이 보이지 않는다.
 - **검증 AC**: AC19, AC20
-- **구현 상태**: 구현됨 — 서버: `GET /api/commit-status-requests`(대기 + 최근 처리 30건)·`GET /{id}`·`POST /{id}/approve`(`commitstatus.App` — 저장소 설치 조회 → `repositories=[repo]`·`statuses: write` 토큰 → status 기록 → 토큰 폐기)·`POST /{id}/reject`. 앱: iOS `CommitStatusRequestsView`·`CommitStatusDetailView`(탭 「커밋 상태」), Android `CommitStatusScreen`(「더 보기」 → 「커밋 상태」, 「더 보기」 탭 배지). 4단계의 실제 GitHub 기록은 `EXT`.
-- **관련 코드 테스트**: `backend/internal/handlers/commit_status_requests_test.go` — `TestCommitStatusApprovalWritesExactlyWhatWasFiled`·`TestCommitStatusConcurrentApprovalsWriteOnce`, `backend/internal/commitstatus/github_test.go` — `TestAppWritesStatusWithARepoScopedStatusesToken`, `android/app/src/test/java/com/dlddu/pocketaide/commitstatus/CommitStatusViewModelTest.kt`, `ios/PocketAideUnitTests/CommitStatusRequestsTests.swift`
+- **구현 상태**: 구현됨 — 서버: `GET /api/commit-status-requests`(대기 + 최근 처리 30건)·`GET /{id}`·`POST /{id}/approve`(`commitstatus.App` — 저장소 설치 조회 → `repositories=[repo]`·`statuses: write` 토큰 → status 기록 → 토큰 폐기)·`POST /{id}/reject`. 앱: iOS `ApprovalsView`·`ApprovalHistoryView`·`CommitStatusDetailView`, Android `ApprovalsScreen`·`ApprovalHistoryScreen`·`CommitStatusDetailScreen`(승인 탭 섹션 · 처리 이력 전환 · 승인 탭 합산 배지, 2027-01-02). 4단계의 실제 GitHub 기록은 `EXT`.
+- **관련 코드 테스트**: `backend/internal/handlers/commit_status_requests_test.go` — `TestCommitStatusApprovalWritesExactlyWhatWasFiled`·`TestCommitStatusConcurrentApprovalsWriteOnce`, `backend/internal/commitstatus/github_test.go` — `TestAppWritesStatusWithARepoScopedStatusesToken`, `android/app/src/test/java/com/dlddu/pocketaide/commitstatus/CommitStatusViewModelTest.kt`, `android/app/src/test/java/com/dlddu/pocketaide/approvals/ApprovalsViewModelTest.kt` — `commitStatusOpenedFromHistoryGoesBackToThatHistory`, `android/app/src/androidTest/java/com/dlddu/pocketaide/approvals/ApprovalsCommitStatusSectionTest.kt`, `ios/PocketAideUnitTests/CommitStatusRequestsTests.swift`
 
 
 ### 시나리오 24: GitHub 기록이 실패하면 대기로 남고, 거절하면 아무것도 쓰지 않는다
@@ -518,12 +518,12 @@
   4. 호출자가 R7 을 만들고, 알림의 「승인」을 누른다.
 - **기대 결과**:
   - 1단계: 「커밋 상태 요청 · homelab-k3s-mcp」 제목, `review/manual-approval → success` / `dlddu/pocket-aide@<짧은 SHA>` / 요청 주체 본문의 알림이 온다.
-  - 2단계: 앱이 커밋 상태 탭에서 R5 의 상세를 연다.
+  - 2단계: 앱이 승인 탭에서 R5 의 상세를 연다. 다른 승인 요청의 상세가 열려 있었어도 R5 로 바뀐다.
   - 3단계: 앱을 열지 않고 R6 이 「거절됨」이 되고, 알림이 결과 문구로 바뀐다(Android 는 사라진다).
   - 4단계: 잠금 해제를 요구한 뒤 R7 이 기록되고 「승인됨 — 기록함」이 된다.
 - **검증 AC**: AC21, AC20
 - **구현 상태**: 구현됨 — 서버: `commitstatuspush`(카테고리 `COMMIT_STATUS_REQUEST`, 데이터 `kind`·`commit_status_request_id`, FCM 승인 채널·데이터 전용). 앱: iOS 알림 카테고리·액션(`CommitStatusNotificationAction`, 승인 `.authenticationRequired`)과 딥링크 `pocketaide://commit-status?id=`, Android `CommitStatusActionReceiver`(승인 잠금 해제 요구)·`PushDeepLink.CommitStatusRequest`. 실기기 도달·잠금 해제는 `EXT`.
-- **관련 코드 테스트**: `backend/internal/commitstatuspush/notifier_test.go` — `TestSendGoesToEveryOwnerDeviceWithDecisionCategory`, `android/app/src/test/java/com/dlddu/pocketaide/push/PushDeepLinkTest.kt` — `commitStatusRequestRoutesToCommitStatusTab`, `ios/PocketAideUnitTests/CommitStatusRequestsTests.swift` — `testPushOpensTheRequestAndCarriesLockScreenActions`·`testResultNoticeCoversEveryOutcome`
+- **관련 코드 테스트**: `backend/internal/commitstatuspush/notifier_test.go` — `TestSendGoesToEveryOwnerDeviceWithDecisionCategory`, `android/app/src/test/java/com/dlddu/pocketaide/push/PushDeepLinkTest.kt` — `commitStatusRequestRoutesToApprovalTab`, `android/app/src/test/java/com/dlddu/pocketaide/approvals/ApprovalsViewModelTest.kt` — `commitStatusPushReplacesTheApprovalDetailThatWasOpen`, `ios/PocketAideUnitTests/CommitStatusRequestsTests.swift` — `testPushOpensTheRequestAndCarriesLockScreenActions`·`testResultNoticeCoversEveryOutcome`
 
 ### 시나리오 26: 에이전트가 「지금 채팅을 보고 있는지」를 묻고, 떠나면 그 답이 바뀐다
 - **사전 조건**: 사용자 A가 SA 호출자 `homelab-k3s-mcp`(AC15)를 등록했고, 사용자 B도 자기 호출자 키를 하나 갖고 있다.

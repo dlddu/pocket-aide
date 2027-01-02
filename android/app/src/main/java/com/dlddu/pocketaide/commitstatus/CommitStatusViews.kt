@@ -1,6 +1,5 @@
 package com.dlddu.pocketaide.commitstatus
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -16,20 +14,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,11 +34,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dlddu.pocketaide.api.ApiClient
@@ -61,174 +46,12 @@ import com.dlddu.pocketaide.approvals.ApprovalDecision
 import com.dlddu.pocketaide.approvals.ApprovalErrorBanner
 import com.dlddu.pocketaide.approvals.ApprovalFormatting
 import com.dlddu.pocketaide.approvals.ApprovalMetrics
-import com.dlddu.pocketaide.approvals.ApprovalSectionHeader
 import com.dlddu.pocketaide.approvals.CallerChip
-import com.dlddu.pocketaide.approvals.CountBadge
 import com.dlddu.pocketaide.approvals.monoStyle
 import com.dlddu.pocketaide.designsystem.DesignTokens
-import com.dlddu.pocketaide.designsystem.components.AreaLabel
-
-private val HEADER_DOT_SIZE = 8.dp
 
 @Composable
-fun CommitStatusScreen(
-    viewModel: CommitStatusViewModel,
-    openedRequestId: String? = null,
-    onOpenedRequestConsumed: () -> Unit = {},
-) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    val opened = state.opened
-
-    LaunchedEffect(opened == null) { if (opened == null) viewModel.load() }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.load() }
-    LaunchedEffect(openedRequestId) {
-        val id = openedRequestId ?: return@LaunchedEffect
-        onOpenedRequestConsumed()
-        viewModel.open(id)
-    }
-    BackHandler(enabled = opened != null) { viewModel.show(null) }
-
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(DesignTokens.Colors.surface(APPROVAL_AREA)),
-    ) {
-        if (opened == null) {
-            RequestList(state = state, viewModel = viewModel)
-        } else {
-            CommitStatusDetail(item = opened, api = viewModel.api, onBack = { viewModel.show(null) })
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun RequestList(state: CommitStatusUiState, viewModel: CommitStatusViewModel) {
-    val area = APPROVAL_AREA
-    val now = System.currentTimeMillis()
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(
-                    start = DesignTokens.Spacing.xl,
-                    end = DesignTokens.Spacing.xl,
-                    top = DesignTokens.Spacing.md,
-                    bottom = DesignTokens.Spacing.md,
-                ),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ApprovalMetrics.rowSpacing)) {
-                AreaLabel(area = area, text = "COMMIT · STATUS", showsDot = true, dotSize = HEADER_DOT_SIZE)
-                Text(
-                    "커밋 상태",
-                    style = DesignTokens.Typography.style(ApprovalMetrics.headerTitleSize, FontWeight.Bold),
-                    color = DesignTokens.Colors.ink(area),
-                    modifier = Modifier.testTag("commitStatus.title"),
-                )
-            }
-            CountBadge(count = state.pendingCount, label = "대기", countTag = "commitStatus.pending.count")
-        }
-        PullToRefreshBox(
-            isRefreshing = state.isRefreshing,
-            onRefresh = viewModel::refresh,
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            LazyColumn(
-                Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = DesignTokens.Spacing.xl,
-                    end = DesignTokens.Spacing.xl,
-                    bottom = DesignTokens.Spacing.xxl,
-                ),
-                verticalArrangement = Arrangement.spacedBy(ApprovalMetrics.rowGap * 2),
-            ) {
-                state.errorMessage?.let { message ->
-                    item(key = "error") {
-                        ApprovalErrorBanner(
-                            title = "커밋 상태 요청을 불러오지 못했습니다",
-                            message = message,
-                            bannerTag = "commitStatus.error.banner",
-                            retryTag = "commitStatus.error.retry",
-                            onRetry = viewModel::load,
-                        )
-                    }
-                }
-                if (state.items.isEmpty()) {
-                    item(key = "empty") {
-                        EmptyState(isLoading = state.isLoading || (!state.hasLoaded && state.errorMessage == null), showsMessage = state.errorMessage == null)
-                    }
-                } else {
-                    item(key = "pending") {
-                        ApprovalSectionHeader(
-                            title = CommitStatusFormatting.pendingHeader(state.pendingCount),
-                            tint = DesignTokens.Colors.accent(area),
-                            tag = "commitStatus.section.pending",
-                        )
-                    }
-                    items(state.items, key = { it.id }) { item ->
-                        RequestRow(item = item, nowMillis = now, onClick = { viewModel.show(item) })
-                    }
-                }
-                if (state.history.isNotEmpty()) {
-                    item(key = "history") {
-                        ApprovalSectionHeader(
-                            title = CommitStatusFormatting.HISTORY_HEADER,
-                            tint = DesignTokens.Colors.accent(area),
-                            tag = "commitStatus.section.history",
-                        )
-                    }
-                    items(state.history, key = { "h-${it.id}" }) { item ->
-                        RequestRow(item = item, nowMillis = now, onClick = { viewModel.show(item) })
-                    }
-                }
-            }
-            if (state.isLoading && state.items.isNotEmpty() && !state.isRefreshing) {
-                CircularProgressIndicator(
-                    color = DesignTokens.Colors.accent(area),
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = DesignTokens.Spacing.xs)
-                        .size(ApprovalMetrics.iconSize),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun EmptyState(isLoading: Boolean, showsMessage: Boolean) {
-    val area = APPROVAL_AREA
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(vertical = DesignTokens.Spacing.xxl)
-            .testTag("commitStatus.empty"),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
-    ) {
-        if (isLoading) {
-            CircularProgressIndicator(color = DesignTokens.Colors.accent(area))
-        } else if (showsMessage) {
-            Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = DesignTokens.Colors.accent(area))
-            Text(
-                "기록을 기다리는 커밋 상태가 없습니다",
-                style = DesignTokens.Typography.style(DesignTokens.Typography.bodySm, FontWeight.SemiBold),
-                color = DesignTokens.Colors.ink(area),
-            )
-            Text(
-                "에이전트가 커밋 상태를 요청하면 여기에 쌓이고 알림이 옵니다.",
-                style = DesignTokens.Typography.style(DesignTokens.Typography.captionXs),
-                color = DesignTokens.Colors.ink(area).copy(alpha = ApprovalMetrics.SECONDARY_OPACITY),
-                textAlign = TextAlign.Center,
-            )
-        }
-    }
-}
-
-@Composable
-private fun RequestRow(item: CommitStatusRequest, nowMillis: Long, onClick: () -> Unit) {
+internal fun CommitStatusRow(item: CommitStatusRequest, nowMillis: Long, onClick: () -> Unit) {
     val area = APPROVAL_AREA
     val ink = DesignTokens.Colors.ink(area)
     val accent = DesignTokens.Colors.accent(area)
@@ -298,7 +121,7 @@ private fun RequestRow(item: CommitStatusRequest, nowMillis: Long, onClick: () -
 }
 
 @Composable
-private fun CommitStatusDetail(item: CommitStatusRequest, api: ApiClient, onBack: () -> Unit) {
+internal fun CommitStatusDetailScreen(item: CommitStatusRequest, api: ApiClient, onBack: () -> Unit) {
     val viewModel: CommitStatusDetailViewModel = viewModel(key = "commitStatus.detail.${item.id}") {
         CommitStatusDetailViewModel(item, api)
     }

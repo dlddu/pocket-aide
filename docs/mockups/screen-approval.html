@@ -66,7 +66,7 @@
         <div class="flex items-center gap-2">
           <!-- 대기 요청 수 — AC5 -->
           <div class="flex flex-col items-center justify-center px-2.5 py-1 bg-[var(--accent)] text-white rounded-md">
-            <span class="text-[15px] font-bold leading-none stamp">3</span>
+            <span class="text-[15px] font-bold leading-none stamp">4</span>
             <span class="text-[8px] font-bold uppercase tracking-wider stamp mt-0.5">대기</span>
           </div>
           <!-- 이력 — AC8 -->
@@ -84,7 +84,7 @@
     <main class="absolute top-[170px] bottom-[88px] inset-x-0 overflow-y-auto scroll px-5 pt-3 pb-6">
       <div class="mb-2 mt-1 flex items-center gap-2">
         <div class="w-1 h-3 bg-[var(--accent)]"></div>
-        <h2 class="text-[11px] font-bold tracking-wide stamp uppercase text-[var(--accent)]">대기 · 3건</h2>
+        <h2 class="text-[11px] font-bold tracking-wide stamp uppercase text-[var(--accent)]">승인 요청 · 3건</h2>
         <div class="flex-1 h-px bg-[var(--rule)]"></div>
       </div>
         <div class="bg-white border border-[var(--rule)] border-l-[3px] border-l-[var(--accent)] rounded-md px-3.5 py-3 mb-2.5">
@@ -102,6 +102,18 @@
           <div class="text-[13.5px] font-semibold mt-1.5 leading-snug">세션 sp-7 의 git push --force 허용</div>
           <div class="text-[11px] text-stone-500 mt-0.5">session-platform agent · 어제 18:02</div>
         </div>
+      <!-- 커밋 상태 — AC19: 만료가 없어 승인 요청 아래에 선다. 행 = 보낸 키 · context → state · owner/repo@짧은 SHA · 요청 주체 -->
+      <div class="mb-2 mt-4 flex items-center gap-2">
+        <div class="w-1 h-3 bg-[var(--accent)]"></div>
+        <h2 class="text-[11px] font-bold tracking-wide stamp uppercase text-[var(--accent)]">커밋 상태 · 1건</h2>
+        <div class="flex-1 h-px bg-[var(--rule)]"></div>
+      </div>
+        <div class="bg-white border border-[var(--rule)] border-l-[3px] border-l-[var(--accent)] rounded-md px-3.5 py-3 mb-2.5">
+          <div class="flex items-center justify-between"><span class="stamp text-[10.5px] font-bold px-2 py-0.5 rounded-[2px] bg-[var(--soft)] text-[var(--accent-strong)]">k3s-mcp</span><span class="stamp text-[10.5px] text-[var(--accent)] font-bold">09:38</span></div>
+          <div class="text-[13.5px] font-semibold mt-1.5 leading-snug">review/manual-approval → success</div>
+          <div class="text-[11px] mt-0.5 stamp">dlddu/pocket-aide@0ca2455</div>
+          <div class="text-[11px] text-stone-500 mt-0.5">Claude Code 세션 — PR 검토</div>
+        </div>
     </main>
 
     <!-- tab bar — 하단 노출 구성(tokens.md §7, 2026-12-17 개정): 승인 탭(둘째 칸) 활성, 배지 = 대기 요청 수(§1.11 강조색) -->
@@ -111,7 +123,7 @@
         <span class="text-[10px] font-medium">채팅</span>
       </button>
       <button class="text-[var(--accent)] flex flex-col items-center gap-0.5 py-1 px-1 relative">
-        <span class="absolute -top-0.5 right-1 min-w-[16px] h-4 px-1 rounded-full bg-[var(--accent)] text-[9px] text-white grid place-items-center font-bold stamp">3</span>
+        <span class="absolute -top-0.5 right-1 min-w-[16px] h-4 px-1 rounded-full bg-[var(--accent)] text-[9px] text-white grid place-items-center font-bold stamp">4</span>
         <svg width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
         <span class="text-[10px] font-bold">승인</span>
       </button>
@@ -379,6 +391,11 @@
     </header>
 
     <main class="absolute top-[170px] bottom-[88px] inset-x-0 overflow-y-auto scroll px-5 pt-3 pb-6">
+      <!-- 이력 종류 전환 — FilterPills 단일 활성(components.md §4), AC8·AC19 -->
+      <div class="flex gap-2 mb-3">
+        <button class="flex-1 py-3 rounded-full text-[12px] font-semibold bg-[var(--soft)] text-[var(--ink)] border" style="border-color:color-mix(in srgb, var(--accent) 40%, transparent)">승인 요청</button>
+        <button class="flex-1 py-3 rounded-full text-[12px] font-medium border border-[var(--rule)] text-stone-500">커밋 상태</button>
+      </div>
       <div class="mb-2 mt-1 flex items-center gap-2">
         <div class="w-1 h-3 bg-stone-400"></div>
         <h2 class="text-[11px] font-bold tracking-wide stamp uppercase text-stone-400">처리 이력</h2>
@@ -686,12 +703,12 @@
     <main class="absolute top-[170px] bottom-[88px] inset-x-0 overflow-y-auto scroll px-5 pt-3 pb-6">
       <div class="flex items-center gap-2.5 px-3 py-2.5 mb-3 rounded-md border border-[var(--accent)] bg-[var(--soft)]">
         <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" class="text-[var(--accent)] shrink-0"><path d="M12 9v4M12 17h.01"/><circle cx="12" cy="12" r="9"/></svg>
-        <div class="flex-1 text-[12px] leading-snug"><b>자동 거절 모드가 켜져 있습니다.</b> 새 요청은 알림 없이 바로 거절됩니다.</div>
+        <div class="flex-1 text-[12px] leading-snug"><b>자동 거절 모드가 켜져 있습니다.</b> 새 승인 요청은 알림 없이 바로 거절됩니다. 커밋 상태는 직접 결정합니다.</div>
         <button class="stamp text-[11px] font-bold text-[var(--accent)] shrink-0">끄기</button>
       </div>
       <div class="mb-2 mt-1 flex items-center gap-2">
         <div class="w-1 h-3 bg-[var(--accent)]"></div>
-        <h2 class="text-[11px] font-bold tracking-wide stamp uppercase text-[var(--accent)]">대기 · 1건</h2>
+        <h2 class="text-[11px] font-bold tracking-wide stamp uppercase text-[var(--accent)]">승인 요청 · 1건</h2>
         <div class="flex-1 h-px bg-[var(--rule)]"></div>
       </div>
         <div class="bg-white border border-[var(--rule)] border-l-[3px] border-l-[var(--accent)] rounded-md px-3.5 py-3 mb-2.5">
@@ -1474,6 +1491,6 @@
     </div>
   </div>
 
-  <p class="text-stone-500 text-xs max-w-md text-center leading-relaxed">PRD-12 · AC5 대기 목록·배지, AC6 상세·카운트다운, AC7 확인 후 결정, AC8 처리 이력(처리 방식), AC9 자동 응답 모드·배너, AC12 빈 상태, AC13 호출자 키 발급(원문 1회), AC14 폐기·폐기된 키 경고, AC15 k8s 서비스 어카운트 호출자 등록. 잠금 화면·푸시(AC10·AC11)는 여정 mockup <code>JRN-approval-push-to-decision</code>.</p>
+  <p class="text-stone-500 text-xs max-w-md text-center leading-relaxed">PRD-12 · AC5 대기 목록·배지, AC6 상세·카운트다운, AC7 확인 후 결정, AC8 처리 이력(처리 방식), AC9 자동 응답 모드·배너, AC12 빈 상태, AC13 호출자 키 발급(원문 1회), AC14 폐기·폐기된 키 경고, AC15 k8s 서비스 어카운트 호출자 등록, AC19 커밋 상태 섹션·이력 전환. 잠금 화면·푸시(AC10·AC11)는 여정 mockup <code>JRN-approval-push-to-decision</code>.</p>
 </body>
 </html>

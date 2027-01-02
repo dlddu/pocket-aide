@@ -106,8 +106,8 @@ public enum ApprovalAutoResponse: String, Codable, CaseIterable, Identifiable, S
     public var outcomeNotice: String {
         switch self {
         case .off: return "새 요청은 알림으로 받습니다."
-        case .autoApprove: return "새 요청은 알림 없이 바로 승인됩니다."
-        case .autoReject: return "새 요청은 알림 없이 바로 거절됩니다."
+        case .autoApprove: return "새 승인 요청은 알림 없이 바로 승인됩니다. 커밋 상태는 직접 결정합니다."
+        case .autoReject: return "새 승인 요청은 알림 없이 바로 거절됩니다. 커밋 상태는 직접 결정합니다."
         }
     }
 }
@@ -175,7 +175,7 @@ public enum ApprovalFormatting {
     }
 
     public static func pendingHeader(_ count: Int) -> String {
-        "대기 · \(count)건"
+        "승인 요청 · \(count)건"
     }
 
     public static func countdown(expiresAt: Int64, now: Date = Date()) -> String {

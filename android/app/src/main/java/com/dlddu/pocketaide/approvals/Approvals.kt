@@ -68,8 +68,8 @@ enum class ApprovalAutoResponse(val wire: String, val label: String) {
     val outcomeNotice: String
         get() = when (this) {
             OFF -> "새 요청은 알림으로 받습니다."
-            AUTO_APPROVE -> "새 요청은 알림 없이 바로 승인됩니다."
-            AUTO_REJECT -> "새 요청은 알림 없이 바로 거절됩니다."
+            AUTO_APPROVE -> "새 승인 요청은 알림 없이 바로 승인됩니다. 커밋 상태는 직접 결정합니다."
+            AUTO_REJECT -> "새 승인 요청은 알림 없이 바로 거절됩니다. 커밋 상태는 직접 결정합니다."
         }
 }
 
@@ -130,7 +130,7 @@ object ApprovalFormatting {
 
     fun agentReason(item: ApprovalRequest): String? = item.reason.orEmpty().trim().ifEmpty { null }
 
-    fun pendingHeader(count: Int): String = "대기 · ${count}건"
+    fun pendingHeader(count: Int): String = "승인 요청 · ${count}건"
 
     fun statusLabel(status: ApprovalStatus): String = when (status) {
         ApprovalStatus.PENDING -> "대기 중"

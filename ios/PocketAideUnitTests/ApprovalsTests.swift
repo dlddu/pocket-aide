@@ -85,7 +85,7 @@ final class ApprovalsTests: XCTestCase {
     func testSummaryUsesFirstNonEmptyLine() {
         XCTAssertEqual(ApprovalFormatting.summary(of: "\n  deployment/dear-baby-api 삭제 \n상세"), "deployment/dear-baby-api 삭제")
         XCTAssertEqual(ApprovalFormatting.summary(of: "한 줄"), "한 줄")
-        XCTAssertEqual(ApprovalFormatting.pendingHeader(3), "대기 · 3건")
+        XCTAssertEqual(ApprovalFormatting.pendingHeader(3), "승인 요청 · 3건")
     }
 
     func testDecodesDecisionModeAndConflictBody() throws {
@@ -154,7 +154,7 @@ final class ApprovalsTests: XCTestCase {
         XCTAssertEqual(ApprovalAutoResponse.autoApprove.bannerTitle, "자동 승인 모드가 켜져 있습니다.")
         XCTAssertEqual(ApprovalAutoResponse.autoReject.bannerTitle, "자동 거절 모드가 켜져 있습니다.")
         XCTAssertEqual(ApprovalAutoResponse.off.outcomeNotice, "새 요청은 알림으로 받습니다.")
-        XCTAssertEqual(ApprovalAutoResponse.autoReject.outcomeNotice, "새 요청은 알림 없이 바로 거절됩니다.")
-        XCTAssertEqual(ApprovalAutoResponse.autoApprove.outcomeNotice, "새 요청은 알림 없이 바로 승인됩니다.")
+        XCTAssertEqual(ApprovalAutoResponse.autoReject.outcomeNotice, "새 승인 요청은 알림 없이 바로 거절됩니다. 커밋 상태는 직접 결정합니다.")
+        XCTAssertEqual(ApprovalAutoResponse.autoApprove.outcomeNotice, "새 승인 요청은 알림 없이 바로 승인됩니다. 커밋 상태는 직접 결정합니다.")
     }
 }

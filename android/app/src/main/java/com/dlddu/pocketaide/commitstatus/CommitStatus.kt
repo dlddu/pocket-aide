@@ -57,7 +57,8 @@ sealed interface CommitStatusDecisionOutcome {
 object CommitStatusFormatting {
     const val FAILED_DECISION_NOTICE = "결정되지 않았습니다. 연결을 확인한 뒤 다시 시도하세요"
     const val UNAVAILABLE_NOTICE = "커밋 상태를 쓸 GitHub App 이 설정되지 않아 승인할 수 없습니다"
-    const val HISTORY_HEADER = "최근 처리"
+    const val HISTORY_HEADER = "최근 30건"
+    const val EMPTY_HISTORY = "처리한 커밋 상태가 없습니다"
 
     fun title(item: CommitStatusRequest): String = "${item.context} → ${item.state}"
 
@@ -71,7 +72,7 @@ object CommitStatusFormatting {
         CommitStatusRequestStatus.REJECTED -> "거절됨"
     }
 
-    fun pendingHeader(count: Int): String = "대기 · ${count}건"
+    fun pendingHeader(count: Int): String = "커밋 상태 · ${count}건"
 
     fun confirmTitle(decision: ApprovalDecision): String =
         if (decision == ApprovalDecision.APPROVE) "커밋 상태를 기록할까요?" else "거절할까요?"

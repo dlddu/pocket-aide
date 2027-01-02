@@ -2,7 +2,6 @@ package com.dlddu.pocketaide.ui
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
-import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -28,20 +27,19 @@ enum class RootTab(val title: String, val icon: ImageVector, val area: Area) {
     Scratchpad("임시공간", Icons.Outlined.Description, Area.Scratchpad),
     Personal("개인", Icons.Outlined.Person, Area.Personal),
     Work("회사", Icons.Outlined.WorkOutline, Area.Work),
-    Routines("루틴", Icons.Outlined.Autorenew, Area.Routines),
-    CommitStatus("커밋 상태", Icons.Outlined.AccountTree, Area.PrMonitor);
+    Routines("루틴", Icons.Outlined.Autorenew, Area.Routines);
 
     val isInMore: Boolean get() = this in MORE_TABS
 
     companion object {
-        /** tokens.md §7 「하단 노출 개정 (알림 기록 넷째 칸, 2026-12-17)」 — 알림 기록이 넷째 칸, 다짐은 「더 보기」로. */
+        /** tokens.md §7 「커밋 상태 탭을 승인 탭에 통합 (2027-01-02)」 — 커밋 상태는 승인 탭의 섹션이라 탭이 없다. */
         val BOTTOM_TABS = listOf(Chat, Approval, Sessions, Notifications, More)
-        val MORE_TABS = listOf(Affirmations, PrMonitor, Scratchpad, Personal, Work, Routines, CommitStatus)
+        val MORE_TABS = listOf(Affirmations, PrMonitor, Scratchpad, Personal, Work, Routines)
 
         fun forDeepLink(link: PushDeepLink): RootTab = when (link) {
             is PushDeepLink.Approval -> Approval
             is PushDeepLink.ExternalNotification -> Notifications
-            is PushDeepLink.CommitStatusRequest -> CommitStatus
+            is PushDeepLink.CommitStatusRequest -> Approval
             is PushDeepLink.PrMonitorEvent -> PrMonitor
         }
     }

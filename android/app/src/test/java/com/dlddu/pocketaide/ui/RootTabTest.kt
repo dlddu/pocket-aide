@@ -6,7 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** tokens.md §7 「하단 노출 개정 (알림 기록 넷째 칸, 2026-12-17)」 의 탭 구성을 못으로 박는다. */
+/** tokens.md §7 「커밋 상태 탭을 승인 탭에 통합 (2027-01-02)」 의 탭 구성을 못으로 박는다. */
 class RootTabTest {
     @Test
     fun bottomBarShowsChatApprovalSessionsNotificationsAndMore() {
@@ -21,7 +21,7 @@ class RootTabTest {
         assertTrue("다짐 은 「더 보기」 안 탭이다", RootTab.Affirmations.isInMore)
         assertFalse("알림 기록 은 하단 탭이라 「더 보기」 에 중복으로 서지 않는다", RootTab.Notifications.isInMore)
         assertEquals(
-            listOf("다짐", "PR 모니터", "임시공간", "개인", "회사", "루틴", "커밋 상태"),
+            listOf("다짐", "PR 모니터", "임시공간", "개인", "회사", "루틴"),
             RootTab.MORE_TABS.map { it.title },
         )
     }
@@ -41,6 +41,6 @@ class RootTabTest {
         assertEquals(RootTab.Notifications, RootTab.forDeepLink(PushDeepLink.ExternalNotification(42)))
         assertEquals(RootTab.Approval, RootTab.forDeepLink(PushDeepLink.Approval("apr_1")))
         assertEquals(RootTab.PrMonitor, RootTab.forDeepLink(PushDeepLink.PrMonitorEvent(17)))
-        assertEquals(RootTab.CommitStatus, RootTab.forDeepLink(PushDeepLink.CommitStatusRequest("csr_1")))
+        assertEquals(RootTab.Approval, RootTab.forDeepLink(PushDeepLink.CommitStatusRequest("csr_1")))
     }
 }

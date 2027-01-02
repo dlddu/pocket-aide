@@ -6,10 +6,10 @@ struct ApprovalsView: View {
     @EnvironmentObject private var auth: AppAuthCoordinator
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var viewModel: ApprovalsViewModel
+    @ObservedObject var commitStatuses: CommitStatusRequestsViewModel
     @Binding var openedApprovalID: String?
-    @State private var path: [ApprovalRequest] = []
-    @State private var showsSettings = false
-    @State private var showsHistory = false
+    @Binding var openedCommitStatusID: String?
+    @State private var path: [ApprovalRoute] = []
 
     private static let area: DesignTokens.Area = .prMonitor
 
@@ -24,45 +24,53 @@ struct ApprovalsView: View {
             }
             .navigationTitle("승인")
             .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: ApprovalRequest.self) { item in
-                ApprovalDetailView(item: item, api: viewModel.api ?? auth.api)
-                    .id(item.id)
-            }
-            .navigationDestination(isPresented: $showsSettings) {
-                ApprovalKeysView(api: viewModel.api ?? auth.api)
-            }
-            .navigationDestination(isPresented: $showsHistory) {
-                ApprovalHistoryView(api: viewModel.api ?? auth.api)
-            }
+            .navigationDestination(for: ApprovalRoute.self, destination: destination)
         }
         .onChange(of: path) { _, newPath in
             if newPath.isEmpty {
-                Task { await viewModel.load() }
-            }
-        }
-        .onChange(of: showsSettings) { _, shown in
-            if !shown {
-                Task { await viewModel.load() }
-            }
-        }
-        .onChange(of: showsHistory) { _, shown in
-            if !shown {
-                Task { await viewModel.load() }
+                Task { await loadAll() }
+            } else if newPath.last == .history {
+                Task { await commitStatuses.load() }
             }
         }
         .task {
             if viewModel.api == nil, let api = auth.api {
                 viewModel.replaceAPI(api)
             }
-            await viewModel.load()
+            if commitStatuses.api == nil, let api = auth.api {
+                commitStatuses.replaceAPI(api)
+            }
+            await loadAll()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
-                Task { await viewModel.load() }
+                Task { await loadAll() }
             }
         }
-        .modifier(ApprovalDeepLinkOpener(openedApprovalID: $openedApprovalID, path: $path, showsSettings: $showsSettings, showsHistory: $showsHistory, api: viewModel.api ?? auth.api))
+        .modifier(ApprovalDeepLinkOpener(openedApprovalID: $openedApprovalID, openedCommitStatusID: $openedCommitStatusID, path: $path, api: viewModel.api ?? auth.api))
     }
+
+    @ViewBuilder
+    private func destination(_ route: ApprovalRoute) -> some View {
+        let api = viewModel.api ?? auth.api
+        switch route {
+        case .approval(let item):
+            ApprovalDetailView(item: item, api: api).id(item.id)
+        case .commitStatus(let item):
+            CommitStatusDetailView(item: item, api: api).id(item.id)
+        case .settings:
+            ApprovalKeysView(api: api)
+        case .history:
+            ApprovalHistoryView(api: api, commitStatuses: commitStatuses) { path.append(.commitStatus($0)) }
+        }
+    }
+
+    private func loadAll() async {
+        await viewModel.load()
+        await commitStatuses.load()
+    }
+
+    private var isEmpty: Bool { viewModel.items.isEmpty && commitStatuses.items.isEmpty }
 
     private var header: some View {
         HStack(alignment: .bottom) {
@@ -84,7 +92,7 @@ struct ApprovalsView: View {
             }
             Spacer()
             VStack(spacing: 2) {
-                Text("\(viewModel.pendingCount)")
+                Text("\(viewModel.pendingCount + commitStatuses.pendingCount)")
                     .font(.system(size: 15, weight: .bold, design: .monospaced))
                     .accessibilityIdentifier("approvals.pending.count")
                 Text("대기")
@@ -96,7 +104,7 @@ struct ApprovalsView: View {
             .background(DesignTokens.Color.accent(Self.area))
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             Button {
-                showsHistory = true
+                path.append(.history)
             } label: {
                 Image(systemName: "clock")
                     .font(.system(size: 15, weight: .semibold))
@@ -112,7 +120,7 @@ struct ApprovalsView: View {
             .accessibilityLabel("처리 이력")
             .accessibilityIdentifier("approvals.history.button")
             Button {
-                showsSettings = true
+                path.append(.settings)
             } label: {
                 Image(systemName: "gearshape")
                     .font(.system(size: 15, weight: .semibold))
@@ -136,7 +144,10 @@ struct ApprovalsView: View {
     private var list: some View {
         List {
             if let message = viewModel.errorMessage {
-                errorBanner(message)
+                ApprovalErrorBanner(title: "승인 요청을 불러오지 못했습니다", message: message, idPrefix: "approvals", area: Self.area) { await viewModel.load() }
+            }
+            if let message = commitStatuses.errorMessage {
+                ApprovalErrorBanner(title: "커밋 상태 요청을 불러오지 못했습니다", message: message, idPrefix: "commitStatus", area: Self.area) { await commitStatuses.load() }
             }
             if let title = viewModel.autoResponse.bannerTitle {
                 ApprovalAutoResponseBanner(title: title, notice: viewModel.autoResponse.outcomeNotice, area: Self.area) {
@@ -146,20 +157,27 @@ struct ApprovalsView: View {
                     }
                 }
             }
-            if viewModel.items.isEmpty {
+            if isEmpty {
                 emptyState
-            } else {
-                sectionHeader
+            }
+            if !viewModel.items.isEmpty {
+                ApprovalSectionHeader(title: ApprovalFormatting.pendingHeader(viewModel.pendingCount), idPrefix: "approvals", area: Self.area)
                 ForEach(viewModel.items) { item in
                     row(for: item)
+                }
+            }
+            if !commitStatuses.items.isEmpty {
+                ApprovalSectionHeader(title: CommitStatusFormatting.pendingHeader(commitStatuses.pendingCount), idPrefix: "commitStatus", area: Self.area)
+                ForEach(commitStatuses.items) { item in
+                    CommitStatusRow(item: item, area: Self.area) { path.append(.commitStatus(item)) }
                 }
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .refreshable { await viewModel.load() }
+        .refreshable { await loadAll() }
         .overlay(alignment: .top) {
-            if viewModel.isLoading && !viewModel.items.isEmpty {
+            if (viewModel.isLoading || commitStatuses.isLoading) && !isEmpty {
                 ProgressView()
                     .padding(.top, DesignTokens.Spacing.xs)
                     .accessibilityIdentifier("approvals.loading")
@@ -167,71 +185,20 @@ struct ApprovalsView: View {
         }
     }
 
-    private func errorBanner(_ message: String) -> some View {
-        HStack(alignment: .top, spacing: DesignTokens.Spacing.sm) {
-            Image(systemName: "exclamationmark.circle")
-                .foregroundStyle(DesignTokens.StatusColor.failure)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("승인 요청을 불러오지 못했습니다")
-                    .font(DesignTokens.Typography.font(size: DesignTokens.Typography.captionSm, weight: .bold))
-                    .foregroundStyle(DesignTokens.Color.ink(Self.area))
-                Text(message)
-                    .font(DesignTokens.Typography.font(size: DesignTokens.Typography.captionXs))
-                    .foregroundStyle(DesignTokens.Color.ink(Self.area).opacity(0.55))
-                    .lineLimit(2)
-            }
-            Spacer(minLength: 0)
-            Button("다시 시도") {
-                Task { await viewModel.load() }
-            }
-            .buttonStyle(.borderless)
-            .font(DesignTokens.Typography.font(size: DesignTokens.Typography.captionSm, weight: .semibold))
-            .foregroundStyle(DesignTokens.Color.accent(Self.area))
-            .accessibilityIdentifier("approvals.error.retry")
-        }
-        .padding(.horizontal, DesignTokens.Spacing.md)
-        .padding(.vertical, 10)
-        .background(DesignTokens.Color.soft(Self.area))
-        .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .stroke(DesignTokens.Color.accent(Self.area), lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("approvals.error.banner")
-    }
-
     private var emptyState: some View {
         ApprovalEmptyState(
-            isLoading: viewModel.isLoading || (!viewModel.hasLoaded && viewModel.errorMessage == nil),
-            showsMessage: viewModel.errorMessage == nil,
+            isLoading: viewModel.isLoading || commitStatuses.isLoading
+                || (!viewModel.hasLoaded && viewModel.errorMessage == nil)
+                || (!commitStatuses.hasLoaded && commitStatuses.errorMessage == nil),
+            showsMessage: viewModel.errorMessage == nil && commitStatuses.errorMessage == nil,
             mode: viewModel.autoResponse,
             area: Self.area
         )
     }
 
-    private var sectionHeader: some View {
-        HStack(spacing: DesignTokens.Spacing.sm) {
-            Rectangle()
-                .fill(DesignTokens.Color.accent(Self.area))
-                .frame(width: 4, height: 12)
-            Text(ApprovalFormatting.pendingHeader(viewModel.pendingCount))
-                .font(.system(size: DesignTokens.Typography.captionXs, weight: .bold, design: .monospaced))
-                .foregroundStyle(DesignTokens.Color.accent(Self.area))
-                .accessibilityIdentifier("approvals.section.pending")
-            Rectangle()
-                .fill(DesignTokens.Color.rule(Self.area))
-                .frame(height: 1)
-        }
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
-    }
-
     private func row(for item: ApprovalRequest) -> some View {
         Button {
-            path.append(item)
+            path.append(.approval(item))
         } label: {
             if item.expiresAt == nil {
                 card(for: item, now: Date())
